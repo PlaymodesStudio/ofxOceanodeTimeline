@@ -738,9 +738,22 @@ the timeline's actions menu.
 
 - Double-click empty space to add a marker there. **Add marker here** in the
   track's right-click menu does the same.
-- Click a marker to move the playhead to it.
+- Click a marker to move the playhead to it. The click selects it too: a
+  selected marker has a white frame around its flag.
 - Drag a marker to move it (snapped to the grid).
 - Double-click or right-click a marker to edit it.
+
+**Several markers.** Shift-click or Cmd/Ctrl-click a marker to add it to the
+selection, or to take it out. A box dragged from empty track space selects
+the markers it touches, along with the clips; hold Shift to add to the
+selection. A click anywhere else on the tracks deselects them.
+
+- Drag one of the selected markers to move them all, at their distances. The
+  dragged one snaps to the grid. They stop when the earliest reaches beat 0.
+  Markers they pass are renumbered.
+- **Delete** or **Backspace** removes the selected markers, and the selected
+  clips with them.
+- The popup of one of several selected markers has **Delete N selected**.
 
 A new marker opens its popup at once. The popup shows the marker's number,
 its title, description, colour and beat, and has **Delete marker**. Edits

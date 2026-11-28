@@ -1764,6 +1764,12 @@ public:
     bool removeTrackMarker(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, int uid);
     // Moves it and keeps the markers in time order; returns its new index (-1: none).
     int moveTrackMarker(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, int uid, double beat);
+    // Moves several markers together, keeping their distances: the one
+    // with `anchorUid` goes to a timeline beat, as far as the earliest of
+    // them stays at or after beat 0. False: not moved (a uid with no
+    // marker, or they are already there).
+    bool moveTrackMarkers(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                          const std::vector<int>& uids, int anchorUid, double beat);
     bool setTrackMarkerText(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, int uid,
                             const std::string& title, const std::string& description);
     bool setTrackMarkerColor(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, int uid, const ofColor& color);

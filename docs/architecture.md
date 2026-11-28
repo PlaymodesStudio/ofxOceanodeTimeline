@@ -183,6 +183,16 @@ track menu or a double-click, is made at the deferred edit point
 (`requestNewTrackMarker`). The popup (`drawTrackMarkerPopup`) is drawn with
 the window's other popups and edits the marker in place.
 
+The selected markers are the controller's `trackMarkerSelection`: uids of
+the track `trackMarkerSelTrackId`. A click selects one, Shift or
+Cmd/Ctrl-click toggles one, and the clip box selection takes the markers it
+touches (`trackMarkerScreenRects`, filled as the row is drawn). Dragging one
+of several selected calls `moveTrackMarkers`, which moves them by one delta
+and keeps the earliest at or after beat 0. Delete and the popup's **Delete N
+selected** fill `trackMarkerRemoveUids`, removed at the deferred edit point.
+That point also drops uids whose marker is gone (undo, a preset) and clears
+the selection on a click elsewhere.
+
 The Timeline node (`Nodes/timelineTransport`) keeps a MARKERS separator and
 a Go To Marker int while its timeline has a Marker Track (`updateMarkerPort`).
 It saves `"markerPort"` and installs the port in `loadBeforeConnections`,

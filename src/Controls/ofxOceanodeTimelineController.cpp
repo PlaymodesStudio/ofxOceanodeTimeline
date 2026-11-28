@@ -1368,6 +1368,8 @@ void ofxOceanodeTimelineController::restoreHistory(ofxOceanodeTimelineManager& t
     markerDragId.clear();
     trackMarkerDragUid = -1;
     trackMarkerEditUid = -1;
+    trackMarkerSelection.clear();
+    trackMarkerRemoveUids.clear();
     requestNewTrackMarker = false;
     loopDragMode = LoopDragMode::None;
     pendingJump = false;
@@ -1391,6 +1393,8 @@ void ofxOceanodeTimelineController::resetEditorForScope() {
     markerDragId.clear();
     trackMarkerDragUid = -1;
     trackMarkerEditUid = -1;
+    trackMarkerSelection.clear();
+    trackMarkerRemoveUids.clear();
     requestNewTrackMarker = false;
     loopDragMode = LoopDragMode::None;
     pendingJump = false;
@@ -2365,6 +2369,15 @@ void ofxOceanodeTimelineController::draw() {
     // actual removals until after the track iteration below, just like the
     // context-menu delete path, because removing a clip can reallocate its
     // track's clip vector.
+    // Selected markers of a Marker Track go with whatever else Delete
+    // removes: a box can select them together with clips.
+    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+       !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
+       !trackMarkerSelection.empty() && !lastClickInEditor &&
+       (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
+        trackMarkerRemoveTrackId = trackMarkerSelTrackId;
+        trackMarkerRemoveUids.assign(trackMarkerSelection.begin(), trackMarkerSelection.end());
+    }
     // Selected Global Track keyframes come first: Delete removes them, not
     // the clip they are in (which a click on one of them selects too).
     if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
@@ -2698,6 +2711,7 @@ void ofxOceanodeTimelineController::draw() {
     bool emptyTrackAreaClickedThisFrame = false;
     bool trackPadClickedThisFrame = false;
     clipScreenRects.clear(); // refilled by drawClip below, for box selection
+    trackMarkerScreenRects.clear(); // refilled by the Marker Track's row, for the same box
     clipDropRows.clear();    // refilled per clip row below, for Cmd+drag duplicate
 
     // Clip chance knob drag: 150 px of travel covers 0..100% (Shift: 4x finer).
@@ -6400,7 +6414,9 @@ void ofxOceanodeTimelineController::draw() {
                 // markers: a line, a flag with its number and title, and its
                 // description under it. Click jumps there, drag moves it,
                 // double-click or right-click edits it; double-click on
-                // empty space adds one there.
+                // empty space adds one there. A click selects it too (a
+                // white frame), Shift or Cmd/Ctrl-click more, and those
+                // selected are dragged together.
                 const auto& markers = track.trackMarkers;
                 const ImVec2 mouse = ImGui::GetIO().MousePos;
                 const float lineHeight = ImGui::GetFontSize();
@@ -6425,15 +6441,21 @@ void ofxOceanodeTimelineController::draw() {
                     // The flag never reaches past the next marker.
                     const float flagRight = std::max(x + 12.0f, std::min(x + textSize.x + 10.0f, right - 2.0f));
                     const ImVec2 flagMin(x, min.y + 2.0f), flagMax(flagRight, min.y + lineHeight + 6.0f);
-                    const bool active = trackMarkerDragUid == marker.uid && trackMarkerTrackId == track.id;
+                    const bool selected = trackMarkerSelTrackId == track.id && trackMarkerSelection.count(marker.uid) > 0;
+                    // (One of several selected moves with the dragged one.)
+                    const bool active = trackMarkerTrackId == track.id && trackMarkerDragUid >= 0 &&
+                        (trackMarkerDragUid == marker.uid ||
+                         (trackMarkerDragMoved && selected && trackMarkerSelection.count(trackMarkerDragUid) > 0));
                     const bool flagHovered = laneHovered &&
                         (hoverRect(flagMin, flagMax) || std::abs(mouse.x - x) <= 4.0f);
                     if(flagHovered) hoveredUid = marker.uid;
+                    if(x >= zoneLeft) trackMarkerScreenRects.push_back({track.id, marker.uid, x, min.y, flagMax.x, flagMax.y, max.y});
                     const auto& c = marker.color;
                     const ImU32 ink = IM_COL32(c.r, c.g, c.b, 255);
-                    dl->AddLine(ImVec2(x, min.y), ImVec2(x, max.y), ink, flagHovered || active ? 3.0f : 2.0f);
+                    dl->AddLine(ImVec2(x, min.y), ImVec2(x, max.y), ink, flagHovered || active || selected ? 3.0f : 2.0f);
                     dl->AddRectFilled(flagMin, flagMax, flagHovered || active ? IM_COL32(std::min(255, c.r + 40), std::min(255, c.g + 40),
                                                                                          std::min(255, c.b + 40), 255) : ink);
+                    if(selected) dl->AddRect(flagMin, flagMax, IM_COL32(255, 255, 255, 255), 0.0f, 0, 2.0f);
                     // Dark text on a light flag, light on a dark one.
                     const float luminance = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
                     const ImU32 flagText = luminance > 150.0f ? IM_COL32(20, 20, 25, 255) : IM_COL32(245, 245, 250, 255);
@@ -6444,29 +6466,61 @@ void ofxOceanodeTimelineController::draw() {
                         dl->AddText(ImVec2(x + 6.0f, flagMax.y + 3.0f), ink, marker.description.c_str());
                     dl->PopClipRect();
                     if(flagHovered && !ImGui::IsAnyItemActive() && trackMarkerDragUid < 0) {
+                        constexpr const char* kMarkerHelp =
+                            "Click: playhead here. Drag: move it.\n"
+                            "Shift or Cmd/Ctrl-click for more: the selected ones drag together\n"
+                            "and Delete removes them. Double-click or right-click: edit it.";
                         if(marker.description.empty())
-                            ImGui::SetTooltip("Marker %d: %s\nClick: playhead here. Drag: move it.\nDouble-click or right-click: edit it.",
-                                              static_cast<int>(i), marker.title.c_str());
+                            ImGui::SetTooltip("Marker %d: %s\n%s", static_cast<int>(i), marker.title.c_str(), kMarkerHelp);
                         else
-                            ImGui::SetTooltip("Marker %d: %s\n\n%s\n\nClick: playhead here. Drag: move it.\nDouble-click or right-click: edit it.",
-                                              static_cast<int>(i), marker.title.c_str(), marker.description.c_str());
+                            ImGui::SetTooltip("Marker %d: %s\n\n%s\n\n%s",
+                                              static_cast<int>(i), marker.title.c_str(), marker.description.c_str(), kMarkerHelp);
                     }
                 }
                 if(hoveredUid >= 0 && !clipInteractionClaimedThisFrame) {
-                    if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                    const auto& io = ImGui::GetIO();
+                    const bool edits = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+                    const bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+                    if(edits || pressed) {
                         clipInteractionClaimedThisFrame = true;
                         anyClipInteractionClaimedThisFrame = true;
+                        if(trackMarkerSelTrackId != track.id) {
+                            trackMarkerSelection.clear();
+                            trackMarkerSelTrackId = track.id;
+                        }
+                        trackMarkerSelectedThisFrame = true;
+                    }
+                    const bool wasSelected = trackMarkerSelection.count(hoveredUid) > 0;
+                    if(edits) {
+                        // (One of several selected: they stay selected, for
+                        // the popup's "Delete selected".)
+                        if(!wasSelected) trackMarkerSelection = {hoveredUid};
                         trackMarkerDragUid = -1;
                         openTrackMarkerPopup(track, hoveredUid, ImVec2(mouse.x + 12.0f, mouse.y));
-                    } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                        clipInteractionClaimedThisFrame = true;
-                        anyClipInteractionClaimedThisFrame = true;
+                    } else if(pressed && (io.KeyShift || io.KeyCtrl || io.KeySuper)) {
+                        // Shift or Cmd/Ctrl: in or out of the selection, nothing else.
+                        if(wasSelected) trackMarkerSelection.erase(hoveredUid);
+                        else trackMarkerSelection.insert(hoveredUid);
+                    } else if(pressed) {
+                        // One of several selected: they stay selected, to be
+                        // dragged together (a click without a drag selects
+                        // it alone, on release). Another one: it alone, as a
+                        // click on a clip leaves that clip alone selected.
+                        if(!wasSelected) {
+                            trackMarkerSelection = {hoveredUid};
+                            selectedClips.clear();
+                        }
                         trackMarkerTrackId = track.id;
                         trackMarkerDragUid = hoveredUid;
                         trackMarkerDragStartX = mouse.x;
+                        trackMarkerDragGrabX = 0.0f;
                         trackMarkerDragMoved = false;
-                        if(const auto* pressed = ofxOceanodeTimelineManager::findTrackMarker(track, hoveredUid))
-                            trackMarkerDragStartBeat = pressed->beat;
+                        if(const auto* marker = ofxOceanodeTimelineManager::findTrackMarker(track, hoveredUid)) {
+                            trackMarkerDragStartBeat = marker->beat;
+                            // (Pressed on its flag, right of its line: the
+                            // line keeps that distance to the mouse.)
+                            trackMarkerDragGrabX = mouse.x - (laneMin.x + beatOffset(marker->beat));
+                        }
                     }
                 } else if(laneHovered && !clipInteractionClaimedThisFrame && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     // Double-click on empty space: a marker there.
@@ -6484,12 +6538,26 @@ void ofxOceanodeTimelineController::draw() {
                             trackMarkerDragMoved = true;
                         if(trackMarkerDragMoved) {
                             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-                            timeline.moveTrackMarker(scope(timeline), track.id, trackMarkerDragUid,
-                                                     snapBeat(std::max(0.0, beatAtOffset(mouse.x - laneMin.x))));
+                            const double beat = snapBeat(std::max(0.0, beatAtOffset(mouse.x - trackMarkerDragGrabX - laneMin.x)));
+                            // One of several selected: the others go with
+                            // it, at their distances (it is the one that snaps).
+                            if(trackMarkerSelTrackId == track.id && trackMarkerSelection.size() > 1 &&
+                               trackMarkerSelection.count(trackMarkerDragUid) > 0)
+                                timeline.moveTrackMarkers(scope(timeline), track.id,
+                                                          std::vector<int>(trackMarkerSelection.begin(), trackMarkerSelection.end()),
+                                                          trackMarkerDragUid, beat);
+                            else
+                                timeline.moveTrackMarker(scope(timeline), track.id, trackMarkerDragUid, beat);
                         }
                     } else {
-                        // A click (no drag) puts the playhead there.
-                        if(!trackMarkerDragMoved) seekShownTimeline(timeline, trackMarkerDragStartBeat);
+                        // A click (no drag) puts the playhead there, and
+                        // leaves that marker alone selected.
+                        if(!trackMarkerDragMoved) {
+                            trackMarkerSelTrackId = track.id;
+                            trackMarkerSelection = {trackMarkerDragUid};
+                            selectedClips.clear();
+                            seekShownTimeline(timeline, trackMarkerDragStartBeat);
+                        }
                         trackMarkerDragUid = -1;
                     }
                 }
@@ -7551,8 +7619,8 @@ void ofxOceanodeTimelineController::draw() {
     }
 
     // Empty track space: a click moves the playhead (on release), a drag
-    // draws a box that selects the clips it touches (Shift adds to the
-    // selection).
+    // draws a box that selects the clips it touches, and the markers of a
+    // Marker Track (Shift adds to the selection).
     if(emptyTrackAreaClickedThisFrame) {
         marqueePending = true;
         marqueeActive = false;
@@ -7572,6 +7640,12 @@ void ofxOceanodeTimelineController::draw() {
             }
             return hits;
         };
+        // A marker: its line where the box crosses its row, or its flag.
+        auto markerInBox = [&](const TrackMarkerScreenRect& rect) {
+            if(rect.bottom < boxMin.y || rect.top > boxMax.y) return false;
+            return (rect.x >= boxMin.x && rect.x <= boxMax.x) ||
+                   (rect.flagRight >= boxMin.x && rect.x <= boxMax.x && rect.flagBottom >= boxMin.y);
+        };
         if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             if(!marqueeActive && (std::abs(mouseNow.x - marqueeStartX) >= std::max(4.0f, ImGui::GetIO().MouseDragThreshold) ||
                                   std::abs(mouseNow.y - marqueeStartY) >= std::max(4.0f, ImGui::GetIO().MouseDragThreshold))) {
@@ -7585,6 +7659,10 @@ void ofxOceanodeTimelineController::draw() {
                     if(rect.x2 < boxMin.x || rect.x1 > boxMax.x || rect.y2 < boxMin.y || rect.y1 > boxMax.y) continue;
                     boxDl->AddRectFilled(ImVec2(rect.x1, rect.y1), ImVec2(rect.x2, rect.y2), IM_COL32(255, 255, 255, 70));
                 }
+                for(const auto& rect : trackMarkerScreenRects)
+                    if(markerInBox(rect))
+                        boxDl->AddRectFilled(ImVec2(rect.x, rect.top + 2.0f), ImVec2(rect.flagRight, rect.flagBottom),
+                                             IM_COL32(255, 255, 255, 110));
                 boxDl->AddRectFilled(boxMin, boxMax, IM_COL32(120, 170, 255, 40));
                 boxDl->AddRect(boxMin, boxMax, IM_COL32(150, 190, 255, 200));
                 boxDl->PopClipRect();
@@ -7594,6 +7672,15 @@ void ofxOceanodeTimelineController::draw() {
                 selectedTracks.clear();
                 if(!marqueeAdditive) selectedClips.clear();
                 for(const auto& hit : clipsInBox()) selectedClips.insert(hit);
+                if(!marqueeAdditive) trackMarkerSelection.clear();
+                for(const auto& rect : trackMarkerScreenRects) {
+                    if(!markerInBox(rect)) continue;
+                    if(trackMarkerSelTrackId != rect.trackId) {
+                        trackMarkerSelection.clear();
+                        trackMarkerSelTrackId = rect.trackId;
+                    }
+                    trackMarkerSelection.insert(rect.uid);
+                }
             } else if(container->getTransport() != nullptr) {
                 const float timelineMouseX = marqueeStartX - zoneLeft + timelineScrollX;
                 const double rawBeat = ofClamp(
@@ -7948,6 +8035,32 @@ void ofxOceanodeTimelineController::draw() {
         }
         globalKeyScope = {};
         globalKeyPaste = false;
+    }
+    // A Marker Track's selected markers: those still there (undo, or a
+    // preset, can take a marker or its track away).
+    if(!trackMarkerSelection.empty()) {
+        const auto* selectionTrack = timeline.getTrack(static_cast<const ofxOceanodeTimelineSequence&>(scope(timeline)),
+                                                       trackMarkerSelTrackId);
+        if(selectionTrack == nullptr || !selectionTrack->isMarkerTrack) trackMarkerSelection.clear();
+        else
+            for(auto it = trackMarkerSelection.begin(); it != trackMarkerSelection.end();) {
+                if(ofxOceanodeTimelineManager::findTrackMarker(*selectionTrack, *it) == nullptr) it = trackMarkerSelection.erase(it);
+                else ++it;
+            }
+    }
+    // A click anywhere else on the tracks leaves no marker selected, as for
+    // the Global Track's keyframes below (not a click in a menu or popup).
+    // Shift keeps them: it adds a clip, or a box, to the selection.
+    if(!trackMarkerSelection.empty() && !trackMarkerSelectedThisFrame && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+       !ImGui::GetIO().KeyShift &&
+       !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+       ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_NoPopupHierarchy))
+        trackMarkerSelection.clear();
+    trackMarkerSelectedThisFrame = false;
+    if(!trackMarkerRemoveUids.empty()) {
+        for(const int uid : trackMarkerRemoveUids) timeline.removeTrackMarker(scope(timeline), trackMarkerRemoveTrackId, uid);
+        trackMarkerRemoveUids.clear();
+        trackMarkerSelection.clear();
     }
     // A Marker Track's new marker (its + or menu), then opened to edit it.
     if(requestNewTrackMarker) {
@@ -9042,6 +9155,17 @@ void ofxOceanodeTimelineController::drawTrackMarkerPopup(ofxOceanodeTimelineMana
         timeline.removeTrackMarker(sequence, trackMarkerTrackId, trackMarkerEditUid);
         trackMarkerEditUid = -1;
         ImGui::CloseCurrentPopup();
+    } else if(trackMarkerSelTrackId == trackMarkerTrackId && trackMarkerSelection.size() > 1 &&
+              trackMarkerSelection.count(trackMarkerEditUid) > 0) {
+        // Opened on one of several selected markers: all of them at once.
+        // (Removed at the deferred edit point, as Delete's.)
+        ImGui::SameLine();
+        if(ImGui::Button(("Delete " + ofToString(trackMarkerSelection.size()) + " selected").c_str())) {
+            trackMarkerRemoveTrackId = trackMarkerSelTrackId;
+            trackMarkerRemoveUids.assign(trackMarkerSelection.begin(), trackMarkerSelection.end());
+            trackMarkerEditUid = -1;
+            ImGui::CloseCurrentPopup();
+        }
     }
     ImGui::EndPopup();
 }

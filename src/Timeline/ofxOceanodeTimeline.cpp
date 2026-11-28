@@ -6253,6 +6253,29 @@ int ofxOceanodeTimelineManager::moveTrackMarker(ofxOceanodeTimelineSequence& seq
     return index;
 }
 
+bool ofxOceanodeTimelineManager::moveTrackMarkers(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                  const std::vector<int>& uids, int anchorUid, double beat) {
+    auto* track = markerTrackById(*this, sequence, trackId);
+    if(track == nullptr || uids.empty() || !std::isfinite(beat)) return false;
+    const auto* anchor = findTrackMarker(*track, anchorUid);
+    if(anchor == nullptr) return false;
+    std::vector<ofxOceanodeTimelineTrackMarker*> moved;
+    moved.reserve(uids.size());
+    double first = std::numeric_limits<double>::max();
+    for(const int uid : uids) {
+        auto* marker = const_cast<ofxOceanodeTimelineTrackMarker*>(findTrackMarker(*track, uid));
+        if(marker == nullptr) return false;
+        moved.push_back(marker);
+        first = std::min(first, marker->beat);
+    }
+    // The whole group stays at or after beat 0.
+    const double delta = std::max(std::max(0.0, beat) - anchor->beat, -std::max(0.0, first));
+    if(std::abs(delta) < 1e-9) return false;
+    for(auto* marker : moved) marker->beat = std::max(0.0, marker->beat + delta);
+    sortTrackMarkers(*track);
+    return true;
+}
+
 bool ofxOceanodeTimelineManager::setTrackMarkerText(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, int uid,
                                                      const std::string& title, const std::string& description) {
     auto* track = markerTrackById(*this, sequence, trackId);

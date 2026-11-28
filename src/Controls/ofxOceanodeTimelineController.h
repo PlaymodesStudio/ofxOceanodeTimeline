@@ -718,8 +718,22 @@ private:
     std::string trackMarkerTrackId;    // the track of the marker pressed or edited
     int trackMarkerDragUid = -1;       // pressed marker (a drag moves it)
     float trackMarkerDragStartX = 0.0f;
+    float trackMarkerDragGrabX = 0.0f; // the press, right of the marker's line: kept while it is dragged
     double trackMarkerDragStartBeat = 0.0;
     bool trackMarkerDragMoved = false;
+    // The selected markers, by uid: a click selects one, Shift or
+    // Cmd/Ctrl-click toggles more, and a box drawn from empty track space
+    // takes those it touches. Dragging one of several moves them together;
+    // Delete removes them.
+    std::string trackMarkerSelTrackId;
+    std::set<int> trackMarkerSelection;
+    bool trackMarkerSelectedThisFrame = false; // a click chose them: not one on empty space
+    // Those to remove, at the deferred edit point.
+    std::string trackMarkerRemoveTrackId;
+    std::vector<int> trackMarkerRemoveUids;
+    // Markers drawn this frame, for box selection: the line and the flag.
+    struct TrackMarkerScreenRect { std::string trackId; int uid; float x, top, flagRight, flagBottom, bottom; };
+    std::vector<TrackMarkerScreenRect> trackMarkerScreenRects;
     int trackMarkerEditUid = -1;       // the marker the popup edits
     bool requestTrackMarkerPopup = false;
     ImVec2 trackMarkerPopupAnchor;
