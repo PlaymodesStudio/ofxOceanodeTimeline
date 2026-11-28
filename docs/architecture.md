@@ -707,6 +707,16 @@ engine's state as an opaque JSON blob in `morphState`, and
 rules; `morphOverlaps` and `morphSceneAt` read the transitions and what is
 held at a beat. The model includes no mixer header.
 
+A clip plays its source beat for beat at the host's tempo. `morphSourceTempo`
+gives the tempo a source was made at (its first timeline's own BPM when free,
+else its folder's `transport.json`, read once per source document) and
+`morphSourceTempoStretch` the clip stretch that plays it at that tempo (the
+host's tempo at the clip's start, `morphHostTempoAt`, over the source's).
+`matchMorphClipSourceTempo` sets it on one clip through `setClipTiming`;
+`matchMorphSourceTempos` sets it on every clip and lays the later ones out
+again, keeping each overlap and gap within the overlap rules. Both write a
+plain stretch: nothing follows a later tempo change.
+
 The engine is in `ofxOceanodeTimelineMorph.cpp`. The primary manager keeps one
 `MacroMixerRuntime` (core) per timeline that has the track, in `morphEngines`,
 restored from and stored into `morphState` (`ensureMorphEngine`,

@@ -5122,6 +5122,27 @@ void ofxOceanodeTimelineController::draw() {
                                           "GPU memory and its synths may start. Off: it loads when the playhead reaches it.\n"
                                           "Not used for a Morph set to run in place.");
                 }
+                {
+                    // The clips whose source was made at another tempo than they play it at.
+                    int unmatched = 0;
+                    for(const auto& candidate : track.clips) {
+                        const double sourceStretch = timeline.morphSourceTempoStretch(scope(timeline), candidate);
+                        if(sourceStretch > 0.0 &&
+                           std::abs(ofxOceanodeTimelineClipTime::effectiveStretch(candidate) - sourceStretch) > 1e-6) ++unmatched;
+                    }
+                    if(ImGui::MenuItem("Match source tempo on all clips", nullptr, false, unmatched > 0)) {
+                        timeline.matchMorphSourceTempos(scope(timeline), track.id);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip(unmatched > 0
+                            ? "Play every source at the speed it has in its own preset: each clip is stretched\n"
+                              "by this timeline's tempo over its source's, and the clips after it move along,\n"
+                              "so every overlap and gap keeps its length. The other tracks stay where they are.\n"
+                              "A fixed ratio: do it again after a tempo change."
+                            : "Every clip already plays its source at the tempo it was made at\n"
+                              "(or its source has no tempo of its own).");
+                }
             }
             contextMenuSection("Create");
             if(track.isMarkerTrack) {
@@ -6179,6 +6200,25 @@ void ofxOceanodeTimelineController::draw() {
                 ofxOceanodeTimelinePresentation::drawClipTiming(timeline, scope(timeline), track, *editClip,
                     editorView(timeline, transportState.bpm, endBeat),
                     static_cast<ofxOceanodeTimelineEndEdit>(endEditTool), false);
+                // A source made at another tempo than this timeline's: the
+                // stretch that plays it at its own (shown while it differs).
+                if(track.isMorphTrack) {
+                    const double sourceStretch = timeline.morphSourceTempoStretch(scope(timeline), *editClip);
+                    if(sourceStretch > 0.0 &&
+                       std::abs(ofxOceanodeTimelineClipTime::effectiveStretch(*editClip) - sourceStretch) > 1e-6) {
+                        const float sourceTempo = timeline.morphSourceTempo(scope(timeline), editClip->morphSource);
+                        const std::string label = "Match source tempo (" +
+                            ofToString(sourceTempo, std::abs(sourceTempo - std::round(sourceTempo)) < 0.005f ? 0 : 2) + " BPM)";
+                        if(ImGui::MenuItem(label.c_str()))
+                            timeline.matchMorphClipSourceTempo(scope(timeline), track.id, clip.id);
+                        if(ImGui::IsItemHovered())
+                            ImGui::SetTooltip("Play the source at the speed it has in its own preset: what lasts 2:00 there\n"
+                                              "lasts 2:00 here. Sets Stretch to %.2f%% and keeps the clip's repeats; its\n"
+                                              "neighbours limit the new length (Match source tempo on all clips, in the\n"
+                                              "track's menu, moves them along). A fixed ratio: set it again after a tempo change.",
+                                              sourceStretch * 100.0);
+                    }
+                }
                 // (A Macro Morphing Track's clip has no content of its own.)
                 if(!track.isMorphTrack) contextMenuSection("Content");
                 if(!track.isWaveTrack && !track.isMorphTrack) {

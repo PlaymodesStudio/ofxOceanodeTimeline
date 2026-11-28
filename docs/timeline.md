@@ -717,6 +717,26 @@ with unsaved changes and offers **Save sources**, which writes them to their
 folders; saving the project itself never does. A changed patch can only be
 written while its source plays alone, so save it before the next crossfade.
 
+**A source made at another tempo.** A source's timelines follow the clip beat
+for beat, at this timeline's tempo: a source made at 120 BPM plays faster on a
+140 BPM timeline (2:11 of it last 1:52). **Match source tempo (120 BPM)**, in
+the clip's menu under Timing, sets the clip's Stretch to this timeline's tempo
+at the clip's start over the source's (here 116.67%), so the source lasts as
+long as in its own preset. The item is shown while the clip plays at another
+speed. The source's tempo is its first timeline's own BPM when that one plays
+free, else the BPM its preset was saved with (`transport.json`); a source with
+no timeline has none. A repeating clip keeps its repeats and a one-shot the
+part of the source it shows, so the clip gets longer or shorter; its
+neighbours limit the new length as for any resize, and a clip cut short by
+them plays less of the source, still at its tempo. **Match source tempo on all
+clips**, in the track's menu, does it for every clip and moves the later clips
+along, so every overlap and gap keeps its length in beats; the other tracks
+and the markers stay where they are. Both set a fixed ratio: after a change of
+either tempo, do it again (with a BPM lane on this timeline, the ratio is
+right at the clip's start only). Only the source's timelines follow the
+stretch, not what its nodes run by themselves. Set **Stretch** back to 100% to
+play beat for beat again.
+
 **Editing while two sources play.** Routers, sources and policies cannot
 change while two sources play: one of them (the one further along) stays
 live, the other loads again on the next frame.

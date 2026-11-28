@@ -1869,6 +1869,27 @@ public:
     std::string morphSourceName(const ofxOceanodeTimelineSequence& sequence, const std::string& sourceId) const;
     std::string morphEngineStatus(const ofxOceanodeTimelineSequence& sequence) const;
     bool morphHasPublisher(const ofxOceanodeTimelineSequence& sequence) const;
+    // The tempo a source was made at (0: none of its own): its first
+    // timeline's when that one plays free at a tempo of its own, else the
+    // BPM its preset was saved with (its folder's transport.json). A source
+    // without timelines has none: a clip's stretch changes nothing in it.
+    float morphSourceTempo(const ofxOceanodeTimelineSequence& host, const std::string& sourceId);
+    // The stretch at which a clip plays its source at that tempo: this
+    // timeline's tempo at the clip's start over the source's (a 120 BPM
+    // source on a 140 BPM timeline: 7/6). 0 when the source has no tempo.
+    double morphSourceTempoStretch(const ofxOceanodeTimelineSequence& host, const ofxOceanodeTimelineClip& clip);
+    // Gives a clip that stretch, so its source lasts here as long as in its
+    // own preset. A repeating clip keeps its repeats, a one-shot the part of
+    // the source it shows; the new length is held to the overlap rules, and a
+    // clip its neighbours cut short plays less of the source, at that tempo.
+    // False: nothing to change. A fixed ratio: it does not follow later
+    // changes of either tempo.
+    bool matchMorphClipSourceTempo(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                   const std::string& clipId);
+    // The same for every clip of the track, each later clip moved along so
+    // that every overlap and gap keeps its length in beats (within the
+    // overlap rules). How many clips changed.
+    int matchMorphSourceTempos(ofxOceanodeTimelineSequence& sequence, const std::string& trackId);
     // What a clip of the track shows under its name: its source's problems
     // and the issues of the last transition into it (none: all is well).
     std::vector<ofxOceanodeTimelineMorphWarning> morphClipWarnings(const ofxOceanodeTimelineSequence& sequence,
@@ -3932,6 +3953,10 @@ private:
     bool morphPlayheadBeat(const TimelineRef& ref, double& beat);
     // One pass of the first timeline saved in a source folder, in beats (0: none).
     double morphSourceLength(const std::string& folder);
+    // The tempo of a timeline holding a morph track, at a beat: its host's
+    // when clips place it, its own when it plays free, else the global
+    // transport's (through the tempo lane when one plays).
+    float morphHostTempoAt(const ofxOceanodeTimelineSequence& host, double beat);
     // Whether a Macro still owns this canvas (a macro's container).
     bool macroCanvasAlive(const ofxOceanodeContainer& canvas) const;
     // A source's timelines, by its folder (one spelling per folder).
@@ -3942,6 +3967,7 @@ private:
         uint64_t savedSignature = 0;     // as last read from or written to the folder
         uint64_t seenSignature = 0;      // as last looked at (seenAt)
         float seenAt = -1.0f;
+        float transportBpm = -1.0f;      // its folder's transport.json (0: none; < 0: not read yet)
     };
     mutable std::map<std::string, MorphDocument> morphDocuments;
     // Writes a document's timelines into its folder's own file.

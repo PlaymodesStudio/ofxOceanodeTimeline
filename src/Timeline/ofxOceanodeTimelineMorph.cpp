@@ -592,6 +592,138 @@ double ofxOceanodeTimelineManager::morphSourceLength(const std::string& folder) 
     return macroTimelineLength(*saved.timelines.front());
 }
 
+// ---- Playing a source at the tempo it was made at ----
+
+float ofxOceanodeTimelineManager::morphHostTempoAt(const ofxOceanodeTimelineSequence& host, double beat) {
+    const auto root = container != nullptr ? container->getRootTransport() : nullptr;
+    const float rootBpm = root != nullptr ? std::max(1.0f, root->getState().bpm) : 120.0f;
+    // Placed as clips in another timeline: that one's tempo.
+    TimelineRef ref;
+    if(refOf(host, ref) && clockSourceOf(ref) == ClockSource::Dependent) return std::max(1.0f, hostBpmFor(ref));
+    const auto& play = host.play;
+    // Linked to the global transport: its tempo, through its lane when one plays.
+    if(!play.free) return std::max(1.0f, evaluateBpm(beat, rootBpm));
+    // Free: its own (with a tempo lane, the last point at or before the beat).
+    float bpm = play.followClockTempo ? rootBpm * play.tempoRatio : play.bpm;
+    if(play.bpmAutomationEnabled && !play.bpmPoints.empty()) {
+        bpm = play.bpmPoints.front().value;
+        for(const auto& point : play.bpmPoints) if(point.beat <= beat) bpm = point.value;
+    }
+    return std::max(1.0f, bpm);
+}
+
+float ofxOceanodeTimelineManager::morphSourceTempo(const ofxOceanodeTimelineSequence& host, const std::string& sourceId) {
+    const std::string folder = morphSourceFolder(host, sourceId);
+    auto* document = isEngine() || folder.empty() ? nullptr : ensureMorphDocument(folder);
+    // (No timeline: nothing of the source follows the clip's stretch.)
+    if(document == nullptr || !document->timelines || document->timelines->timelines.empty()) return 0.0f;
+    // The first timeline's, as a clip's length is one pass of that one.
+    const auto& play = document->timelines->timelines.front()->play;
+    if(play.free) {
+        if(play.bpmAutomationEnabled && !play.bpmPoints.empty()) return std::max(1.0f, play.bpmPoints.front().value);
+        if(!play.followClockTempo) return std::max(1.0f, play.bpm);
+    }
+    // Linked to its preset's global transport (or free at a ratio of its
+    // clock): the BPM that preset was saved with. Read once per document; a
+    // Refresh of the source reads it again.
+    if(document->transportBpm < 0.0f) {
+        document->transportBpm = 0.0f;
+        const std::string file = ofFilePath::join(folder, "transport.json");
+        if(ofFile::doesFileExist(file)) {
+            const ofJson json = ofLoadJson(file);
+            if(json.is_object() && json.contains("bpm") && json["bpm"].is_number())
+                document->transportBpm = std::max(0.0f, json["bpm"].get<float>());
+        }
+    }
+    if(!(document->transportBpm > 0.0f)) return 0.0f;
+    return std::max(1.0f, document->transportBpm * (play.free ? play.tempoRatio : 1.0f));
+}
+
+double ofxOceanodeTimelineManager::morphSourceTempoStretch(const ofxOceanodeTimelineSequence& host,
+                                                           const ofxOceanodeTimelineClip& clip) {
+    if(clip.morphSource.empty()) return 0.0;
+    const float source = morphSourceTempo(host, clip.morphSource);
+    if(!(source > 0.0f)) return 0.0;
+    // One source beat lasts `stretch` beats of this timeline.
+    return std::max(1.0 / 1024.0, static_cast<double>(morphHostTempoAt(host, clip.startBeat)) / source);
+}
+
+bool ofxOceanodeTimelineManager::matchMorphClipSourceTempo(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                           const std::string& clipId) {
+    const auto* track = getTrack(sequence, trackId);
+    auto* clip = getClip(sequence, trackId, clipId);
+    if(track == nullptr || clip == nullptr || !track->isMorphTrack) return false;
+    const double target = morphSourceTempoStretch(sequence, *clip);
+    const double current = ofxOceanodeTimelineClipTime::effectiveStretch(*clip);
+    if(!(target > 0.0) || std::abs(current - target) <= 1e-9) return false;
+    // As many repeats (a one-shot: as much of its source) at the new speed,
+    // as far as the neighbours leave room (setClipTiming holds the length to
+    // the overlap rules, or leaves the clip as it is).
+    const double asked = std::max(1.0 / 24.0, clip->durationBeats * target / current);
+    setClipTiming(sequence, trackId, clipId, clip->startBeat, asked);
+    clip = getClip(sequence, trackId, clipId);
+    if(clip == nullptr) return false;
+    // A one-shot's speed is its length over its content: cut short, it
+    // shows less of the source rather than play it faster.
+    if(!clip->repeatContent && std::abs(clip->durationBeats - asked) > 1e-9)
+        clip->contentDurationBeats = std::max(1.0 / 24.0, clip->durationBeats / target);
+    clip->contentStretch = target;
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return true;
+}
+
+int ofxOceanodeTimelineManager::matchMorphSourceTempos(ofxOceanodeTimelineSequence& sequence, const std::string& trackId) {
+    auto* track = getTrack(sequence, trackId);
+    if(track == nullptr || !track->isMorphTrack || track->clips.empty()) return 0;
+    // In play order (the track keeps them in any order, which stays).
+    std::vector<ofxOceanodeTimelineClip*> order;
+    for(auto& clip : track->clips) order.push_back(&clip);
+    std::stable_sort(order.begin(), order.end(), [](const auto* a, const auto* b) {
+        return a->startBeat != b->startBeat ? a->startBeat < b->startBeat : a->id < b->id;
+    });
+    // Where each clip was, and the stretch it takes (0: left as it is),
+    // before any of them moves.
+    std::vector<double> starts, ends, stretches;
+    int changed = 0;
+    for(const auto* clip : order) {
+        starts.push_back(clip->startBeat);
+        ends.push_back(clip->startBeat + clip->durationBeats);
+        const double target = morphSourceTempoStretch(sequence, *clip);
+        const bool differs = target > 0.0 && std::abs(ofxOceanodeTimelineClipTime::effectiveStretch(*clip) - target) > 1e-9;
+        stretches.push_back(differs ? target : 0.0);
+        if(differs) ++changed;
+    }
+    if(changed == 0) return 0;
+    const double offset = kMorphMinOffsetBeats;
+    for(size_t index = 0; index < order.size(); ++index) {
+        auto& clip = *order[index];
+        // As many repeats (a one-shot: as much of its source) at the new speed.
+        double length = clip.durationBeats;
+        if(stretches[index] > 0.0) {
+            length = std::max(1.0 / 24.0, length * stretches[index] / ofxOceanodeTimelineClipTime::effectiveStretch(clip));
+            clip.contentStretch = stretches[index];
+        }
+        double start = clip.startBeat;
+        if(index > 0) {
+            const auto& previous = *order[index - 1];
+            const double previousEnd = previous.startBeat + previous.durationBeats;
+            // The overlap with the clip before it (or the gap after it) as long
+            // as it was, within the overlap rules: neither clip inside the
+            // other, and never three playing at once.
+            start = previousEnd + (starts[index] - ends[index - 1]);
+            start = std::max(start, previous.startBeat + offset);
+            start = std::max(start, previousEnd + offset - length);
+            if(index > 1) start = std::max(start, order[index - 2]->startBeat + order[index - 2]->durationBeats);
+        }
+        clip.startBeat = std::max(0.0, start);
+        clip.durationBeats = length;
+    }
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return changed;
+}
+
 std::string ofxOceanodeTimelineManager::addMorphSource(ofxOceanodeTimelineSequence& sequence, const std::string& folder,
                                                        std::string& error) {
     error.clear();
