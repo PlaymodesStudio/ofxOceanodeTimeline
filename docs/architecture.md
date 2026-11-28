@@ -715,7 +715,11 @@ host's tempo at the clip's start, `morphHostTempoAt`, over the source's).
 `matchMorphClipSourceTempo` sets it on one clip through `setClipTiming`;
 `matchMorphSourceTempos` sets it on every clip and lays the later ones out
 again, keeping each overlap and gap within the overlap rules. Both write a
-plain stretch: nothing follows a later tempo change.
+plain stretch: nothing follows a later tempo change. `restoreMorphClipLength`
+and `restoreMorphClipLengths` are the same two at stretch 1; all four go
+through `stretchMorphClip` and `stretchMorphClips`. (`restoreClipLength`, a
+macro clip's, writes the length without the overlap rules: not for a morph
+clip.)
 
 The engine is in `ofxOceanodeTimelineMorph.cpp`. The primary manager keeps one
 `MacroMixerRuntime` (core) per timeline that has the track, in `morphEngines`,

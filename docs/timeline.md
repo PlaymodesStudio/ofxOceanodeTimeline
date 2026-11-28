@@ -734,8 +734,17 @@ along, so every overlap and gap keeps its length in beats; the other tracks
 and the markers stay where they are. Both set a fixed ratio: after a change of
 either tempo, do it again (with a BPM lane on this timeline, the ratio is
 right at the clip's start only). Only the source's timelines follow the
-stretch, not what its nodes run by themselves. Set **Stretch** back to 100% to
-play beat for beat again.
+stretch, not what its nodes run by themselves.
+
+The way back is in the same two menus. **Restore length**, in the menu of a
+stretched clip, plays its source beat for beat again with as many repeats;
+its neighbours stay where they are. **Restore length on all clips**, in the
+track's menu, does it for every stretched clip (one stretched by hand too) and
+moves the later clips back, so every overlap and gap keeps its length: after
+**Match source tempo on all clips** it gives back the layout that one found.
+Two cases do not come back by themselves: a clip the overlap rules held on
+the way, and a one-shot that was cut short by its neighbours, which keeps the
+shorter part of its source (lengthen it with the Trim tool).
 
 **Editing while two sources play.** Routers, sources and policies cannot
 change while two sources play: one of them (the one further along) stays

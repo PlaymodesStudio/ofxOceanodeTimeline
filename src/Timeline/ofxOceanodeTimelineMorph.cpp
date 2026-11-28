@@ -650,10 +650,30 @@ double ofxOceanodeTimelineManager::morphSourceTempoStretch(const ofxOceanodeTime
 
 bool ofxOceanodeTimelineManager::matchMorphClipSourceTempo(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
                                                            const std::string& clipId) {
+    const auto* clip = getClip(sequence, trackId, clipId);
+    return clip != nullptr && stretchMorphClip(sequence, trackId, clipId, morphSourceTempoStretch(sequence, *clip));
+}
+
+bool ofxOceanodeTimelineManager::restoreMorphClipLength(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                        const std::string& clipId) {
+    return stretchMorphClip(sequence, trackId, clipId, 1.0);
+}
+
+int ofxOceanodeTimelineManager::matchMorphSourceTempos(ofxOceanodeTimelineSequence& sequence, const std::string& trackId) {
+    return stretchMorphClips(sequence, trackId, [&](const ofxOceanodeTimelineClip& clip) {
+        return morphSourceTempoStretch(sequence, clip);
+    });
+}
+
+int ofxOceanodeTimelineManager::restoreMorphClipLengths(ofxOceanodeTimelineSequence& sequence, const std::string& trackId) {
+    return stretchMorphClips(sequence, trackId, [](const ofxOceanodeTimelineClip&) { return 1.0; });
+}
+
+bool ofxOceanodeTimelineManager::stretchMorphClip(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                  const std::string& clipId, double target) {
     const auto* track = getTrack(sequence, trackId);
     auto* clip = getClip(sequence, trackId, clipId);
     if(track == nullptr || clip == nullptr || !track->isMorphTrack) return false;
-    const double target = morphSourceTempoStretch(sequence, *clip);
     const double current = ofxOceanodeTimelineClipTime::effectiveStretch(*clip);
     if(!(target > 0.0) || std::abs(current - target) <= 1e-9) return false;
     // As many repeats (a one-shot: as much of its source) at the new speed,
@@ -673,7 +693,8 @@ bool ofxOceanodeTimelineManager::matchMorphClipSourceTempo(ofxOceanodeTimelineSe
     return true;
 }
 
-int ofxOceanodeTimelineManager::matchMorphSourceTempos(ofxOceanodeTimelineSequence& sequence, const std::string& trackId) {
+int ofxOceanodeTimelineManager::stretchMorphClips(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                  const std::function<double(const ofxOceanodeTimelineClip&)>& stretchOf) {
     auto* track = getTrack(sequence, trackId);
     if(track == nullptr || !track->isMorphTrack || track->clips.empty()) return 0;
     // In play order (the track keeps them in any order, which stays).
@@ -689,7 +710,7 @@ int ofxOceanodeTimelineManager::matchMorphSourceTempos(ofxOceanodeTimelineSequen
     for(const auto* clip : order) {
         starts.push_back(clip->startBeat);
         ends.push_back(clip->startBeat + clip->durationBeats);
-        const double target = morphSourceTempoStretch(sequence, *clip);
+        const double target = stretchOf(*clip);
         const bool differs = target > 0.0 && std::abs(ofxOceanodeTimelineClipTime::effectiveStretch(*clip) - target) > 1e-9;
         stretches.push_back(differs ? target : 0.0);
         if(differs) ++changed;

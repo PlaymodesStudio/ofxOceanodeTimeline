@@ -1890,6 +1890,15 @@ public:
     // that every overlap and gap keeps its length in beats (within the
     // overlap rules). How many clips changed.
     int matchMorphSourceTempos(ofxOceanodeTimelineSequence& sequence, const std::string& trackId);
+    // The way back: a stretched clip plays its source beat for beat again
+    // (stretch 1, whatever stretched it), with the same repeats and within
+    // the overlap rules; and every stretched clip of the track, the later
+    // ones moved back so that every overlap and gap keeps its length. After
+    // matchMorphSourceTempos, the second gives back the layout it found,
+    // unless the overlap rules held a clip on the way.
+    bool restoreMorphClipLength(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                const std::string& clipId);
+    int restoreMorphClipLengths(ofxOceanodeTimelineSequence& sequence, const std::string& trackId);
     // What a clip of the track shows under its name: its source's problems
     // and the issues of the last transition into it (none: all is well).
     std::vector<ofxOceanodeTimelineMorphWarning> morphClipWarnings(const ofxOceanodeTimelineSequence& sequence,
@@ -3957,6 +3966,13 @@ private:
     // when clips place it, its own when it plays free, else the global
     // transport's (through the tempo lane when one plays).
     float morphHostTempoAt(const ofxOceanodeTimelineSequence& host, double beat);
+    // A morph clip at a stretch, as matchMorphClipSourceTempo describes;
+    // and every clip `stretchOf` gives one (0: left as it is), the later
+    // clips laid out again. False, or 0: nothing changed.
+    bool stretchMorphClip(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                          const std::string& clipId, double stretch);
+    int stretchMorphClips(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                          const std::function<double(const ofxOceanodeTimelineClip&)>& stretchOf);
     // Whether a Macro still owns this canvas (a macro's container).
     bool macroCanvasAlive(const ofxOceanodeContainer& canvas) const;
     // A source's timelines, by its folder (one spelling per folder).

@@ -5142,6 +5142,19 @@ void ofxOceanodeTimelineController::draw() {
                               "A fixed ratio: do it again after a tempo change."
                             : "Every clip already plays its source at the tempo it was made at\n"
                               "(or its source has no tempo of its own).");
+                    // The way back, for every stretched clip.
+                    const bool stretched = std::any_of(track.clips.begin(), track.clips.end(),
+                        [&](const auto& candidate) { return timeline.isClipStretched(candidate); });
+                    if(ImGui::MenuItem("Restore length on all clips", nullptr, false, stretched)) {
+                        timeline.restoreMorphClipLengths(scope(timeline), track.id);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip(stretched
+                            ? "Undo the stretch of every clip: each source beat for beat again, at this\n"
+                              "timeline's tempo, and the clips after it move back, so every overlap and gap\n"
+                              "keeps its length. A clip stretched by hand is restored too."
+                            : "No clip is stretched: every source already plays beat for beat.");
                 }
             }
             contextMenuSection("Create");
@@ -6217,6 +6230,15 @@ void ofxOceanodeTimelineController::draw() {
                                               "neighbours limit the new length (Match source tempo on all clips, in the\n"
                                               "track's menu, moves them along). A fixed ratio: set it again after a tempo change.",
                                               sourceStretch * 100.0);
+                    }
+                    // The way back (from that, or from any other stretch).
+                    if(timeline.isClipStretched(*editClip)) {
+                        if(ImGui::MenuItem("Restore length"))
+                            timeline.restoreMorphClipLength(scope(timeline), track.id, clip.id);
+                        if(ImGui::IsItemHovered())
+                            ImGui::SetTooltip("Undo its stretch: the source beat for beat again, at this timeline's tempo,\n"
+                                              "with as many repeats as now. Its neighbours stay where they are (Restore\n"
+                                              "length on all clips, in the track's menu, moves them back).");
                     }
                 }
                 // (A Macro Morphing Track's clip has no content of its own.)
