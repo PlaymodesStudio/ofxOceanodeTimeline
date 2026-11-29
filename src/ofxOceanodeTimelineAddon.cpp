@@ -127,7 +127,7 @@ public:
             // The path a timeline of that canvas saves for this parameter.
             auto pathFor = [&](ofxOceanodeContainer* canvas) {
                 return canvas == host ? host->getTimelineParameterPath(absParam)
-                                      : host->getTimelineParameterPath(absParam, *canvas);
+                    : ofxOceanodeTimelineAliases::toSaved(canvas->getCanvasID(), host->getTimelineParameterPath(absParam, *canvas));
             };
             // A new clip driving it on a track of that timeline (a new track
             // when trackId is empty), a new lane in one of the track's clips,

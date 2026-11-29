@@ -474,6 +474,18 @@ bool ofxOceanodeTimelineManager::saveMorphSourcePatch(const ofxOceanodeTimelineS
         error = "The source's folder is not a preset any more: " + folder;
         return false;
     }
+    // Written from a graph that morphed in place into this source, the nodes
+    // would get the numbers of the source the graph started as, while the
+    // source's timelines go on naming the folder's: they would drive other
+    // nodes the next time the folder is read. (ofxOceanodeTimelineAliases.h)
+    if(ofxOceanodeTimelineAliases::anyUnder(graph->container->getCanvasID())) {
+        error = "This source is playing on the graph of the source before it (it was reached by a morph), "
+                "whose nodes have other numbers than this source's folder: its patch cannot be saved from here, "
+                "or its timelines would drive the wrong nodes.\n"
+                "Press Refresh on the source (its graph is built again from its folder; the changes made in the "
+                "open patch are lost), make the changes again and save.";
+        return false;
+    }
     // What a preset keeps for the project it is opened as, which this graph
     // (a Macro in another project) does not hold: left exactly as it is.
     const std::vector<std::string> projectFiles{"scope_config.json", "midi.json", "transport.json", "transportSync.json", "layout.json"};

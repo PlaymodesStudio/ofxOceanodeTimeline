@@ -582,7 +582,7 @@ void ofxOceanodeTimelineManager::collectGlobalDrivenParameters(std::unordered_se
                     }
                 }
                 for(const auto& path : differing)
-                    if(auto* parameter = base.findTimelineParameter(path))
+                    if(auto* parameter = findTarget(base, path))
                         if(globalControlOf(*parameter).control) result.insert(parameter);
             }
         }
@@ -1365,7 +1365,9 @@ void ofxOceanodeTimelineManager::captureGlobalValues(ofxOceanodeContainer& base,
                 auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(abstract.get());
                 if(parameter == nullptr || !ofxOceanodeNode::canSnapshotParameter(*parameter)) continue;
                 if(bound.count(parameter) > 0 || !ofxOceanodeMorph::isControl(model, *parameter, owner)) continue;
-                const std::string path = base.getTimelineParameterPath(*parameter, base);
+                // (As base's timelines name it: see ofxOceanodeTimelineResolver::pathOf.)
+                const std::string path = ofxOceanodeTimelineAliases::toSaved(base.getCanvasID(),
+                                                                                  base.getTimelineParameterPath(*parameter, base));
                 if(path.empty()) continue;
                 values[path] = ofxOceanodeTimelineDetail::parameterValueForAutomation(*parameter);
             }

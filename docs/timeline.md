@@ -686,7 +686,15 @@ source's patch in a canvas tab while the source plays alone; the tab closes
 when a crossfade starts or the source stops playing. Once the patch has been
 opened, **Save Source** writes it too: the nodes as they are at that moment
 (values included) and their cables, with the nodes kept out of the graph
-written back as the folder had them. Both are disabled during a crossfade. The button on the track's pad opens the
+written back as the folder had them. Both are disabled during a crossfade.
+One case is refused: a source reached by a Morph that ran in place plays on
+the graph of the source before it, whose nodes may have other numbers than
+this source's folder gives them. Its timelines still drive the right nodes
+(the engine pairs the numbers up), and **Save Source** still writes timeline
+edits, but the patch cannot be written from that graph: the folder's nodes
+would get the other source's numbers and its timelines would then drive the
+wrong ones. **Refresh** builds the graph again from the folder (changes made
+in the open patch are lost); make the changes again and save. The button on the track's pad opens the
 track's menu, the same one a right-click on its header opens.
 
 **Pre-loading.** A source loads when the playhead reaches its clip, which can

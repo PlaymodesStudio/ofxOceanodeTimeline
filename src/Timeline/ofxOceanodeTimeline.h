@@ -7,6 +7,7 @@
 #include "ofMain.h"
 #include "ofxOceanodeTransport.h"
 #include "ofxOceanodeScheduling.h"
+#include "ofxOceanodeTimelineAliases.h"
 #include "ofxOceanodeTimelineMetronome.h"
 #include "Nodes/MacroMixerMixing.h"
 #include <algorithm>

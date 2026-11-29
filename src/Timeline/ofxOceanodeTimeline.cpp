@@ -1220,7 +1220,11 @@ std::string ofxOceanodeTimelineOutside::relativePath(const std::string& canvas, 
     std::string result;
     for(size_t i = common; i < from.size(); ++i) result += "../";
     const std::string below = joinLevels(to, common, to.size());
-    return result + (below.empty() ? local : below + "::" + local);
+    // As the timelines of the canvas it is counted from name its nodes (a
+    // source morphed in place runs them under other numbers: see
+    // ofxOceanodeTimelineAliases.h).
+    return result + ofxOceanodeTimelineAliases::toSaved(joinLevels(to, 0, common),
+                                                              below.empty() ? local : below + "::" + local);
 }
 
 // "Node/Param" is in the canvas itself, "Macro 2::Node/Param" further in,
@@ -1231,7 +1235,10 @@ std::string ofxOceanodeTimelineOutside::absolutePath(const std::string& canvas, 
         const size_t cut = canvas.rfind(" / ");
         return absolutePath(cut == std::string::npos ? std::string() : canvas.substr(0, cut), path.substr(3));
     }
-    return path.find("::") == std::string::npos ? canvas + "::" + path : canvas + " / " + path;
+    // From the root a path is in running names: what the canvas's timelines
+    // call its nodes becomes what they are called now.
+    const std::string running = ofxOceanodeTimelineAliases::toRunning(canvas, path);
+    return running.find("::") == std::string::npos ? canvas + "::" + running : canvas + " / " + running;
 }
 
 ofxOceanodeAbstractParameter* ofxOceanodeTimelineManager::findTarget(const ofxOceanodeContainer& base, const std::string& path) const {
@@ -1240,7 +1247,8 @@ ofxOceanodeAbstractParameter* ofxOceanodeTimelineManager::findTarget(const ofxOc
 
 ofxOceanodeAbstractParameter* ofxOceanodeTimelineResolver::find(const std::string& path) const {
     if(base == nullptr) return nullptr;
-    if(!ofxOceanodeTimelineOutside::isOutside(path)) return base->findTimelineParameter(path);
+    if(!ofxOceanodeTimelineOutside::isOutside(path))
+        return base->findTimelineParameter(ofxOceanodeTimelineAliases::toRunning(base->getCanvasID(), path));
     // A target outside the macro: from the root, by its whole path.
     if(root == nullptr || root == base) return nullptr;
     const std::string absolute = ofxOceanodeTimelineOutside::absolutePath(base->getCanvasID(), path);
@@ -1248,7 +1256,8 @@ ofxOceanodeAbstractParameter* ofxOceanodeTimelineResolver::find(const std::strin
 }
 
 std::string ofxOceanodeTimelineResolver::pathOf(ofxOceanodeAbstractParameter& parameter) const {
-    return base == nullptr ? std::string() : base->getTimelineParameterPath(parameter, *base);
+    return base == nullptr ? std::string()
+        : ofxOceanodeTimelineAliases::toSaved(base->getCanvasID(), base->getTimelineParameterPath(parameter, *base));
 }
 
 std::string ofxOceanodeTimelineResolver::outsidePathOf(ofxOceanodeAbstractParameter& parameter) const {
