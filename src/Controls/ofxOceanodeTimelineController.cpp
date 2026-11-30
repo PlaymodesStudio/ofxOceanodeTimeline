@@ -10275,9 +10275,60 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
                                      ImVec2(chanceCenter.x + 8, chanceCenter.y + 8));
     const ImVec2 canvasSize(std::max(1.0f, contentWidth - kLabelWidth - (editorCanvasStartX - timelineMin.x)),
                            std::max(1.0f, editorHeight - kLaneResizeHandleHeight));
-    if(overChance) ImGui::Dummy(canvasSize);
+    // In and out points, dragged from the lane's limits: at the clip's start
+    // and end while the lane plays the whole clip, on their lines once set.
+    // Tracked from their screen rectangles (as the resize grip below), and
+    // ahead of the canvas, which must not also take the click.
+    const double laneWindowLength = std::max(0.0, clip->durationBeats);
+    auto setLaneWindow = [lane, laneWindowLength](double newIn, double newOut) {
+        newIn = std::max(0.0, std::min(laneWindowLength, newIn));
+        newOut = std::max(newIn, std::min(laneWindowLength, newOut));
+        lane->windowInBeats = newIn;
+        lane->windowOutBeats = newOut >= laneWindowLength - 1e-9 ? -1.0 : newOut;
+    };
+    bool windowInHot = false, windowOutHot = false;
+    {
+        double windowFrom = 0.0, windowTo = 0.0;
+        ofxOceanodeTimelineLaneWindow(*clip, *lane, windowFrom, windowTo);
+        const float inX = timelineMin.x + beatOffset(windowFrom), outX = timelineMin.x + beatOffset(windowTo);
+        const bool inAtLimit = windowFrom <= clip->startBeat + 1e-9;
+        const bool outAtLimit = windowTo >= clip->startBeat + laneWindowLength - 1e-9;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const std::string windowKey = editorState.laneKeyTag + lane->id;   // (lane ids repeat between timelines)
+        const bool dragging = editorState.windowDragLaneId == windowKey && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        // Not while something else is being dragged across them. At the
+        // clip's limit the grab zone leans outwards, off the content there.
+        const bool grabbable = laneWindowLength > 0.0 && !overChance && mouse.x >= zoneLeft &&
+                               (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Left));
+        auto over = [&](float x, float before, float after) {
+            return grabbable && hoverRect(ImVec2(x - before, editorMin.y), ImVec2(x + after, editorMax.y - kLaneResizeHandleHeight));
+        };
+        bool overIn = over(inX, inAtLimit ? 6.0f : 4.0f, inAtLimit ? 2.0f : 4.0f);
+        bool overOut = over(outX, outAtLimit ? 2.0f : 4.0f, outAtLimit ? 6.0f : 4.0f);
+        if(overIn && overOut) (mouse.x < 0.5f * (inX + outX) ? overOut : overIn) = false;   // together: by the side the mouse is on
+        if((overIn || overOut) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            editorState.windowDragLaneId = windowKey;
+            editorState.windowDragOut = overOut;
+            focusLane();
+        }
+        if(dragging) {
+            const double in = windowFrom - clip->startBeat, out = windowTo - clip->startBeat;
+            const double beat = view.snapBeat(beatAtOffset(mouse.x - timelineMin.x)) - clip->startBeat;
+            if(editorState.windowDragOut) setLaneWindow(in, std::max(in, beat));
+            else setLaneWindow(std::min(beat, out), out);
+            ImGui::SetTooltip(editorState.windowDragOut ? "Out %.3f" : "In %.3f",
+                              editorState.windowDragOut ? (lane->windowOutBeats < 0.0 ? laneWindowLength : lane->windowOutBeats)
+                                                        : lane->windowInBeats);
+        }
+        if(editorState.windowDragLaneId == windowKey && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) editorState.windowDragLaneId.clear();
+        windowInHot = dragging ? !editorState.windowDragOut : overIn;
+        windowOutHot = dragging ? editorState.windowDragOut : overOut;
+        if(windowInHot || windowOutHot) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+    const bool overWindowHandle = windowInHot || windowOutHot;
+    if(overChance || overWindowHandle) ImGui::Dummy(canvasSize);
     else ImGui::InvisibleButton(("##clipEditorCanvas" + track.id + clip->id + lane->id).c_str(), canvasSize);
-    const bool editorCanvasHovered = !overChance && ImGui::IsItemHovered() && ImGui::GetIO().MousePos.x >= zoneLeft;
+    const bool editorCanvasHovered = !overChance && !overWindowHandle && ImGui::IsItemHovered() && ImGui::GetIO().MousePos.x >= zoneLeft;
     if(!isFocused && editorCanvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) focusLane();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
@@ -10511,12 +10562,7 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
                 double in = std::min(length, std::max(0.0, lane->windowInBeats));
                 double out = lane->windowOutBeats < 0.0 ? length : std::min(length, std::max(in, lane->windowOutBeats));
                 const double step = context.view.editIncrement();
-                auto setWindow = [&](double newIn, double newOut) {
-                    newIn = std::max(0.0, std::min(length, newIn));
-                    newOut = std::max(newIn, std::min(length, newOut));
-                    lane->windowInBeats = newIn;
-                    lane->windowOutBeats = newOut >= length - 1e-9 ? -1.0 : newOut;
-                };
+                const auto& setWindow = setLaneWindow;
                 propertyLabel("In");
                 if(ImGui::InputDouble("##laneWindowIn", &in, step, step * 4.0, "%.3f") && std::isfinite(in))
                     setWindow(std::min(context.view.snapBeat(in), out), out);
@@ -10605,26 +10651,31 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
 
     // Resizing never folds a lane: keep its editable canvas at every height.
     // drawPreview is reserved for the arrow-folded branch above.
+    // (Under an in or out handle the canvas is not hovered, whatever it asks.)
+    canvasHoverBlocked = overWindowHandle;
     laneEditor.drawCanvas(context, {editorMin, editorMax, timelineMin,
                                    zoneLeft, left, right, editorCanvasHovered, beatPosition});
+    canvasHoverBlocked = false;
     // Outside its in and out points the lane does not play: shaded, with a
-    // line at each point.
-    if(ofxOceanodeTimelineLaneHasWindow(*lane)) {
+    // line at each point (and at a limit while its handle is under the mouse).
+    if(ofxOceanodeTimelineLaneHasWindow(*lane) || overWindowHandle) {
         double windowFrom = 0.0, windowTo = 0.0;
         ofxOceanodeTimelineLaneWindow(*clip, *lane, windowFrom, windowTo);
         const float clipX1 = timelineMin.x + beatOffset(clip->startBeat);
         const float clipX2 = timelineMin.x + beatOffset(clip->startBeat + std::max(0.0, clip->durationBeats));
         const float x1 = timelineMin.x + beatOffset(windowFrom), x2 = timelineMin.x + beatOffset(windowTo);
-        const ImU32 shade = IM_COL32(8, 8, 10, 165), edge = IM_COL32(255, 205, 110, 230);
-        if(x1 > clipX1 + 0.5f) {
-            dl->AddRectFilled(ImVec2(clipX1, editorMin.y), ImVec2(x1, editorMax.y), shade);
-            dl->AddLine(ImVec2(x1, editorMin.y), ImVec2(x1, editorMax.y), edge, 1.5f);
-            dl->AddTriangleFilled(ImVec2(x1, editorMin.y), ImVec2(x1 + 7.0f, editorMin.y), ImVec2(x1, editorMin.y + 7.0f), edge);
+        const ImU32 shade = IM_COL32(8, 8, 10, 165), edge = IM_COL32(255, 205, 110, 230), hot = IM_COL32(255, 232, 175, 255);
+        if(x1 > clipX1 + 0.5f || windowInHot) {
+            const ImU32 ink = windowInHot ? hot : edge;
+            if(x1 > clipX1 + 0.5f) dl->AddRectFilled(ImVec2(clipX1, editorMin.y), ImVec2(x1, editorMax.y), shade);
+            dl->AddLine(ImVec2(x1, editorMin.y), ImVec2(x1, editorMax.y), ink, windowInHot ? 2.5f : 1.5f);
+            dl->AddTriangleFilled(ImVec2(x1, editorMin.y), ImVec2(x1 + 7.0f, editorMin.y), ImVec2(x1, editorMin.y + 7.0f), ink);
         }
-        if(clipX2 > x2 + 0.5f) {
-            dl->AddRectFilled(ImVec2(x2, editorMin.y), ImVec2(clipX2, editorMax.y), shade);
-            dl->AddLine(ImVec2(x2, editorMin.y), ImVec2(x2, editorMax.y), edge, 1.5f);
-            dl->AddTriangleFilled(ImVec2(x2, editorMin.y), ImVec2(x2 - 7.0f, editorMin.y), ImVec2(x2, editorMin.y + 7.0f), edge);
+        if(clipX2 > x2 + 0.5f || windowOutHot) {
+            const ImU32 ink = windowOutHot ? hot : edge;
+            if(clipX2 > x2 + 0.5f) dl->AddRectFilled(ImVec2(x2, editorMin.y), ImVec2(clipX2, editorMax.y), shade);
+            dl->AddLine(ImVec2(x2, editorMin.y), ImVec2(x2, editorMax.y), ink, windowOutHot ? 2.5f : 1.5f);
+            dl->AddTriangleFilled(ImVec2(x2, editorMin.y), ImVec2(x2 - 7.0f, editorMin.y), ImVec2(x2, editorMin.y + 7.0f), ink);
         }
     }
     const float playheadX = timelineMin.x + beatOffset(beatPosition);

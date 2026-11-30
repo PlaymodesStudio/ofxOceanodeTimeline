@@ -301,7 +301,10 @@ the current font size.
 
 A lane can play only part of its clip. Its **Lane** tab has **In** and **Out**,
 in beats from the clip's start (**In here** / **Out here** set them at the
-playhead, **Whole clip** clears them). Outside them the lane is shaded in the
+playhead, **Whole clip** clears them). Both can also be dragged in the lane
+itself: from the clip's start and end while the lane plays the whole clip
+(the cursor turns into a left-right arrow there), and from their lines once
+set. They snap to the timeline's grid. Outside them the lane is shaded in the
 editor and is not there for playback: steps, gates and notes rest, values hold
 (as they do around a clip). The content does not move, so a lane can start
 later or end earlier than its clip without being edited. Out at the clip's

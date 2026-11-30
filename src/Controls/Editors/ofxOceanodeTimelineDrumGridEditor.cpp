@@ -1359,7 +1359,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                 return false;
             };
             int handleRow = -1, handleCycle = 0;
-            const bool overHandle = (canvas.hovered || windowHovered) && drag == Drag::None &&
+            const bool overHandle = !canvasHoverBlocked && (canvas.hovered || windowHovered) && drag == Drag::None &&
                                     mouse.y >= top && mouse.y < gridBottom && handleAt(handleRow, handleCycle);
             if(overHandle) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);

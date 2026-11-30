@@ -35,6 +35,10 @@ struct ofxOceanodeTimelineClipEditorState {
     // resizingLaneId is this tag (which timeline's lanes are being drawn)
     // followed by the lane's key, so one handle resizes one lane.
     std::string laneKeyTag;
+    // The lane whose in or out point is being dragged (keyed as
+    // resizingLaneId), and which of the two.
+    std::string windowDragLaneId;
+    bool windowDragOut = false;
     float laneResizeStartMouseY = 0.0f;
     float laneResizeStartHeight = 0.0f;
     bool clipEditorOpen = false;

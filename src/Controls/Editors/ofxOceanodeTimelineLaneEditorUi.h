@@ -65,6 +65,10 @@ int divisionIndexForBeats(double beats);
 std::string compactParameterName(const std::string& path);
 ImU32 mutedTrackColor(const ofColor& color, float brightness, float saturation = 0.34f);
 bool hoverRect(const ImVec2& min, const ImVec2& max);
+// Set by the clip editor while it draws a lane's canvas under something of
+// its own that has the mouse (an in or out handle): hoverRect is then false,
+// so no canvas takes the click, however it finds its hover.
+inline bool canvasHoverBlocked = false;
 // A Dropdown lane's points hold option indices. When the bound parameter's
 // list gains or loses options, each point follows its option to its new
 // index, and a point whose option is gone is removed.

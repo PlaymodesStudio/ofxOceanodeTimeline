@@ -125,7 +125,8 @@ ImU32 mutedTrackColor(const ofColor& color, float brightness, float saturation) 
 }
 
 bool hoverRect(const ImVec2& min, const ImVec2& max) {
-    return ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+    return !canvasHoverBlocked &&
+           ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
            ImGui::IsMouseHoveringRect(min, max);
 }
 
