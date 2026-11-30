@@ -1,0 +1,1311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Global Track Viewer</title>
+<!--
+  Global Track Viewer (ofxOceanodeTimeline)
+
+  Open this file in a browser and drop a preset folder (or a folder of
+  presets, or a timeline.json) on the page. It draws the keyframe animation
+  of the timeline's Global Track: one curve for every parameter the keyframes
+  move, under the Marker Track's sections. Print it to get a PDF.
+
+  Self-contained on purpose: no build step, no server, no network.
+
+  The curves follow ofxOceanodeTimelineManager::applyGlobalTracks:
+   - a parameter glides between the nearest keyframes that hold it, shaped by
+     the leaving keyframe's ease (ofxOceanodeTimelineCurve::sigmoidFlex);
+   - across keyframes that lack it, it goes in a straight line;
+   - before its first keyframe and after its last, it is held;
+   - a clip's stretch, repeats and content offset are honoured
+     (ofxOceanodeTimelineClipTime).
+  What a preset does not store, and so is not reproduced: a parameter's type
+  (integers round, switches and dropdowns hold: see the glide / hold button
+  of a row), logarithmic glides, and lists of different lengths (drawn as
+  their minimum, mean and maximum).
+-->
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fcfcfb; --panel: #f1f0ec; --text: #0b0b0b; --text2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --base: #c3c2b7; --line: #2a78d6; --key: #eda100; --cross: #0b0b0b;
+  --label-w: 270px; --value-w: 130px; --row-h: 26px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151515; --panel: #222220; --text: #f0efec; --text2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --base: #4a4a45; --line: #3987e5; --key: #eda100; --cross: #f0efec;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  padding: 0 20px 40px;
+}
+#bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 0 10px; }
+#bar h1 { font-size: 15px; font-weight: 600; margin: 0 auto 0 0; }
+button, select, input[type=search], input[type=number] {
+  font: inherit; color: inherit; background: var(--bg);
+  border: 1px solid var(--base); border-radius: 6px; padding: 4px 10px;
+}
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: var(--panel); }
+button:disabled { opacity: .45; cursor: default; }
+#controls {
+  display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap;
+  padding: 8px 12px; background: var(--panel); border-radius: 8px; color: var(--text2);
+}
+#controls label { display: flex; align-items: center; gap: 6px; }
+#controls select { max-width: 320px; }
+#bpm { width: 84px; }
+#empty {
+  margin-top: 16px; border: 2px dashed var(--base); border-radius: 12px;
+  padding: 70px 20px; text-align: center; color: var(--text2); cursor: pointer;
+}
+#empty strong { display: block; font-size: 17px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
+#message { margin-top: 16px; padding: 12px 14px; background: var(--panel); border-radius: 8px; color: var(--text2); }
+#dropVeil {
+  position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center;
+  background: rgba(42, 120, 214, .16); border: 3px dashed var(--line);
+  font-size: 20px; font-weight: 600; pointer-events: none;
+}
+#dropVeil.on { display: flex; }
+
+#doc h2 { font-size: 20px; font-weight: 600; margin: 20px 0 2px; }
+#subtitle { color: var(--text2); margin-bottom: 12px; }
+#stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.stat { background: var(--panel); border-radius: 8px; padding: 7px 12px; }
+.stat span { display: block; font-size: 11px; color: var(--muted); }
+.stat b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+#chartWrap { position: relative; }
+#cross {
+  position: absolute; top: 0; bottom: 0; width: 1px; background: var(--cross);
+  pointer-events: none; display: none; z-index: 3;
+}
+table { border-collapse: collapse; width: 100%; }
+#chart { table-layout: fixed; }
+#chart col.cl { width: var(--label-w); }
+#chart col.cv { width: var(--value-w); }
+#chart thead { position: sticky; top: 0; z-index: 2; }
+#chart th { background: var(--bg); font-weight: 400; padding: 0; text-align: left; vertical-align: middle; }
+#chart th.hl { color: var(--muted); font-size: 11px; }
+#chart th.hv {
+  color: var(--text); font-size: 11px; text-align: right; padding-left: 8px;
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#chart thead tr:last-child th { border-bottom: 1px solid var(--base); }
+.rel { position: relative; }
+.secs { height: 22px; }
+.sec {
+  position: absolute; top: 0; height: 22px; padding: 0 4px; line-height: 19px; font-size: 11px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border-top: 3px solid var(--base); border-left: 1px solid var(--base); color: var(--text2);
+}
+.sec.alt { background: var(--panel); }
+.sec b { font-weight: 600; color: var(--text); margin-right: 3px; }
+.keys { height: 34px; }
+.kf {
+  position: absolute; bottom: 3px; width: 9px; height: 9px; margin-left: -4.5px;
+  transform: rotate(45deg); background: var(--key); border: 1px solid rgba(0, 0, 0, .5);
+}
+.ticks { height: 32px; }
+.tick {
+  position: absolute; top: 0; transform: translateX(-50%); text-align: center;
+  font-size: 10.5px; line-height: 13px; color: var(--muted); white-space: nowrap;
+  font-variant-numeric: tabular-nums; padding-top: 5px;
+}
+.tick::before { content: ""; position: absolute; left: 50%; top: 0; height: 4px; border-left: 1px solid var(--base); }
+.tick i { font-style: normal; display: block; color: var(--text2); }
+
+#chart td { padding: 0; }
+#chart tr.gh td { padding: 10px 0 3px; font-weight: 600; font-size: 12px; }
+tr.gh .cv2 { color: var(--muted); font-weight: 400; }
+tr.gh .cnt { color: var(--muted); font-weight: 400; margin-left: 8px; font-size: 11px; }
+tr.r td { border-bottom: 1px solid var(--grid); }
+td.l {
+  padding-left: 14px !important; color: var(--text2); font-size: 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+tr.same td.l, tr.same td.v { color: var(--muted); }
+td.v {
+  text-align: right; font-size: 11.5px; color: var(--muted); padding-left: 8px !important;
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+td.v.live { color: var(--text); }
+.plot { position: relative; height: var(--row-h); }
+svg.pl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
+svg.pl path { fill: none; vector-effect: non-scaling-stroke; }
+.g { stroke: var(--grid); stroke-width: 1; }
+.c { stroke: var(--line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.c.thin { stroke-width: 1; opacity: .75; }
+.d { stroke: var(--line); stroke-width: 5; stroke-linecap: round; }
+.flat { stroke: var(--base); stroke-width: 1.5; }
+.en { stroke: var(--base); stroke-width: 1; }
+.ee { stroke: var(--line); stroke-width: 1.5; }
+.held {
+  position: absolute; top: 3px; bottom: 3px; padding: 0 4px; font-size: 11px; line-height: calc(var(--row-h) - 8px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border-left: 2px solid var(--line); background: var(--panel); color: var(--text2);
+}
+.mode {
+  font-size: 10px; padding: 0 5px; margin-right: 6px; border-radius: 4px; color: var(--muted);
+  line-height: 15px; vertical-align: 1px;
+}
+.mode.on { color: var(--bg); background: var(--line); border-color: var(--line); }
+.tag { font-size: 10px; color: var(--muted); margin-left: 6px; }
+
+#doc h3 { font-size: 14px; font-weight: 600; margin: 26px 0 8px; }
+#legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 3px 18px; font-size: 12px; color: var(--text2); }
+#legend .n { display: inline-block; min-width: 22px; font-weight: 600; color: var(--text); }
+#legend .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+#legend .at { color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
+#transitions { font-size: 12px; }
+#transitions th {
+  text-align: left; font-weight: 400; color: var(--muted); font-size: 11px;
+  padding: 4px 10px 4px 0; border-bottom: 1px solid var(--base);
+}
+#transitions td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--grid); vertical-align: top; font-variant-numeric: tabular-nums; }
+#transitions td.w { white-space: nowrap; }
+#transitions tr.clip td { font-weight: 600; padding-top: 12px; }
+.chg { display: inline-block; margin: 0 12px 2px 0; white-space: nowrap; }
+.chg .pp { color: var(--muted); }
+.chg .ar { color: var(--muted); margin: 0 3px; }
+#notes { margin-top: 22px; color: var(--muted); font-size: 11.5px; max-width: 900px; }
+
+@page { size: A4 landscape; margin: 10mm; }
+@media print {
+  :root {
+    --bg: #ffffff; --panel: #f1f0ec; --text: #0b0b0b; --text2: #52514e; --muted: #7d7b75;
+    --grid: #e1e0d9; --base: #c3c2b7; --line: #2a78d6; --key: #eda100;
+    --label-w: 220px; --value-w: 105px; --row-h: 20px;
+  }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { padding: 0; font-size: 11px; }
+  #bar, #controls, #empty, #message, #dropVeil, #cross, .mode:not(.on) { display: none !important; }
+  #chart thead { position: static; }
+  #chart tbody, tr { break-inside: avoid; page-break-inside: avoid; }
+  #doc h2 { margin-top: 0; }
+  #doc h3 { break-after: avoid; page-break-after: avoid; }
+}
+</style>
+</head>
+<body>
+
+<header id="bar">
+  <h1>Global Track Viewer</h1>
+  <button id="pickFolder" type="button">Open preset folder…</button>
+  <button id="pickFile" type="button">Open timeline.json…</button>
+  <button id="print" type="button" disabled>Print / save as PDF</button>
+  <input type="file" id="folderInput" webkitdirectory multiple hidden>
+  <input type="file" id="fileInput" accept=".json,application/json" hidden>
+</header>
+
+<div id="controls" hidden>
+  <label id="presetLabel">Preset <select id="presetSel"></select></label>
+  <label id="timelineLabel">Timeline <select id="timelineSel"></select></label>
+  <label>Filter <input id="filter" type="search" placeholder="node or parameter"></label>
+  <label><input type="checkbox" id="showAll"> Show unchanged parameters</label>
+  <label>BPM <input id="bpm" type="number" min="1" max="999" step="0.01"></label>
+</div>
+
+<div id="empty">
+  <strong>Drop a preset folder here</strong>
+  A folder holding several presets works too, and so does a timeline.json on its own.<br>
+  Nothing leaves this computer: the files are read by this page only.
+</div>
+<div id="message" hidden></div>
+
+<section id="doc" hidden>
+  <h2 id="title"></h2>
+  <div id="subtitle"></div>
+  <div id="stats"></div>
+  <div id="chartWrap">
+    <table id="chart"></table>
+    <div id="cross"></div>
+  </div>
+  <h3 id="legendTitle">Markers</h3>
+  <div id="legend"></div>
+  <h3>Keyframes and what each one changes</h3>
+  <table id="transitions"></table>
+  <p id="notes">
+    Each curve is drawn on its own scale, from the parameter's lowest keyframe value to its highest.
+    Parameters glide between the nearest keyframes that hold them, shaped by the easing of the keyframe they leave,
+    and are held before their first keyframe and after their last. A preset does not store parameter types, so
+    integers are not rounded and logarithmic parameters are drawn as straight glides; a toggle or a dropdown holds
+    its value until the next keyframe in playback: use a row's glide / hold button to draw it that way.
+  </p>
+</section>
+
+<div id="dropVeil">Drop to open</div>
+
+<script>
+(function () {
+'use strict';
+
+var $ = function (id) { return document.getElementById(id); };
+var collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+var HOLD_KEY = 'globalTrackViewer.hold';
+var EDGE = 1e-6;
+
+var state = {
+  presets: [],      // {dir, label, timelineFile, transportFile, data, transportBpm}
+  preset: null,
+  timelineIndex: 0,
+  model: null,
+  hold: loadHold(),
+  live: [],         // rows whose value cell follows the pointer
+  hovering: false
+};
+
+// ---------------------------------------------------------------- helpers
+
+function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+function positiveModulo(a, n) { return ((a % n) + n) % n; }
+function isObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+function finite(v, fallback) { var n = Number(v); return isFinite(n) ? n : fallback; }
+
+function esc(text) {
+  return String(text).replace(/[&<>"']/g, function (ch) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+  });
+}
+
+function loadHold() {
+  try {
+    var saved = JSON.parse(localStorage.getItem(HOLD_KEY) || '{}');
+    return isObject(saved) ? saved : {};
+  } catch (error) { return {}; }
+}
+function saveHold() {
+  try { localStorage.setItem(HOLD_KEY, JSON.stringify(state.hold)); } catch (error) { /* private window */ }
+}
+
+function fmtNumber(n) {
+  if (!isFinite(n)) return '–';
+  var a = Math.abs(n);
+  if (a >= 1000) return String(Math.round(n));
+  if (a >= 100) return String(+n.toFixed(1));
+  if (a >= 1) return String(+n.toFixed(3));
+  if (a === 0) return '0';
+  return String(Number(n.toPrecision(3)));
+}
+function fmtBeat(beat) { return String(+beat.toFixed(2)); }
+function fmtTime(beat, tenths) {
+  var bpm = currentBpm();
+  var seconds = Math.max(0, beat * 60 / bpm);
+  var whole = tenths ? Math.floor(seconds * 10) / 10 : Math.round(seconds);
+  var minutes = Math.floor(whole / 60);
+  var rest = whole - minutes * 60;
+  var text = tenths ? rest.toFixed(1) : String(Math.round(rest));
+  if (rest < 10) text = '0' + text;
+  return minutes + ':' + text;
+}
+function currentBpm() {
+  var bpm = Number($('bpm').value);
+  return isFinite(bpm) && bpm > 0 ? bpm : 120;
+}
+function cssColor(color, fallback) {
+  if (!isObject(color)) return fallback;
+  var r = finite(color.r, NaN), g = finite(color.g, NaN), b = finite(color.b, NaN);
+  if (isNaN(r) || isNaN(g) || isNaN(b)) return fallback;
+  return 'rgb(' + clamp(Math.round(r), 0, 255) + ',' + clamp(Math.round(g), 0, 255) + ',' + clamp(Math.round(b), 0, 255) + ')';
+}
+
+// ofxOceanodeTimelineCurve::sigmoidFlex
+function sigmoidFlex(x, inflection, steepness) {
+  x = clamp(x, 0, 1);
+  inflection = clamp(inflection, 0.01, 0.99);
+  steepness = clamp(steepness, 0.1, 10);
+  if (Math.abs(inflection - 0.5) <= 1e-6 && Math.abs(steepness - 1) <= 1e-6) return x;
+  var epsilon = 0.0001;
+  if (x < epsilon) return 0;
+  if (x > 1 - epsilon) return 1;
+  var a = Math.pow(x / inflection, steepness);
+  var b = Math.pow((1 - x) / (1 - inflection), steepness);
+  var denominator = a + b;
+  return denominator < epsilon ? 0.5 : a / denominator;
+}
+function isNeutralEase(keyframe) {
+  return Math.abs(keyframe.inflection - 0.5) < 1e-4 && Math.abs(keyframe.steepness - 1) < 1e-4;
+}
+
+// ofxOceanodeTimelineClipTime
+function timelineToSourceBeat(clip, timelineBeat) {
+  var local = Math.max(0, timelineBeat - clip.start);
+  var played = clip.repeat
+    ? positiveModulo(local, clip.sourceDuration * clip.stretch) / clip.stretch
+    : local * clip.sourceDuration / Math.max(1 / 24, clip.duration);
+  if (clip.offset <= 0) return played;
+  var rotated = played + clip.offset;
+  return rotated >= clip.sourceDuration ? rotated - clip.sourceDuration : rotated;
+}
+function sourceToTimelineBeat(clip, sourceBeat, cycle) {
+  if (clip.offset > 0) {
+    sourceBeat -= clip.offset;
+    if (sourceBeat < -1e-9) sourceBeat += clip.sourceDuration;
+  }
+  if (clip.repeat) return clip.start + (cycle * clip.sourceDuration + sourceBeat) * clip.stretch;
+  return clip.start + sourceBeat * clip.duration / clip.sourceDuration;
+}
+
+function upperBound(sorted, value) {
+  var lo = 0, hi = sorted.length;
+  while (lo < hi) {
+    var mid = (lo + hi) >> 1;
+    if (sorted[mid] <= value) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+// ---------------------------------------------------------------- reading files
+
+function readText(file) {
+  return new Promise(function (resolve, reject) {
+    var reader = new FileReader();
+    reader.onload = function () { resolve(String(reader.result)); };
+    reader.onerror = function () { reject(reader.error || new Error('The file could not be read.')); };
+    reader.readAsText(file);
+  });
+}
+function entryFile(entry) {
+  return new Promise(function (resolve, reject) { entry.file(resolve, reject); });
+}
+// (readEntries hands a folder over in batches: keep asking until it is empty.)
+function readAllEntries(directory) {
+  return new Promise(function (resolve, reject) {
+    var reader = directory.createReader();
+    var all = [];
+    (function next() {
+      reader.readEntries(function (batch) {
+        if (!batch.length) { resolve(all); return; }
+        for (var i = 0; i < batch.length; i++) all.push(batch[i]);
+        next();
+      }, reject);
+    })();
+  });
+}
+function wanted(name) {
+  var lower = name.toLowerCase();
+  return lower === 'timeline.json' || lower === 'transport.json' ? lower : '';
+}
+async function walk(entry, parent, depth, found) {
+  if (entry.isFile) {
+    var name = wanted(entry.name);
+    if (name) found.push({ dir: parent, name: name, file: await entryFile(entry) });
+    return;
+  }
+  if (!entry.isDirectory || depth > 6 || entry.name.charAt(0) === '.') return;
+  var here = parent ? parent + '/' + entry.name : entry.name;
+  var children = await readAllEntries(entry);
+  for (var i = 0; i < children.length; i++) await walk(children[i], here, depth + 1, found);
+}
+
+async function loadDropped(entries, looseFiles) {
+  showMessage('Reading…');
+  try {
+    var found = [];
+    var single = entries.length + looseFiles.length === 1;
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      if (entry.isFile && single) {
+        found.push({ dir: '', name: 'timeline.json', file: await entryFile(entry), label: entry.name });
+      } else await walk(entry, '', 0, found);
+    }
+    for (var j = 0; j < looseFiles.length; j++) {
+      var file = looseFiles[j];
+      var name = single ? 'timeline.json' : wanted(file.name);
+      if (name) found.push({ dir: '', name: name, file: file, label: file.name });
+    }
+    await openFound(found);
+  } catch (error) {
+    showMessage('Could not read what was dropped: ' + (error && error.message ? error.message : error));
+  }
+}
+
+async function loadPicked(fileList, singleFile) {
+  showMessage('Reading…');
+  try {
+    var found = [];
+    for (var i = 0; i < fileList.length; i++) {
+      var file = fileList[i];
+      if (singleFile) { found.push({ dir: '', name: 'timeline.json', file: file, label: file.name }); continue; }
+      var name = wanted(file.name);
+      if (!name) continue;
+      var relative = file.webkitRelativePath || file.name;
+      var cut = relative.lastIndexOf('/');
+      found.push({ dir: cut > 0 ? relative.slice(0, cut) : '', name: name, file: file });
+    }
+    await openFound(found);
+  } catch (error) {
+    showMessage('Could not read the selection: ' + (error && error.message ? error.message : error));
+  }
+}
+
+async function openFound(found) {
+  var byDir = new Map();
+  found.forEach(function (item) {
+    if (!byDir.has(item.dir)) byDir.set(item.dir, { dir: item.dir });
+    var slot = byDir.get(item.dir);
+    slot[item.name] = item.file;
+    if (item.label && item.name === 'timeline.json') slot.label = item.label;
+  });
+  var presets = [];
+  byDir.forEach(function (slot) {
+    if (!slot['timeline.json']) return;
+    var parts = slot.dir.split('/');
+    presets.push({
+      dir: slot.dir,
+      label: slot.dir ? parts[parts.length - 1] : (slot.label || 'timeline.json'),
+      timelineFile: slot['timeline.json'],
+      transportFile: slot['transport.json'] || null,
+      data: null,
+      transportBpm: 0
+    });
+  });
+  if (!presets.length) {
+    showMessage('No timeline.json was found there. Drop a preset folder, a folder of presets, or a timeline.json.');
+    return;
+  }
+  presets.sort(function (a, b) { return collator.compare(a.dir, b.dir); });
+  state.presets = presets;
+  $('presetSel').innerHTML = presets.map(function (preset, index) {
+    return '<option value="' + index + '" title="' + esc(preset.dir) + '">' + esc(preset.label) + '</option>';
+  }).join('');
+  $('presetLabel').hidden = presets.length < 2;
+  await selectPreset(0);
+}
+
+function keyframeCount(timeline) {
+  var count = 0;
+  (Array.isArray(timeline.tracks) ? timeline.tracks : []).forEach(function (track) {
+    if (!isObject(track) || !track.isGlobalTrack) return;
+    (Array.isArray(track.clips) ? track.clips : []).forEach(function (clip) {
+      if (isObject(clip) && Array.isArray(clip.globalKeyframes)) count += clip.globalKeyframes.length;
+    });
+  });
+  return count;
+}
+function timelinesOf(data) {
+  if (Array.isArray(data.timelines) && data.timelines.length) return data.timelines.filter(isObject);
+  // (A file from before timelines were a list: the tracks at the top.)
+  if (Array.isArray(data.tracks)) return [data];
+  return [];
+}
+function timelineName(timeline, index) {
+  if (isObject(timeline.play) && timeline.play.name) return String(timeline.play.name);
+  if (timeline.name) return String(timeline.name);
+  if (timeline.id) return String(timeline.id);
+  return 'Timeline ' + (index + 1);
+}
+
+async function selectPreset(index) {
+  var preset = state.presets[index];
+  if (!preset) return;
+  state.preset = preset;
+  $('presetSel').value = String(index);
+  $('controls').hidden = false;
+  $('empty').hidden = true;
+  if (preset.data === null) {
+    try {
+      var parsed = JSON.parse(await readText(preset.timelineFile));
+      preset.data = isObject(parsed) ? parsed : {};
+    } catch (error) {
+      preset.data = {};
+      preset.broken = true;
+    }
+    if (preset.transportFile) {
+      try {
+        var transport = JSON.parse(await readText(preset.transportFile));
+        if (isObject(transport)) preset.transportBpm = finite(transport.bpm, 0);
+      } catch (error) { /* the timeline's own tempo is used */ }
+    }
+  }
+  var timelines = timelinesOf(preset.data);
+  var firstWithKeys = -1;
+  $('timelineSel').innerHTML = timelines.map(function (timeline, i) {
+    var count = keyframeCount(timeline);
+    if (count > 0 && firstWithKeys < 0) firstWithKeys = i;
+    return '<option value="' + i + '">' + esc(timelineName(timeline, i)) +
+           (count > 0 ? ' (' + count + ' keyframes)' : ' (no Global Track keyframes)') + '</option>';
+  }).join('');
+  $('timelineLabel').hidden = timelines.length < 2;
+  selectTimeline(firstWithKeys < 0 ? 0 : firstWithKeys);
+}
+
+function selectTimeline(index) {
+  var preset = state.preset;
+  var timelines = timelinesOf(preset.data);
+  state.timelineIndex = index;
+  state.model = null;
+  $('print').disabled = true;
+  if (preset.broken) { showMessage(preset.label + ': the timeline.json could not be read as JSON.'); return; }
+  if (!timelines.length) { showMessage(preset.label + ': this file is not an ofxOceanodeTimeline timeline.json.'); return; }
+  var timeline = timelines[index];
+  $('timelineSel').value = String(index);
+  var play = isObject(timeline.play) ? timeline.play : {};
+  var bpm = finite(play.bpm, 0) > 0 ? finite(play.bpm, 0) : preset.transportBpm > 0 ? preset.transportBpm : 120;
+  $('bpm').value = String(+bpm.toFixed(3));
+  var model = buildModel(preset, timeline, index);
+  if (!model.clips.length) {
+    showMessage(preset.label + ' · ' + timelineName(timeline, index) + ': no Global Track keyframes.');
+    return;
+  }
+  state.model = model;
+  $('print').disabled = false;
+  render();
+}
+
+function showMessage(text) {
+  $('message').textContent = text;
+  $('message').hidden = false;
+  $('doc').hidden = true;
+}
+
+// ---------------------------------------------------------------- the model
+
+function parseTokens(text) {
+  var parts = text.split(','), out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var token = parts[i].trim();
+    if (token) out.push(token);
+  }
+  return out;
+}
+function toNumbers(tokens) {
+  if (!tokens.length) return null;
+  var out = new Array(tokens.length);
+  for (var i = 0; i < tokens.length; i++) {
+    var n = Number(tokens[i]);
+    if (!isFinite(n)) return null;
+    out[i] = n;
+  }
+  return out;
+}
+function sameNumbers(a, b) {
+  if (a.length !== b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    var tolerance = 1e-6 * Math.max(1, Math.abs(a[i]), Math.abs(b[i]));
+    if (Math.abs(a[i] - b[i]) > tolerance) return false;
+  }
+  return true;
+}
+
+function buildModel(preset, timeline, timelineIndex) {
+  var clips = [], markers = [];
+  var tracks = Array.isArray(timeline.tracks) ? timeline.tracks : [];
+  tracks.forEach(function (track) {
+    if (!isObject(track)) return;
+    if (track.isMarkerTrack && Array.isArray(track.markers)) {
+      track.markers.forEach(function (marker) {
+        if (!isObject(marker)) return;
+        markers.push({
+          beat: finite(marker.beat, 0),
+          title: marker.title ? String(marker.title) : 'Marker',
+          description: marker.description ? String(marker.description) : '',
+          color: cssColor(marker.color, '')
+        });
+      });
+    }
+    if (!track.isGlobalTrack || !Array.isArray(track.clips)) return;
+    track.clips.forEach(function (source) {
+      if (!isObject(source) || !Array.isArray(source.globalKeyframes)) return;
+      var keyframes = [];
+      source.globalKeyframes.forEach(function (keyframe) {
+        if (!isObject(keyframe)) return;
+        var ease = isObject(keyframe.ease) ? keyframe.ease : {};
+        keyframes.push({
+          beat: Math.max(0, finite(keyframe.beat, 0)),
+          values: isObject(keyframe.values) ? keyframe.values : {},
+          inflection: clamp(finite(ease.inflection, 0.5), 0.01, 0.99),
+          steepness: clamp(finite(ease.steepness, 1), 0.1, 10)
+        });
+      });
+      if (!keyframes.length) return;
+      keyframes.sort(function (a, b) { return a.beat - b.beat; });
+      var duration = Math.max(1 / 24, finite(source.durationBeats, 0));
+      var sourceDuration = Math.max(1 / 24, finite(source.contentDurationBeats, duration));
+      var repeat = source.repeatContent === undefined ? true : !!source.repeatContent;
+      var stretch = Math.max(1 / 1024, finite(source.contentStretch, repeat ? 1 : duration / sourceDuration));
+      var offset = finite(source.contentOffsetBeats, 0);
+      offset = offset > 0 ? positiveModulo(offset, sourceDuration) : 0;
+      if (offset >= sourceDuration - 1e-9) offset = 0;
+      var clip = {
+        name: source.name ? String(source.name) : 'Clip',
+        trackName: track.name ? String(track.name) : 'Global Track',
+        color: cssColor(track.color, ''),
+        muted: !!source.muted || !!track.muted,
+        start: finite(source.startBeat, 0),
+        duration: duration,
+        sourceDuration: sourceDuration,
+        repeat: repeat,
+        stretch: stretch,
+        offset: offset,
+        keyframes: keyframes,
+        beats: keyframes.map(function (keyframe) { return keyframe.beat; }),
+        keyTimes: [],   // {beat (timeline), index, cycle}: where each keyframe plays
+        samples: []
+      };
+      clip.end = clip.start + clip.duration;
+      var cycles = clip.repeat ? clamp(Math.ceil(clip.duration / (clip.sourceDuration * clip.stretch) - 1e-9), 1, 2000) : 1;
+      clip.cycles = cycles;
+      for (var cycle = 0; cycle < cycles; cycle++) {
+        for (var k = 0; k < keyframes.length; k++) {
+          var at = sourceToTimelineBeat(clip, keyframes[k].beat, cycle);
+          if (at >= clip.start - EDGE && at <= clip.end + EDGE) clip.keyTimes.push({ beat: at, index: k, cycle: cycle });
+        }
+      }
+      clip.keyTimes.sort(function (a, b) { return a.beat - b.beat; });
+      clips.push(clip);
+    });
+  });
+  // (The file's own marker list, from before the Marker Track.)
+  if (Array.isArray(timeline.markers)) {
+    timeline.markers.forEach(function (marker) {
+      if (!isObject(marker)) return;
+      markers.push({
+        beat: finite(marker.beat, 0),
+        title: marker.title ? String(marker.title) : marker.name ? String(marker.name) : 'Marker',
+        description: '', color: ''
+      });
+    });
+  }
+  markers.sort(function (a, b) { return a.beat - b.beat; });
+  clips.sort(function (a, b) { return a.start - b.start; });
+
+  var model = {
+    presetLabel: preset.label,
+    timelineName: timelineName(timeline, timelineIndex),
+    tempoAutomation: isObject(timeline.tempo) && !!timeline.tempo.enabled &&
+                     Array.isArray(timeline.tempo.points) && timeline.tempo.points.length > 0,
+    clips: clips, markers: markers, rows: [],
+    start: 0, end: 1, keyframeTotal: 0
+  };
+  if (!clips.length) return model;
+  model.start = Math.min.apply(null, clips.map(function (clip) { return clip.start; }));
+  model.end = Math.max.apply(null, clips.map(function (clip) { return clip.end; }));
+  if (!(model.end > model.start)) model.end = model.start + 1;
+  clips.forEach(function (clip) { model.keyframeTotal += clip.keyframes.length; });
+  var number = 0;
+  markers.forEach(function (marker) {
+    marker.inside = marker.beat >= model.start - EDGE && marker.beat < model.end - EDGE;
+    marker.number = marker.inside ? ++number : 0;
+  });
+  buildSamples(model);
+  buildRows(model);
+  return model;
+}
+
+// Where every curve is evaluated: evenly across the view, and a hair either
+// side of each keyframe so corners and held steps stay sharp.
+function sampleAt(clip, timelineBeat) {
+  var sourceBeat = timelineToSourceBeat(clip, timelineBeat);
+  var beats = clip.beats, count = beats.length;
+  var after = upperBound(beats, sourceBeat);
+  var before = after - 1;
+  var eased = 0;
+  if (before >= 0 && after < count) {
+    var span = beats[after] - beats[before];
+    var linear = span <= 1e-9 ? 0 : clamp((sourceBeat - beats[before]) / span, 0, 1);
+    eased = sigmoidFlex(linear, clip.keyframes[before].inflection, clip.keyframes[before].steepness);
+  }
+  return { beat: timelineBeat, sourceBeat: sourceBeat, before: before, after: after, eased: eased };
+}
+function buildSamples(model) {
+  var steps = 480, span = model.end - model.start;
+  model.clips.forEach(function (clip) {
+    var last = clip.end - EDGE;
+    var at = [clip.start, last];
+    for (var i = 0; i <= steps; i++) {
+      var beat = model.start + span * i / steps;
+      if (beat > clip.start && beat < last) at.push(beat);
+    }
+    clip.keyTimes.forEach(function (key) {
+      if (key.beat - EDGE > clip.start) at.push(Math.min(last, key.beat - EDGE));
+      if (key.beat + EDGE < last) at.push(key.beat + EDGE);
+    });
+    at.sort(function (a, b) { return a - b; });
+    clip.samples = [];
+    var previous = -Infinity;
+    for (var j = 0; j < at.length; j++) {
+      if (at[j] - previous < 1e-9) continue;
+      previous = at[j];
+      clip.samples.push(sampleAt(clip, at[j]));
+    }
+  });
+}
+
+function buildRows(model) {
+  var clips = model.clips;
+  var byPath = new Map();
+  var rows = [];
+  clips.forEach(function (clip, clipIndex) {
+    clip.keyframes.forEach(function (keyframe, keyIndex) {
+      var values = keyframe.values;
+      var paths = Object.keys(values);
+      for (var i = 0; i < paths.length; i++) {
+        var text = values[paths[i]];
+        if (typeof text !== 'string') continue;
+        var row = byPath.get(paths[i]);
+        if (!row) {
+          row = { path: paths[i], raw: clips.map(function (c) { return new Array(c.keyframes.length).fill(null); }) };
+          byPath.set(paths[i], row);
+          rows.push(row);
+        }
+        row.raw[clipIndex][keyIndex] = text;
+      }
+    });
+  });
+
+  rows.forEach(function (row) {
+    var cut = row.path.lastIndexOf('/');
+    row.group = cut > 0 ? row.path.slice(0, cut) : '(patch)';
+    row.name = cut >= 0 ? row.path.slice(cut + 1) : row.path;
+    row.search = row.path.toLowerCase();
+
+    var numeric = true, list = false, present = 0, lengths = new Set(), firstText = null, textChanges = false;
+    row.numbers = row.raw.map(function (texts) {
+      return texts.map(function (text) {
+        if (text === null) return null;
+        present++;
+        var trimmed = text.trim();
+        if (firstText === null) firstText = trimmed; else if (trimmed !== firstText) textChanges = true;
+        var numbers = toNumbers(parseTokens(text));
+        if (numbers === null) { numeric = false; return null; }
+        if (numbers.length > 1) list = true;
+        lengths.add(numbers.length);
+        return numbers;
+      });
+    });
+    row.missing = model.keyframeTotal - present;
+    row.kind = !numeric ? 'text' : list ? 'list' : 'number';
+    row.firstText = firstText === null ? '' : firstText;
+
+    if (row.kind === 'text') {
+      row.changing = textChanges;
+      row.series = null; row.width = 0; row.low = 0; row.high = 0; row.summary = false;
+      return;
+    }
+    // What is drawn: the values themselves, or for lists too long or of
+    // changing length, their minimum, mean and maximum.
+    var length = lengths.values().next().value;
+    row.summary = row.kind === 'list' && (lengths.size > 1 || length > 32);
+    row.listLength = lengths.size > 1 ? 0 : length;
+    row.series = row.numbers.map(function (perKey) {
+      return perKey.map(function (numbers) {
+        if (numbers === null || !row.summary) return numbers;
+        var low = Infinity, high = -Infinity, sum = 0;
+        for (var i = 0; i < numbers.length; i++) { low = Math.min(low, numbers[i]); high = Math.max(high, numbers[i]); sum += numbers[i]; }
+        return [low, sum / numbers.length, high];
+      });
+    });
+    row.width = row.summary ? 3 : length;
+    var first = null, changing = false, low = Infinity, high = -Infinity;
+    row.numbers.forEach(function (perKey) {
+      perKey.forEach(function (numbers) {
+        if (numbers === null) return;
+        if (first === null) first = numbers; else if (!sameNumbers(first, numbers)) changing = true;
+        for (var i = 0; i < numbers.length; i++) { low = Math.min(low, numbers[i]); high = Math.max(high, numbers[i]); }
+      });
+    });
+    row.changing = changing;
+    row.low = low; row.high = high;
+    row.first = first;
+  });
+
+  rows.sort(function (a, b) { return collator.compare(a.group, b.group) || collator.compare(a.name, b.name); });
+  model.rows = rows;
+  model.changingCount = rows.filter(function (row) { return row.changing; }).length;
+}
+
+// The nearest keyframes holding a parameter, each side of a sample
+// (applyGlobalTracks): null when the clip never holds it.
+function holders(presentPerKey, sample) {
+  var count = presentPerKey.length;
+  var a = Math.min(sample.before, count - 1), b = Math.max(sample.after, 0);
+  while (a >= 0 && presentPerKey[a] === null) a--;
+  while (b < count && presentPerKey[b] === null) b++;
+  if (a < 0 && b >= count) return null;
+  if (a < 0) a = b;
+  if (b >= count) b = a;
+  return [a, b];
+}
+function valueAt(row, clipIndex, clip, sample) {
+  var series = row.series[clipIndex];
+  var pair = holders(series, sample);
+  if (pair === null) return null;
+  var a = pair[0], b = pair[1];
+  var from = series[a];
+  if (a === b || state.hold[row.path]) return from;
+  var to = series[b];
+  var span = clip.beats[b] - clip.beats[a];
+  if (span <= 1e-9) return from;
+  // (A parameter some keyframes in between lack crosses them in a straight line.)
+  var t = a === sample.before && b === sample.after ? sample.eased
+        : clamp((sample.sourceBeat - clip.beats[a]) / span, 0, 1);
+  if (t <= 0) return from;
+  var out = new Array(from.length);
+  for (var i = 0; i < from.length; i++) out[i] = from[i] + ((i < to.length ? to[i] : from[i]) - from[i]) * t;
+  return out;
+}
+function textAt(row, clipIndex, sample) {
+  var texts = row.raw[clipIndex];
+  var pair = holders(texts, sample);
+  return pair === null ? null : texts[pair[0]].trim();
+}
+
+function describeNumbers(row, numbers) {
+  if (numbers === null) return '–';
+  if (row.kind === 'number') return fmtNumber(numbers[0]);
+  if (row.summary) return '[list] ' + fmtNumber(numbers[0]) + ' … ' + fmtNumber(numbers[2]);
+  var low = Infinity, high = -Infinity;
+  for (var i = 0; i < numbers.length; i++) { low = Math.min(low, numbers[i]); high = Math.max(high, numbers[i]); }
+  return '[' + numbers.length + '] ' + fmtNumber(low) + ' … ' + fmtNumber(high);
+}
+function describeKeyframe(row, clipIndex, keyIndex) {
+  if (row.kind === 'text') return '"' + row.raw[clipIndex][keyIndex].trim() + '"';
+  return describeNumbers(row, row.series[clipIndex][keyIndex]);
+}
+function restingText(row) {
+  if (row.kind === 'text') return row.changing ? 'text' : row.firstText;
+  if (!row.changing) return describeNumbers(row, row.summary ? summaryOf(row.first) : row.first);
+  return (row.kind === 'list' ? '[list] ' : '') + fmtNumber(row.low) + ' – ' + fmtNumber(row.high);
+}
+function summaryOf(numbers) {
+  var low = Infinity, high = -Infinity, sum = 0;
+  for (var i = 0; i < numbers.length; i++) { low = Math.min(low, numbers[i]); high = Math.max(high, numbers[i]); sum += numbers[i]; }
+  return [low, sum / numbers.length, high];
+}
+
+// ---------------------------------------------------------------- drawing
+
+var VIEW_W = 1000, VIEW_H = 100, PAD = 14;
+
+function xOf(model, beat) { return (beat - model.start) / (model.end - model.start) * VIEW_W; }
+function percent(model, beat) { return ((beat - model.start) / (model.end - model.start) * 100).toFixed(3); }
+function yOf(row, value) {
+  if (!(row.high > row.low)) return VIEW_H / 2;
+  return VIEW_H - PAD - (value - row.low) / (row.high - row.low) * (VIEW_H - 2 * PAD);
+}
+
+function gridPath(model) {
+  var d = '';
+  model.clips.forEach(function (clip) {
+    clip.keyTimes.forEach(function (key) {
+      var x = xOf(model, key.beat).toFixed(2);
+      d += 'M' + x + ' 0V' + VIEW_H;
+    });
+  });
+  return d;
+}
+
+function numberPlot(row, model, grid) {
+  var html = '<svg class="pl" viewBox="0 0 ' + VIEW_W + ' ' + VIEW_H + '" preserveAspectRatio="none">';
+  if (grid) html += '<path class="g" d="' + grid + '"/>';
+  if (!row.changing) {
+    var flat = '';
+    model.clips.forEach(function (clip, clipIndex) {
+      var held = row.series[clipIndex].some(function (numbers) { return numbers !== null; });
+      if (held) flat += 'M' + xOf(model, clip.start).toFixed(2) + ' 50L' + xOf(model, clip.end).toFixed(2) + ' 50';
+    });
+    if (flat) html += '<path class="flat" d="' + flat + '"/>';
+    return html + '</svg>';
+  }
+  var width = row.width;
+  var lines = new Array(width).fill('');
+  var dots = '';
+  model.clips.forEach(function (clip, clipIndex) {
+    var started = false;
+    clip.samples.forEach(function (sample) {
+      var value = valueAt(row, clipIndex, clip, sample);
+      if (value === null) { started = false; return; }
+      var x = xOf(model, sample.beat).toFixed(2);
+      for (var i = 0; i < width; i++) lines[i] += (started ? 'L' : 'M') + x + ' ' + yOf(row, value[i]).toFixed(1);
+      started = true;
+    });
+    if (width <= 4) {
+      var series = row.series[clipIndex];
+      clip.keyTimes.forEach(function (key) {
+        var numbers = series[key.index];
+        if (numbers === null) return;
+        var x = xOf(model, key.beat).toFixed(2);
+        for (var i = 0; i < width; i++) dots += 'M' + x + ' ' + yOf(row, numbers[i]).toFixed(1) + 'l0.01 0';
+      });
+    }
+  });
+  for (var i = 0; i < width; i++) {
+    if (!lines[i]) continue;
+    var thin = width > 1 && !(row.summary && i === 1);
+    html += '<path class="c' + (thin ? ' thin' : '') + '" d="' + lines[i] + '"/>';
+  }
+  if (dots) html += '<path class="d" d="' + dots + '"/>';
+  return html + '</svg>';
+}
+
+function textPlot(row, model, grid) {
+  var html = '<svg class="pl" viewBox="0 0 ' + VIEW_W + ' ' + VIEW_H + '" preserveAspectRatio="none">' +
+             (grid ? '<path class="g" d="' + grid + '"/>' : '') + '</svg>';
+  model.clips.forEach(function (clip, clipIndex) {
+    var current = null, from = 0;
+    function flush(to) {
+      if (current === null || !(to > from)) return;
+      var left = percent(model, from), width = ((to - from) / (model.end - model.start) * 100).toFixed(3);
+      html += '<div class="held" style="left:' + left + '%;width:' + width + '%" title="' + esc(current) + '">' + esc(current) + '</div>';
+    }
+    clip.samples.forEach(function (sample) {
+      var text = textAt(row, clipIndex, sample);
+      if (text === current) return;
+      flush(sample.beat);
+      current = text;
+      from = sample.beat;
+    });
+    flush(clip.end);
+  });
+  return html;
+}
+
+function rulerHTML(model) {
+  // Sections: from each marker to the next.
+  var inside = model.markers.filter(function (marker) { return marker.inside; });
+  var sections = '';
+  inside.forEach(function (marker, index) {
+    var to = index + 1 < inside.length ? inside[index + 1].beat : model.end;
+    if (!(to > marker.beat)) return;
+    var from = Math.max(marker.beat, model.start);
+    var width = ((to - from) / (model.end - model.start) * 100).toFixed(3);
+    var tip = marker.number + '. ' + marker.title + ' · beat ' + fmtBeat(marker.beat) + ' · ' + fmtTime(marker.beat);
+    sections += '<div class="sec' + (index % 2 ? '' : ' alt') + '" style="left:' + percent(model, from) + '%;width:' + width + '%' +
+                (marker.color ? ';border-top-color:' + marker.color : '') + '" title="' + esc(tip) + '"><b>' + marker.number + '</b>' +
+                esc(marker.title) + '</div>';
+  });
+
+  // Keyframes, and the easing of each transition between them.
+  var eases = '', diamonds = '';
+  model.clips.forEach(function (clip) {
+    var keys = clip.keyframes;
+    for (var cycle = 0; cycle < clip.cycles; cycle++) {
+      for (var k = 0; k + 1 < keys.length; k++) {
+        var a = sourceToTimelineBeat(clip, keys[k].beat, cycle), b = sourceToTimelineBeat(clip, keys[k + 1].beat, cycle);
+        if (!(b > a) || a < clip.start - EDGE || b > clip.end + EDGE) continue;
+        var xa = xOf(model, a), xb = xOf(model, b);
+        var neutral = isNeutralEase(keys[k]);
+        var d = 'M' + xa.toFixed(2) + ' 62';
+        var steps = neutral ? 1 : 28;
+        for (var s = 1; s <= steps; s++) {
+          var t = s / steps;
+          var shaped = neutral ? t : sigmoidFlex(t, keys[k].inflection, keys[k].steepness);
+          d += 'L' + (xa + (xb - xa) * t).toFixed(2) + ' ' + (62 - shaped * 50).toFixed(1);
+        }
+        eases += '<path class="' + (neutral ? 'en' : 'ee') + '" d="' + d + '"/>';
+      }
+    }
+    clip.keyTimes.forEach(function (key) {
+      var keyframe = keys[key.index];
+      var tip = 'Keyframe ' + (key.index + 1) + ' of ' + keys.length + ' · beat ' + fmtBeat(key.beat) + ' · ' + fmtTime(key.beat) +
+                ' · ' + Object.keys(keyframe.values).length + ' parameters';
+      diamonds += '<span class="kf" style="left:' + percent(model, key.beat) + '%' + (clip.color ? ';background:' + clip.color : '') +
+                  '" title="' + esc(tip) + '"></span>';
+    });
+  });
+
+  // Beats and time.
+  var span = model.end - model.start, step = 1;
+  while (span / step > 12) step *= 2;
+  var ticks = '';
+  for (var beat = Math.ceil(model.start / step - 1e-9) * step; beat <= model.end + 1e-9; beat += step) {
+    ticks += '<div class="tick" style="left:' + percent(model, beat) + '%"><i>' + fmtBeat(beat) + '</i>' + fmtTime(beat) + '</div>';
+  }
+
+  return '<thead>' +
+    '<tr><th class="hl">Markers</th><th><div class="rel secs" id="rulerPlot">' + sections + '</div></th><th class="hv" id="hoverSection"></th></tr>' +
+    '<tr><th class="hl">Keyframes and easing</th><th><div class="rel keys"><svg class="pl" viewBox="0 0 ' + VIEW_W + ' ' + VIEW_H +
+    '" preserveAspectRatio="none">' + eases + '</svg>' + diamonds + '</div></th><th class="hv" id="hoverBeat"></th></tr>' +
+    '<tr><th class="hl">Beat and time</th><th><div class="rel ticks">' + ticks + '</div></th><th class="hv" id="hoverTime"></th></tr>' +
+    '</thead>';
+}
+
+function groupHTML(group) {
+  var cut = group.indexOf('::');
+  if (cut < 0) return esc(group);
+  return '<span class="cv2">' + esc(group.slice(0, cut + 2)) + '</span>' + esc(group.slice(cut + 2));
+}
+
+function render() {
+  var model = state.model;
+  if (!model) return;
+  $('message').hidden = true;
+  $('doc').hidden = false;
+  document.title = model.presetLabel + ' – Global Track';
+
+  // Heading.
+  $('title').textContent = model.presetLabel;
+  var clipNames = model.clips.map(function (clip) { return clip.name + (clip.muted ? ' (muted)' : ''); });
+  $('subtitle').textContent = model.timelineName + ' · ' + model.clips[0].trackName + ' · ' +
+    (model.clips.length === 1 ? 'clip ' + clipNames[0] : model.clips.length + ' clips: ' + clipNames.join(', '));
+  var lengthBeats = model.end - model.start;
+  var stats = [
+    ['Length', fmtBeat(lengthBeats) + ' beats · ' + fmtTime(lengthBeats)],
+    ['Keyframes', String(model.keyframeTotal)],
+    ['Parameters that change', model.changingCount + ' of ' + model.rows.length],
+    ['Markers', String(model.markers.length)],
+    ['Tempo', fmtNumber(currentBpm()) + ' bpm' + (model.tempoAutomation ? ' (tempo automation ignored)' : '')]
+  ];
+  $('stats').innerHTML = stats.map(function (stat) {
+    return '<div class="stat"><span>' + esc(stat[0]) + '</span><b>' + esc(stat[1]) + '</b></div>';
+  }).join('');
+
+  // Rows.
+  var words = $('filter').value.toLowerCase().split(/\s+/).filter(Boolean);
+  var showAll = $('showAll').checked;
+  var grid = gridPath(model);
+  var body = '', group = null, groupRows = '', groupCount = 0, shown = 0;
+  function closeGroup() {
+    if (group === null) return;
+    body += '<tbody><tr class="gh"><td colspan="3">' + groupHTML(group) +
+            '<span class="cnt">' + groupCount + (groupCount === 1 ? ' parameter' : ' parameters') + '</span></td></tr>' + groupRows + '</tbody>';
+  }
+  model.rows.forEach(function (row, index) {
+    if (!showAll && !row.changing) return;
+    for (var w = 0; w < words.length; w++) if (row.search.indexOf(words[w]) < 0) return;
+    if (row.group !== group) { closeGroup(); group = row.group; groupRows = ''; groupCount = 0; }
+    groupCount++; shown++;
+    var holdOn = !!state.hold[row.path];
+    var mode = row.changing && row.kind !== 'text'
+      ? '<button type="button" class="mode' + (holdOn ? ' on' : '') + '" data-i="' + index + '" title="' +
+        (holdOn ? 'Drawn held until the next keyframe, as a toggle or a dropdown plays. Click to draw it gliding.'
+                : 'Drawn gliding. Click if this is a toggle or a dropdown: those hold until the next keyframe.') + '">' +
+        (holdOn ? 'hold' : 'glide') + '</button>'
+      : '';
+    var partial = row.missing > 0
+      ? '<span class="tag" title="Not stored in ' + row.missing + ' of ' + model.keyframeTotal +
+        ' keyframes: it crosses those in a straight line.">partial</span>'
+      : '';
+    groupRows += '<tr class="r' + (row.changing ? '' : ' same') + '"><td class="l" title="' + esc(row.path) + '">' + mode +
+                 esc(row.name) + partial + '</td><td><div class="plot">' +
+                 (row.kind === 'text' ? textPlot(row, model, grid) : numberPlot(row, model, grid)) +
+                 '</div></td><td class="v" data-i="' + index + '">' + esc(restingText(row)) + '</td></tr>';
+  });
+  closeGroup();
+  if (!shown) {
+    body = '<tbody><tr class="gh"><td colspan="3" style="font-weight:400;color:var(--muted)">' +
+           (model.changingCount === 0 && !showAll ? 'No parameter changes between the keyframes. Tick "Show unchanged parameters" to list them.'
+                                                  : 'No parameter matches the filter.') + '</td></tr></tbody>';
+  }
+  $('chart').innerHTML = '<colgroup><col class="cl"><col><col class="cv"></colgroup>' + rulerHTML(model) + body;
+
+  state.live = [];
+  var cells = $('chart').querySelectorAll('td.v');
+  for (var c = 0; c < cells.length; c++) {
+    var row = model.rows[Number(cells[c].getAttribute('data-i'))];
+    if (row && row.changing) state.live.push({ row: row, cell: cells[c], rest: restingText(row) });
+  }
+  state.hovering = false;
+  $('cross').style.display = 'none';
+
+  renderLegend(model);
+  renderTransitions(model);
+}
+
+function renderLegend(model) {
+  $('legendTitle').hidden = model.markers.length === 0;
+  $('legend').innerHTML = model.markers.map(function (marker) {
+    return '<div>' + (marker.color ? '<span class="sw" style="background:' + marker.color + '"></span>' : '') +
+           '<span class="n">' + (marker.inside ? marker.number : '·') + '</span>' + esc(marker.title) +
+           '<span class="at">beat ' + fmtBeat(marker.beat) + ' · ' + fmtTime(marker.beat) +
+           (marker.inside ? '' : ' · outside the clip') + '</span>' +
+           (marker.description ? '<div style="margin-left:36px;color:var(--muted)">' + esc(marker.description) + '</div>' : '') + '</div>';
+  }).join('');
+}
+
+function sectionAt(model, beat) {
+  var found = null;
+  for (var i = 0; i < model.markers.length; i++) {
+    var marker = model.markers[i];
+    if (marker.inside && marker.beat <= beat + 1e-3) found = marker;
+  }
+  return found;
+}
+
+function shortPath(row) {
+  var cut = row.group.indexOf('::');
+  var node = cut < 0 ? row.group : row.group.slice(cut + 2);
+  return '<span class="pp" title="' + esc(row.path) + '">' + esc(node) + ' / </span>' + esc(row.name);
+}
+
+function renderTransitions(model) {
+  var changing = model.rows.filter(function (row) { return row.changing; });
+  var html = '<thead><tr><th>#</th><th>Beat</th><th>Time</th><th>Marker</th><th>Stored</th><th>Easing to the next</th><th>Changes arriving here</th></tr></thead><tbody>';
+  model.clips.forEach(function (clip, clipIndex) {
+    if (model.clips.length > 1)
+      html += '<tr class="clip"><td colspan="7">' + esc(clip.name) + ' · from beat ' + fmtBeat(clip.start) + '</td></tr>';
+    clip.keyframes.forEach(function (keyframe, keyIndex) {
+      var beat = sourceToTimelineBeat(clip, keyframe.beat, 0);
+      var section = sectionAt(model, beat);
+      var last = keyIndex + 1 >= clip.keyframes.length;
+      var easing = last ? '–' : isNeutralEase(keyframe) ? 'linear'
+        : 'bend at ' + Math.round(keyframe.inflection * 100) + '%, steepness ' + keyframe.steepness.toFixed(2);
+      var changes = '';
+      if (keyIndex === 0) changes = '<span class="pp" style="color:var(--muted)">the starting state</span>';
+      else {
+        changing.forEach(function (row) {
+          var present = row.kind === 'text' ? row.raw[clipIndex] : row.series[clipIndex];
+          if (present[keyIndex] === null) return;
+          var previous = keyIndex - 1;
+          while (previous >= 0 && present[previous] === null) previous--;
+          if (previous < 0) return;
+          var same = row.kind === 'text'
+            ? row.raw[clipIndex][previous].trim() === row.raw[clipIndex][keyIndex].trim()
+            : sameNumbers(row.numbers[clipIndex][previous], row.numbers[clipIndex][keyIndex]);
+          if (same) return;
+          changes += '<span class="chg">' + shortPath(row) + ' ' + esc(describeKeyframe(row, clipIndex, previous)) +
+                     '<span class="ar">→</span>' + esc(describeKeyframe(row, clipIndex, keyIndex)) + '</span>';
+        });
+        if (!changes) changes = '<span style="color:var(--muted)">nothing</span>';
+      }
+      html += '<tr><td class="w">' + (keyIndex + 1) + '</td><td class="w">' + fmtBeat(beat) + '</td><td class="w">' + fmtTime(beat, true) +
+              '</td><td class="w">' + (section ? section.number + '. ' + esc(section.title) : '') + '</td><td class="w">' +
+              Object.keys(keyframe.values).length + '</td><td class="w">' + easing + '</td><td>' + changes + '</td></tr>';
+    });
+  });
+  $('transitions').innerHTML = html + '</tbody>';
+}
+
+// ---------------------------------------------------------------- pointer readout
+
+var pointerX = null, frame = 0;
+
+function updateHover() {
+  frame = 0;
+  var model = state.model, plot = $('rulerPlot');
+  if (!model || !plot) return;
+  var plotBox = plot.getBoundingClientRect(), wrapBox = $('chartWrap').getBoundingClientRect();
+  var inside = pointerX !== null && plotBox.width > 0 && pointerX >= plotBox.left && pointerX <= plotBox.right;
+  if (!inside) {
+    if (!state.hovering) return;
+    state.hovering = false;
+    $('cross').style.display = 'none';
+    $('hoverSection').textContent = ''; $('hoverBeat').textContent = ''; $('hoverTime').textContent = '';
+    state.live.forEach(function (item) { item.cell.textContent = item.rest; item.cell.classList.remove('live'); });
+    return;
+  }
+  state.hovering = true;
+  var beat = model.start + (pointerX - plotBox.left) / plotBox.width * (model.end - model.start);
+  var cross = $('cross');
+  cross.style.left = (pointerX - wrapBox.left) + 'px';
+  cross.style.display = 'block';
+  var section = sectionAt(model, beat);
+  $('hoverSection').textContent = section ? section.number + '. ' + section.title : '';
+  $('hoverBeat').textContent = 'beat ' + beat.toFixed(1);
+  $('hoverTime').textContent = fmtTime(beat, true);
+
+  var clipIndex = -1;
+  for (var i = 0; i < model.clips.length; i++) {
+    if (beat >= model.clips[i].start && beat <= model.clips[i].end) { clipIndex = i; break; }
+  }
+  var clip = clipIndex < 0 ? null : model.clips[clipIndex];
+  var sample = clip ? sampleAt(clip, Math.min(beat, clip.end - EDGE)) : null;
+  state.live.forEach(function (item) {
+    var text = '–';
+    if (sample) {
+      if (item.row.kind === 'text') { var held = textAt(item.row, clipIndex, sample); text = held === null ? '–' : held; }
+      else text = describeNumbers(item.row, valueAt(item.row, clipIndex, clip, sample));
+    }
+    item.cell.textContent = text;
+    item.cell.classList.add('live');
+  });
+}
+function scheduleHover() { if (!frame) frame = requestAnimationFrame(updateHover); }
+
+$('chartWrap').addEventListener('mousemove', function (event) { pointerX = event.clientX; scheduleHover(); });
+$('chartWrap').addEventListener('mouseleave', function () { pointerX = null; scheduleHover(); });
+
+// ---------------------------------------------------------------- controls
+
+$('chart').addEventListener('click', function (event) {
+  var button = event.target && event.target.closest ? event.target.closest('button.mode') : null;
+  if (!button || !state.model) return;
+  var row = state.model.rows[Number(button.getAttribute('data-i'))];
+  if (!row) return;
+  if (state.hold[row.path]) delete state.hold[row.path]; else state.hold[row.path] = true;
+  saveHold();
+  render();
+});
+
+var filterTimer = 0;
+$('filter').addEventListener('input', function () {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(render, 150);
+});
+$('showAll').addEventListener('change', render);
+$('bpm').addEventListener('change', render);
+$('presetSel').addEventListener('change', function () { selectPreset(Number($('presetSel').value)); });
+$('timelineSel').addEventListener('change', function () { selectTimeline(Number($('timelineSel').value)); });
+$('print').addEventListener('click', function () { window.print(); });
+$('pickFolder').addEventListener('click', function () { $('folderInput').click(); });
+$('pickFile').addEventListener('click', function () { $('fileInput').click(); });
+$('empty').addEventListener('click', function () { $('folderInput').click(); });
+$('folderInput').addEventListener('change', function () {
+  var files = Array.prototype.slice.call($('folderInput').files || []);
+  $('folderInput').value = '';
+  if (files.length) loadPicked(files, false);
+});
+$('fileInput').addEventListener('change', function () {
+  var files = Array.prototype.slice.call($('fileInput').files || []);
+  $('fileInput').value = '';
+  if (files.length) loadPicked(files, true);
+});
+
+// ---------------------------------------------------------------- drag and drop
+
+var dragDepth = 0;
+function hasFiles(event) {
+  var types = event.dataTransfer ? event.dataTransfer.types : null;
+  if (!types) return false;
+  for (var i = 0; i < types.length; i++) if (types[i] === 'Files') return true;
+  return false;
+}
+window.addEventListener('dragenter', function (event) {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  dragDepth++;
+  $('dropVeil').classList.add('on');
+});
+window.addEventListener('dragover', function (event) {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('dragleave', function (event) {
+  if (!hasFiles(event)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) $('dropVeil').classList.remove('on');
+});
+window.addEventListener('drop', function (event) {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  $('dropVeil').classList.remove('on');
+  var transfer = event.dataTransfer;
+  var entries = [], loose = [];
+  // (The entries must be taken before the handler returns: the items die with it.)
+  if (transfer.items && transfer.items.length) {
+    for (var i = 0; i < transfer.items.length; i++) {
+      var item = transfer.items[i];
+      if (item.kind !== 'file') continue;
+      var entry = item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
+      if (entry) entries.push(entry);
+      else { var file = item.getAsFile(); if (file) loose.push(file); }
+    }
+  } else if (transfer.files) loose = Array.prototype.slice.call(transfer.files);
+  if (entries.length || loose.length) loadDropped(entries, loose);
+});
+
+})();
+</script>
+</body>
+</html>
