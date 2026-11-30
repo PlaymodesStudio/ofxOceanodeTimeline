@@ -287,7 +287,7 @@ void ofxOceanodeTimelineRegionEditor::drawCanvas(ofxOceanodeTimelineLaneEditorCo
                 regionDragOriginalStart = regionStart;
                 regionDragOriginalDuration = regionDuration;
             } else {
-                const double gridStep = std::max(1.0 / kPPQ, lane->beatsPerStep);
+                const double gridStep = ofxOceanodeTimelineLaneEditorUi::sourceGridBeats(*clip, std::max(1.0 / kPPQ, lane->beatsPerStep));
                 const double startBeat = std::max(0.0, std::floor(sourceBeat / gridStep) * gridStep);
                 if(isValueRow) {
                     ofxOceanodeTimelineValueRegion newRegion;
@@ -330,7 +330,7 @@ void ofxOceanodeTimelineRegionEditor::drawCanvas(ofxOceanodeTimelineLaneEditorCo
                                                                                      : lane->multiGateRows[regionDragRow].size())) {
                 double newStart = regionDragOriginalStart;
                 double newDuration = regionDragOriginalDuration;
-                const double gridStep = std::max(1.0 / kPPQ, lane->beatsPerStep);
+                const double gridStep = ofxOceanodeTimelineLaneEditorUi::sourceGridBeats(*clip, std::max(1.0 / kPPQ, lane->beatsPerStep));
                 if(regionDragMode == RegionDragMode::Move) {
                     newStart = std::max(0.0, regionDragOriginalStart + (sourceBeat - regionDragAnchorBeat));
                     newStart = std::max(0.0, std::round(newStart / gridStep) * gridStep);

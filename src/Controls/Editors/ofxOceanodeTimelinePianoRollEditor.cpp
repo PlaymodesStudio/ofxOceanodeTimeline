@@ -168,7 +168,22 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Which notes a probability below 100%% lets through.\nChange it for another pattern.");
     ImGui::SameLine();
     if(ImGui::SmallButton("New##pianoSeed")) lane->probabilitySeed = static_cast<int>(ofRandom(1.0f, 100000.0f));
-
+    // The chance curve, drawn over the PROB strip.
+    bool editChance = pianoChanceCurveEditLanes.count(lane->id) > 0;
+    if(ImGui::Checkbox("Edit chance curve", &editChance)) {
+        if(editChance) pianoChanceCurveEditLanes.insert(lane->id);
+        else pianoChanceCurveEditLanes.erase(lane->id);
+    }
+    if(ImGui::IsItemHovered())
+        ImGui::SetTooltip("A curve over the PROB strip: each note's probability is multiplied by the curve's\n"
+                          "value where the note starts, so a passage can thin out or fill in over time.\n"
+                          "On: the PROB strip edits the curve (click to add a point, drag to move it,\n"
+                          "right-click a point to remove it). Off: it edits the notes' own probability.");
+    if(ofxOceanodeTimelineHasPianoChanceCurve(*lane)) {
+        ImGui::SameLine();
+        if(ImGui::SmallButton("Clear##pianoChanceCurve")) lane->pianoChanceCurve.clear();
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove the chance curve: every note keeps its own probability.");
+    }
 }
 
 const char* ofxOceanodeTimelinePianoRollEditor::extraTabLabel() const {
@@ -762,8 +777,12 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     dl->AddRectFilled(ImVec2(left, mutationTop), ImVec2(right, mutationBottom), IM_COL32(27, 24, 30, 255));
     if(velocityBottom - velocityTop >= ImGui::GetTextLineHeight() + 5.0f)
         dl->AddText(ImVec2(left + 4.0f, velocityTop + 5.0f), IM_COL32(145, 145, 150, 210), "VEL");
-    if(probabilityBottom - probabilityTop >= ImGui::GetTextLineHeight() + 5.0f)
-        dl->AddText(ImVec2(left + 4.0f, probabilityTop + 5.0f), IM_COL32(145, 145, 150, 210), "PROB");
+    const bool chanceCurveEdit = pianoChanceCurveEditLanes.count(lane->id) > 0;
+    const char* probabilityLabel = chanceCurveEdit ? "PROB CURVE" : "PROB";
+    const bool probabilityLabelShown = probabilityBottom - probabilityTop >= ImGui::GetTextLineHeight() + 5.0f;
+    if(probabilityLabelShown)
+        dl->AddText(ImVec2(left + 4.0f, probabilityTop + 5.0f),
+                    chanceCurveEdit ? IM_COL32(250, 200, 110, 235) : IM_COL32(145, 145, 150, 210), probabilityLabel);
     if(mutationBottom - mutationTop >= ImGui::GetTextLineHeight() + 4.0f)
         dl->AddText(ImVec2(left + 4.0f, mutationTop + 4.0f), IM_COL32(150, 140, 165, 210), "MUT");
     for(int pitch = lowPitch; pitch <= highPitch; ++pitch) {
@@ -782,7 +801,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         // boundary, one semitone too high).
         dl->AddLine(ImVec2(left, y), ImVec2(right, y), noteClass == 11 ? IM_COL32(125, 125, 125, 165) : IM_COL32(65, 65, 65, 100));
     }
-    const double grid = std::max(1.0 / kPPQ, lane->beatsPerStep);
+    // The lane's division in timeline beats, whatever the clip's stretch.
+    const double grid = std::max(1.0 / (kPPQ * 64.0), ofxOceanodeTimelineLaneEditorUi::sourceGridBeats(*clip, std::max(1.0 / kPPQ, lane->beatsPerStep)));
     const double content = sourceDuration(*clip);
     const int cycles = clip->repeatContent ? std::max(1, static_cast<int>(std::ceil(clip->durationBeats / cycleDuration(*clip)))) : 1;
     // Absolute timeline divisions, independent of clip offset, stretch or repeats.
@@ -899,6 +919,30 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), mutationGroupColor(written.mutationGroup, 235), 2.0f, 0, 1.5f);
             }
         }
+    }
+    // The chance curve over the PROB strip, in every repeat shown: flat from
+    // the content's start to its first point and from its last to the end.
+    if(ofxOceanodeTimelineHasPianoChanceCurve(*lane)) {
+        const auto& points = lane->pianoChanceCurve.front().curvePoints;
+        const float chanceHeight = std::max(1.0f, probabilityBottom - probabilityTop - 3.0f * geometryScale);
+        const ImU32 ink = chanceCurveEdit ? IM_COL32(250, 200, 110, 240) : IM_COL32(250, 200, 110, 130);
+        auto chanceY = [&](float value) { return probabilityBottom - ofClamp(value, 0.0f, 1.0f) * chanceHeight; };
+        dl->PushClipRect(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom), true);
+        for(int cycle = firstCycle; cycle <= lastCycle; ++cycle) {
+            auto xAt = [&](double beat) { return timelineMin.x + beatOffset(sourceToTimelineBeat(*clip, beat, cycle)); };
+            ImVec2 previous(xAt(0.0), chanceY(points.front().value));
+            auto lineTo = [&](const ImVec2& next) {
+                if(next.x >= previous.x) dl->AddLine(previous, next, ink, 1.5f);
+                previous = next;
+            };
+            for(const auto& point : points) lineTo(ImVec2(xAt(point.beat), chanceY(point.value)));
+            lineTo(ImVec2(xAt(content), chanceY(points.back().value)));
+            if(chanceCurveEdit)
+                for(const auto& point : points)
+                    dl->AddCircleFilled(ImVec2(xAt(point.beat), chanceY(point.value)), 3.5f * geometryScale,
+                                        cycle == 0 ? IM_COL32(255, 235, 190, 255) : IM_COL32(255, 235, 190, 140));
+        }
+        dl->PopClipRect();
     }
     dl->PopClipRect();
 
@@ -1230,7 +1274,66 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         }
         pianoSelectedNoteIndices.clear();
     }
-    if(valueStripHovered) {
+    // The chance curve over the PROB strip, while the Lane tab's "Edit chance
+    // curve" is on (the strip's label says which is edited). The label is not
+    // a button: a note at the clip's start has its handles under it.
+    const bool chanceCurveInput = chanceCurveEdit;
+    if(chanceCurveInput) {
+        const float chanceHeight = std::max(1.0f, probabilityBottom - probabilityTop - 3.0f * geometryScale);
+        auto chanceValueAt = [&](float y) { return ofClamp((probabilityBottom - y) / chanceHeight, 0.0f, 1.0f); };
+        auto chanceBeat = [&](double beat) {
+            return std::max(0.0, std::min(content, ofxOceanodeTimelineLaneEditorUi::snapSourceBeat(view, *clip, beat)));
+        };
+        if(pianoChanceDragPoint < 0 && probabilityHovered && pianoDragMode == PianoDragMode::None) {
+            // The point under the mouse, in any repeat shown.
+            int hit = -1;
+            if(ofxOceanodeTimelineHasPianoChanceCurve(*lane)) {
+                const auto& points = lane->pianoChanceCurve.front().curvePoints;
+                float nearest = 7.0f;
+                for(int cycle = firstCycle; cycle <= lastCycle; ++cycle)
+                    for(size_t index = 0; index < points.size(); ++index) {
+                        const float x = timelineMin.x + beatOffset(sourceToTimelineBeat(*clip, points[index].beat, cycle));
+                        const float y = probabilityBottom - ofClamp(points[index].value, 0.0f, 1.0f) * chanceHeight;
+                        const float distance = std::hypot(mouse.x - x, mouse.y - y);
+                        if(distance < nearest) { nearest = distance; hit = static_cast<int>(index); }
+                    }
+            }
+            ImGui::SetTooltip(hit >= 0 ? "Chance curve: drag to move this point, right-click to remove it."
+                                       : "Chance curve: click to add a point. Each note's probability is multiplied by the curve where the note starts.");
+            if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) && hit >= 0) {
+                auto& curve = lane->pianoChanceCurve.front();
+                curve.curvePoints.erase(curve.curvePoints.begin() + hit);
+                if(curve.curvePoints.empty()) lane->pianoChanceCurve.clear();
+                else curve.curveTensions.resize(curve.curvePoints.size() - 1);
+            } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                auto& curve = ofxOceanodeTimelineEnsurePianoChanceCurve(*lane, content);
+                if(hit < 0) {
+                    const ofxOceanodeTimelineCurvePoint point{chanceBeat(sourceBeat), chanceValueAt(mouse.y)};
+                    const auto at = std::upper_bound(curve.curvePoints.begin(), curve.curvePoints.end(), point.beat,
+                        [](double beat, const auto& existing) { return beat < existing.beat; });
+                    hit = static_cast<int>(at - curve.curvePoints.begin());
+                    curve.curvePoints.insert(at, point);
+                    curve.curveTensions.resize(curve.curvePoints.size() - 1);
+                }
+                pianoChanceDragPoint = hit;
+                pianoChanceDragLaneId = lane->id;
+            }
+        }
+        if(pianoChanceDragPoint >= 0) {
+            if(pianoChanceDragLaneId == lane->id && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+               ofxOceanodeTimelineHasPianoChanceCurve(*lane) &&
+               pianoChanceDragPoint < static_cast<int>(lane->pianoChanceCurve.front().curvePoints.size())) {
+                auto& points = lane->pianoChanceCurve.front().curvePoints;
+                const double minimum = pianoChanceDragPoint > 0 ? points[pianoChanceDragPoint - 1].beat : 0.0;
+                const double maximum = pianoChanceDragPoint + 1 < static_cast<int>(points.size())
+                    ? points[pianoChanceDragPoint + 1].beat : content;
+                points[pianoChanceDragPoint].beat = std::max(minimum, std::min(std::max(minimum, maximum), chanceBeat(sourceBeat)));
+                points[pianoChanceDragPoint].value = chanceValueAt(mouse.y);
+                ImGui::SetTooltip("%.0f%%", points[pianoChanceDragPoint].value * 100.0f);
+            } else pianoChanceDragPoint = -1;
+        }
+    } else if(!ImGui::IsMouseDown(ImGuiMouseButton_Left)) pianoChanceDragPoint = -1;
+    if(valueStripHovered && !(chanceCurveEdit && hoveredField == 1)) {
         static const char* fieldNames[] = {"velocity", "probability", "mutation"};
         ImGui::SetTooltip("%sDrag a selected handle to scale the selection proportionally. Drag across other handles to paint %s. Right-click for a numeric value.",
                           hoveredField == 2 ? "Mutation: chance the note plays changed by the lane's Mutate rules, rolled every repeat.\n" : "",

@@ -2949,6 +2949,9 @@ ofxOceanodeTimelineLane layOutClipLane(const ofxOceanodeTimelineLane& source, co
                             lane.multiCurves[curve].curvePoints, lane.multiCurves[curve].curveTensions);
     } else if(source.type == ofxOceanodeTimelineLaneType::PianoRoll) {
         lane.pianoNotes = layOutEvents(source.pianoNotes, layout);
+        if(ofxOceanodeTimelineHasPianoChanceCurve(source))
+            layOutCurve(source.pianoChanceCurve.front(), layout,
+                        lane.pianoChanceCurve.front().curvePoints, lane.pianoChanceCurve.front().curveTensions);
     } else if(source.type == ofxOceanodeTimelineLaneType::MultiGate) {
         for(size_t row = 0; row < source.multiGateRows.size(); ++row) lane.multiGateRows[row] = layOutEvents(source.multiGateRows[row], layout);
     } else if(source.type == ofxOceanodeTimelineLaneType::MultiValue) {
@@ -3053,6 +3056,14 @@ bool ofxOceanodeTimelineManager::computeClipSplit(const ofxOceanodeTimelineClip&
     }
 
     cutClipContent(original, cut, repeating, left, right);
+    // Lanes' in and out points stay where they are on the timeline: counted
+    // from the right part's start there (the left part's end cuts its own).
+    const double moved = timelineBeat - original.startBeat;
+    for(auto& lane : right.lanes) {
+        if(!ofxOceanodeTimelineLaneHasWindow(lane)) continue;
+        lane.windowInBeats = std::max(0.0, lane.windowInBeats - moved);
+        if(lane.windowOutBeats >= 0.0) lane.windowOutBeats = std::max(0.0, lane.windowOutBeats - moved);
+    }
     return true;
 }
 
@@ -3089,6 +3100,9 @@ void ofxOceanodeTimelineManager::cutClipContent(const ofxOceanodeTimelineClip& o
             for(size_t curve = 0; curve < curves; ++curve)
                 cutCurve(lane.multiCurves[curve], leftLane.multiCurves[curve], rightLane.multiCurves[curve]);
         }
+        // A piano roll's chance curve is cut with its notes.
+        if(!lane.pianoChanceCurve.empty() && !leftLane.pianoChanceCurve.empty() && !rightLane.pianoChanceCurve.empty())
+            cutCurve(lane.pianoChanceCurve.front(), leftLane.pianoChanceCurve.front(), rightLane.pianoChanceCurve.front());
         if(ofxOceanodeTimelineIsLfoLane(lane.type)) {
             // Every control envelope is cut like a curve.
             const size_t controls = std::min({lane.lfoControls.size(), leftLane.lfoControls.size(), rightLane.lfoControls.size()});
@@ -3378,8 +3392,17 @@ void ofxOceanodeTimelineManager::mirrorClipContent(ofxOceanodeTimelineClip& clip
     }
     if(!clip.globalKeyframes.empty()) clip.globalKeyframes.back().ease = {};
     for(auto& lane : clip.lanes) {
+        // Its in and out points swap ends with the content.
+        if(ofxOceanodeTimelineLaneHasWindow(lane)) {
+            double from = 0.0, to = 0.0;
+            ofxOceanodeTimelineLaneWindow(clip, lane, from, to);
+            const double end = clip.startBeat + std::max(0.0, clip.durationBeats);
+            lane.windowInBeats = std::max(0.0, end - to);
+            lane.windowOutBeats = from <= clip.startBeat + 1e-9 ? -1.0 : end - from;
+        }
         if(!lane.curvePoints.empty() && lane.curveInterpolation != "Value") mirrorCurve(lane, length);
         mirrorEvents(lane.pianoNotes, length);
+        if(ofxOceanodeTimelineHasPianoChanceCurve(lane)) mirrorCurve(lane.pianoChanceCurve.front(), length);
         for(auto& row : lane.multiValueRows) mirrorEvents(row, length);
         for(auto& row : lane.multiGateRows) mirrorEvents(row, length);
         if(!lane.step.steps.empty()) mirrorSteps(lane, length);
@@ -3511,6 +3534,9 @@ std::string ofxOceanodeTimelineManager::mergeClips(ofxOceanodeTimelineSequence& 
             into.curveTensions.resize(into.curvePoints.size() - 1);
     };
     auto join = [&](ofxOceanodeTimelineLane& into, const ofxOceanodeTimelineLane& from) {
+        // The joined lane plays to the new clip's end (the first clip's out
+        // point would hide the second's content); its in point stays.
+        into.windowOutBeats = -1.0;
         if(isCurve(into)) {
             joinCurve(into, from);
         } else if(into.type == ofxOceanodeTimelineLaneType::MultiCurve) {
@@ -3523,6 +3549,22 @@ std::string ofxOceanodeTimelineManager::mergeClips(ofxOceanodeTimelineSequence& 
         } else if(into.type == ofxOceanodeTimelineLaneType::PianoRoll) {
             cropEvents(into.pianoNotes);
             into.pianoNotes.insert(into.pianoNotes.end(), from.pianoNotes.begin(), from.pianoNotes.end());
+            // Their chance curves, one after the other; a clip without one
+            // keeps its notes at 100%.
+            const bool intoChance = ofxOceanodeTimelineHasPianoChanceCurve(into);
+            const bool fromChance = ofxOceanodeTimelineHasPianoChanceCurve(from);
+            if(intoChance || fromChance) {
+                ofxOceanodeTimelineLane always;
+                always.type = ofxOceanodeTimelineLaneType::Curve;
+                always.curveInterpolation = "Linear";
+                always.curvePoints = {{cut, 1.0f}};
+                if(!intoChance) {
+                    auto& made = ofxOceanodeTimelineEnsurePianoChanceCurve(into, cut);
+                    made.curvePoints = {{0.0, 1.0f}, {std::max(0.0, cut), 1.0f}};
+                    made.curveTensions.assign(1, {});
+                }
+                joinCurve(into.pianoChanceCurve.front(), fromChance ? from.pianoChanceCurve.front() : always);
+            }
         } else if(into.type == ofxOceanodeTimelineLaneType::MultiGate || into.type == ofxOceanodeTimelineLaneType::MultiValue) {
             into.multiRowCount = std::max(into.multiRowCount, from.multiRowCount);
             into.multiGateRows.resize(std::max(into.multiGateRows.size(), from.multiGateRows.size()));
@@ -3929,10 +3971,16 @@ bool ofxOceanodeTimelineManager::extendClipStart(ofxOceanodeTimelineSequence& se
     if(sourceDelta <= 1e-9) return false;
 
     for(auto& lane : clip->lanes) {
+        // In and out points stay where they are on the timeline (an in point
+        // at the clip's start stays at its start).
+        if(lane.windowInBeats > 1e-9) lane.windowInBeats += sourceDelta * stretch;
+        if(lane.windowOutBeats >= 0.0) lane.windowOutBeats += sourceDelta * stretch;
         for(auto& point : lane.curvePoints) point.beat += sourceDelta;
         for(auto& curve : lane.multiCurves)
             for(auto& point : curve.curvePoints) point.beat += sourceDelta;
         for(auto& note : lane.pianoNotes) note.startBeat += sourceDelta;
+        for(auto& curve : lane.pianoChanceCurve)
+            for(auto& point : curve.curvePoints) point.beat += sourceDelta;
         for(auto& row : lane.multiValueRows) for(auto& region : row) region.startBeat += sourceDelta;
         for(auto& row : lane.multiGateRows) for(auto& region : row) region.startBeat += sourceDelta;
         if(ofxOceanodeTimelineIsLfoLane(lane.type)) {
@@ -4819,7 +4867,8 @@ bool ofxOceanodeTimelineManager::applyLaneTrackSolos(double beat) {
                    !laneAudible(clip, lane)) continue;
                 driven = true;
                 // A clip its chance roll left out rests: the solo is off.
-                if(isClipChanceSilenced(clip) || ofxOceanodeTimelineLaneChanceSilenced(lane, playContext) || lane.multiGateRows.empty()) continue;
+                if(isClipChanceSilenced(clip) || ofxOceanodeTimelineLaneChanceSilenced(lane, playContext) || lane.multiGateRows.empty() ||
+                   !ofxOceanodeTimelineLaneCoversBeat(clip, lane, beat)) continue;
                 const double sourceBeat = ofxOceanodeTimelineClipTime::timelineToSourceBeat(clip, beat);
                 on = on || evaluateMultiGateRow(lane.multiGateRows.front(), sourceBeat, 0.0,
                     clip.repeatContent ? ofxOceanodeTimelineClipTime::sourceDuration(clip) : 0.0);
@@ -5012,6 +5061,11 @@ bool ofxOceanodeTimelineManager::resizeClipEnd(ofxOceanodeTimelineSequence& sequ
         // over part of its macro's timeline).
         clip->contentStretch = std::max(1.0 / 1024.0, ratio * duration / previousDuration);
         setClipContentDuration(sequence, trackId, clipId, source, clip->repeatContent);
+        // Lanes' in and out points stretch with what they frame.
+        for(auto& lane : clip->lanes) {
+            lane.windowInBeats *= duration / previousDuration;
+            if(lane.windowOutBeats >= 0.0) lane.windowOutBeats *= duration / previousDuration;
+        }
     }
     invalidateEvaluationIndexes();
     invalidateSchedule();
@@ -5188,6 +5242,7 @@ bool ofxOceanodeTimelineManager::consolidateClipContent(ofxOceanodeTimelineSeque
                 changed = true;
             }
         } else if(lane.type == ofxOceanodeTimelineLaneType::PianoRoll) {
+            for(auto& curve : lane.pianoChanceCurve) trimCurve(curve);
             const auto oldSize = lane.pianoNotes.size();
             lane.pianoNotes.erase(std::remove_if(lane.pianoNotes.begin(), lane.pianoNotes.end(),
                 [&](const auto& note) { return note.startBeat >= contentEnd - kEpsilon; }),
@@ -6092,6 +6147,9 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
                         static_cast<float>(clip.wavePlaybackRate * sourcePerTimelineBeat),
                         0.01f, 16.0f);
                     waveAudioProvider->setWaveClipTimestretch(waveKey, clip.id, clip.waveTimestretch);
+                    waveAudioProvider->setWaveClipFilter(waveKey, clip.id, std::max(0, std::min(3, track.waveFilterType)),
+                        ofxOceanodeTimelineWaveFilter::cutoffHz(ofxOceanodeTimelineWaveFilter::cutoffAt(track, beat)),
+                        ofxOceanodeTimelineWaveFilter::resonanceAt(track, beat));
                     waveAudioProvider->updateWaveClip(waveKey, clip.id, clip.waveFilePath, clip.waveGain * clip.waveNormalizeGain,
                                                       volume, clip.waveNumChannels, waveSourceBeat,
                                                       clip.contentDurationBeats,
@@ -7189,9 +7247,15 @@ void ofxOceanodeTimelineManager::retimeForBpmChange(float oldBpm, float newBpm) 
         sequence.play.loopEndBeat = std::max(sequence.play.loopStartBeat + 1.0 / 24.0, sequence.play.loopEndBeat * scale);
         for(auto& track : sequence.tracks) {
             for(auto& point : track.waveVolumePoints) point.beat *= scale;
+            for(auto& point : track.waveFilterCutoffPoints) point.beat *= scale;
+            for(auto& point : track.waveFilterResonancePoints) point.beat *= scale;
             for(auto& clip : track.clips) {
                 clip.startBeat *= scale;
                 clip.durationBeats = std::max(1.0 / 24.0, clip.durationBeats * scale);
+                for(auto& lane : clip.lanes) {
+                    lane.windowInBeats *= scale;
+                    if(lane.windowOutBeats >= 0.0) lane.windowOutBeats *= scale;
+                }
                 clip.waveFadeInBeats *= scale;
                 clip.waveFadeOutBeats *= scale;
                 // Local lane data remains untouched. Scaling the local-to-global

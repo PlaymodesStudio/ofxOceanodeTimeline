@@ -5694,6 +5694,33 @@ void ofxOceanodeTimelineController::draw() {
                         if(px >= from && px <= to) dl->AddCircleFilled(ImVec2(px, volumeY(point.value)), 2.5f, curveColor);
                     }
                 }
+                // The track's filter curves over the clip, while the filter
+                // is on: cutoff (20 Hz at the bottom, 20 kHz at the top) and
+                // resonance.
+                if(track.waveFilterType != 0 && right - left > 4.0f) {
+                    const float from = std::max(left, dl->GetClipRectMin().x), to = std::min(right, dl->GetClipRectMax().x);
+                    auto filterY = [&](float value) { return bottom - 1.0f - ofClamp(value, 0.0f, 1.0f) * (bottom - top - 2.0f); };
+                    auto drawFilterCurve = [&](bool cutoffCurve, ImU32 curveColor) {
+                        const auto& points = cutoffCurve ? track.waveFilterCutoffPoints : track.waveFilterResonancePoints;
+                        static std::vector<ImVec2> curve;
+                        curve.clear();
+                        for(float x = from; x < to + 2.0f; x += 2.0f) {
+                            const float px = std::min(x, to);
+                            const double beat = beatAtOffset(px - min.x);
+                            curve.push_back(ImVec2(px, filterY(cutoffCurve ? ofxOceanodeTimelineWaveFilter::cutoffAt(track, beat)
+                                                                           : ofxOceanodeTimelineWaveFilter::resonanceAt(track, beat))));
+                        }
+                        if(curve.size() > 1) dl->AddPolyline(curve.data(), static_cast<int>(curve.size()), curveColor, ImDrawFlags_None, 1.5f);
+                        for(const auto& point : points) {
+                            const float px = min.x + beatOffset(point.beat);
+                            if(px >= from && px <= to) dl->AddCircleFilled(ImVec2(px, filterY(point.value)), 2.5f, curveColor);
+                        }
+                    };
+                    if(track.waveFilterCutoffAutomation && !track.waveFilterCutoffPoints.empty())
+                        drawFilterCurve(true, IM_COL32(110, 215, 255, 220 / dim));
+                    if(track.waveFilterResonanceAutomation && !track.waveFilterResonancePoints.empty())
+                        drawFilterCurve(false, IM_COL32(255, 150, 200, 220 / dim));
+                }
                 // Its fades: what they silence darkened and the curve as a line
                 // (a crossfade's in its own colour), then the handles of its
                 // own fades (brighter under the mouse).
@@ -6348,6 +6375,19 @@ void ofxOceanodeTimelineController::draw() {
                 }
                 if(incoming == nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip("Overlap this clip with another on its track: they crossfade over the overlap");
+                // The node that plays this track's audio (the audio addon's).
+                contextMenuSection("Source");
+                {
+                    auto* provider = timeline.getWaveAudioProvider();
+                    auto* sourceParameter = provider == nullptr ? nullptr
+                        : provider->waveTrackCanvasParameter(ofxOceanodeTimelineManager::timeSourceId(scopeRef()) + "|" + track.id);
+                    if(ImGui::MenuItem("Show source in canvas", nullptr, false, sourceParameter != nullptr) && sourceParameter != nullptr)
+                        container->showParameterInCanvas(*sourceParameter);
+                    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("%s", sourceParameter != nullptr
+                            ? "Select the node that plays this track's audio and centre the canvas on it."
+                            : "No node plays this track: add a Timeline Wave Track node and choose this track (or Mix) in it.");
+                }
                 contextMenuSection("Automation");
                 if(ImGui::MenuItem("Edit track volume automation")) {
                     timeline.createWaveVolumeLane(scope(timeline), track.id, clip.id);
@@ -9617,6 +9657,186 @@ void ofxOceanodeTimelineController::drawWaveClipProperties(ofxOceanodeTimelineMa
     ImGui::Separator();
 }
 
+namespace {
+std::string waveFilterCutoffText(float normalized) {
+    const float hz = ofxOceanodeTimelineWaveFilter::cutoffHz(normalized);
+    char text[32];
+    if(hz >= 1000.0f) std::snprintf(text, sizeof(text), "%.2f kHz", hz / 1000.0f);
+    else std::snprintf(text, sizeof(text), "%.0f Hz", hz);
+    return text;
+}
+}
+
+// The Filter tab of a Wave track's editor: the track's filter, and which of
+// its curves the panel beside it shows.
+void ofxOceanodeTimelineController::drawWaveFilterProperties(ofxOceanodeTimelineTrack& track, double endBeat) {
+    ImGui::SeparatorText("Track filter");
+    ImGui::SetNextItemWidth(-1.0f);
+    if(ImGui::BeginCombo("##waveFilterType", ofxOceanodeTimelineWaveFilter::typeName(track.waveFilterType))) {
+        for(int type = 0; type <= 3; ++type)
+            if(ImGui::Selectable(ofxOceanodeTimelineWaveFilter::typeName(type), track.waveFilterType == type))
+                track.waveFilterType = type;
+        ImGui::EndCombo();
+    }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Filters every clip of this track. Off: the clips play as they are.");
+    // A curve starts flat at the fixed value, over the timeline shown.
+    auto seed = [&](std::vector<ofxOceanodeTimelineCurvePoint>& points, std::vector<ofxOceanodeTimelineCurveTension>& tensions, float value) {
+        if(!points.empty()) return;
+        points = {{0.0, value}, {std::max(1.0, endBeat), value}};
+        tensions.assign(1, ofxOceanodeTimelineCurveTension{});
+    };
+    auto row = [&](const char* label, const char* id, float& value, bool& automation, int curve, const std::string& text,
+                   std::vector<ofxOceanodeTimelineCurvePoint>& points, std::vector<ofxOceanodeTimelineCurveTension>& tensions) {
+        ImGui::PushID(id);
+        ImGui::TextUnformatted(label);
+        ImGui::BeginDisabled(automation);
+        ImGui::SetNextItemWidth(-1.0f);
+        // (The text has no format specifier: it is shown as it is.)
+        ImGui::SliderFloat("##value", &value, 0.0f, 1.0f, text.c_str());
+        ImGui::EndDisabled();
+        if(automation && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Its curve sets it while Curve is on.");
+        if(ImGui::Checkbox("Curve", &automation) && automation) { seed(points, tensions, value); waveEditorCurve = curve; }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Follow a curve over the timeline instead of the fixed value.\nOff, the curve is kept as you left it.");
+        ImGui::SameLine();
+        const bool shown = waveEditorCurve == curve;
+        if(ImGui::RadioButton("Edit", shown)) { seed(points, tensions, value); waveEditorCurve = shown ? 0 : curve; }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Show this curve in the panel beside (again: back to the track volume).");
+        ImGui::PopID();
+    };
+    row("Cutoff", "cutoff", track.waveFilterCutoff, track.waveFilterCutoffAutomation, 1, waveFilterCutoffText(track.waveFilterCutoff),
+        track.waveFilterCutoffPoints, track.waveFilterCutoffTensions);
+    char resonanceText[16];
+    std::snprintf(resonanceText, sizeof(resonanceText), "%d", static_cast<int>(std::lround(track.waveFilterResonance * 100.0f)));
+    row("Resonance", "resonance", track.waveFilterResonance, track.waveFilterResonanceAutomation, 2, resonanceText,
+        track.waveFilterResonancePoints, track.waveFilterResonanceTensions);
+    if(ImGui::RadioButton("Edit volume", waveEditorCurve == 0)) waveEditorCurve = 0;
+    ImGui::Separator();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 4.0f);
+    ImGui::TextDisabled("Played by the Timeline Wave Track node. Its SynthDefs must be the ones with the filter: "
+                        "compile the Wave Track SynthDefs again if nothing changes.");
+    ImGui::PopTextWrapPos();
+}
+
+// A filter curve of a Wave track (its cutoff or its resonance), in timeline
+// beats under the clips like the volume's: double-click adds a point, drag
+// moves one, right-click removes it.
+void ofxOceanodeTimelineController::drawWaveFilterCurve(
+    ofxOceanodeTimelineManager& timeline, ofxOceanodeTimelineTrack& track,
+    const ofxOceanodeTimelineEditorView& view, float width, float height,
+    double beatPosition, float timelineOriginX, bool cutoff) {
+    auto& points = cutoff ? track.waveFilterCutoffPoints : track.waveFilterResonancePoints;
+    auto& tensions = cutoff ? track.waveFilterCutoffTensions : track.waveFilterResonanceTensions;
+    bool& automation = cutoff ? track.waveFilterCutoffAutomation : track.waveFilterResonanceAutomation;
+    const float fixedValue = cutoff ? track.waveFilterCutoff : track.waveFilterResonance;
+    const double endBeat = view.endBeat;
+    ImGui::Checkbox("Automate", &automation);
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Off plays the fixed value of the Filter tab; the curve stays as you left it");
+    if(track.waveFilterType == 0) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(the filter is Off: choose a type in the Filter tab)");
+    }
+    if(points.empty()) {
+        points = {{0.0, fixedValue}, {std::max(1.0, endBeat), fixedValue}};
+        tensions.assign(1, ofxOceanodeTimelineCurveTension{});
+    }
+    std::stable_sort(points.begin(), points.end(), [](const auto& a, const auto& b) { return a.beat < b.beat; });
+    tensions.resize(points.size() > 1 ? points.size() - 1 : 0);
+
+    const float graphHeight = std::max(80.0f, height - 58.0f);
+    ImGui::InvisibleButton("##waveTrackFilterCanvas", ImVec2(std::max(40.0f, width - 8.0f), graphHeight));
+    const ImVec2 graphMin = ImGui::GetItemRectMin(), graphMax = ImGui::GetItemRectMax();
+    const bool hovered = ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 ink = cutoff ? IM_COL32(110, 215, 255, 235) : IM_COL32(255, 150, 200, 235);
+    dl->AddRectFilled(graphMin, graphMax, IM_COL32(22, 24, 30, 220), 3.0f);
+    dl->AddRect(graphMin, graphMax, IM_COL32(track.color.r, track.color.g, track.color.b, 180), 3.0f);
+    const float usable = std::max(1.0f, graphMax.y - graphMin.y - 10.0f);
+    auto xForBeat = [&](double beat) { return timelineOriginX + view.beatToPixels(beat); };
+    auto beatForX = [&](float x) { return view.pixelsToBeat(x - timelineOriginX); };
+    auto yForValue = [&](float value) { return graphMax.y - 5.0f - ofClamp(value, 0.0f, 1.0f) * usable; };
+    auto valueForY = [&](float y) { return ofClamp((graphMax.y - 5.0f - y) / usable, 0.0f, 1.0f); };
+    auto valueText = [&](float value) {
+        if(cutoff) return waveFilterCutoffText(value);
+        return std::to_string(static_cast<int>(std::lround(value * 100.0f))) + "%";
+    };
+    dl->PushClipRect(graphMin, graphMax, true);
+    const double grid = view.displayGridBeats();
+    const int firstLine = std::max(0, static_cast<int>(std::floor(beatForX(graphMin.x) / grid)));
+    const int lastLine = static_cast<int>(std::ceil(std::min(endBeat, beatForX(graphMax.x)) / grid));
+    for(int i = firstLine; i <= lastLine; ++i) {
+        const double beat = i * grid;
+        const bool bar = std::fmod(beat, timeline.getBeatsPerBar()) < 0.001;
+        const bool quarter = std::fmod(beat, 1.0) < 0.001;
+        const float x = xForBeat(beat);
+        if(!bar && !quarter && xForBeat(beat + grid) - x < 4.0f) continue;
+        dl->AddLine(ImVec2(x, graphMin.y), ImVec2(x, graphMax.y),
+                    bar ? IM_COL32(150, 155, 190, 125) : quarter ? IM_COL32(105, 110, 135, 100) : IM_COL32(75, 80, 100, 75),
+                    bar ? 1.5f : 1.0f);
+    }
+    // Cutoff: a line per decade (20 Hz, 200 Hz, 2 kHz, 20 kHz); resonance: quarters.
+    const int levels = cutoff ? 3 : 4;
+    for(int level = 0; level <= levels; ++level) {
+        const float value = static_cast<float>(level) / levels;
+        const float y = yForValue(value);
+        dl->AddLine(ImVec2(graphMin.x, y), ImVec2(graphMax.x, y), IM_COL32(90, 95, 110, 90));
+        if(level < levels)
+            dl->AddText(ImVec2(graphMin.x + 5.0f, y - 14.0f), IM_COL32(150, 155, 170, 190), valueText(value).c_str());
+    }
+    const float playheadX = xForBeat(beatPosition);
+    if(playheadX >= graphMin.x && playheadX <= graphMax.x)
+        dl->AddLine(ImVec2(playheadX, graphMin.y), ImVec2(playheadX, graphMax.y), kPlayhead, 1.5f);
+    // Flat before the first point and after the last, straight between points.
+    const ImU32 line = automation ? ink : ((ink & ~IM_COL32_A_MASK) | (static_cast<ImU32>(110) << IM_COL32_A_SHIFT));
+    ImVec2 previous(graphMin.x, yForValue(points.front().value));
+    for(const auto& point : points) {
+        const ImVec2 next(xForBeat(point.beat), yForValue(point.value));
+        dl->AddLine(previous, next, line, 2.0f);
+        previous = next;
+    }
+    dl->AddLine(previous, ImVec2(graphMax.x, previous.y), line, 2.0f);
+    for(const auto& point : points) dl->AddCircleFilled(ImVec2(xForBeat(point.beat), yForValue(point.value)), 4.0f, line);
+    dl->PopClipRect();
+
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool dragging = waveFilterDragTrackId == track.id && waveFilterDragPoint >= 0 &&
+                          waveFilterDragPoint < static_cast<int>(points.size());
+    if(hovered && !dragging) {
+        int nearest = -1;
+        float nearestDistance = 9.0f;
+        for(size_t i = 0; i < points.size(); ++i) {
+            const float distance = std::hypot(mouse.x - xForBeat(points[i].beat), mouse.y - yForValue(points[i].value));
+            if(distance < nearestDistance) { nearest = static_cast<int>(i); nearestDistance = distance; }
+        }
+        if(nearest >= 0) ImGui::SetTooltip("%s\nDrag to move, right-click to remove.", valueText(points[nearest].value).c_str());
+        else ImGui::SetTooltip("%s\nDouble-click to add a point.", valueText(valueForY(mouse.y)).c_str());
+        if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && nearest < 0) {
+            const ofxOceanodeTimelineCurvePoint point{view.snapBeat(ofClamp(beatForX(mouse.x), 0.0, endBeat)), valueForY(mouse.y)};
+            points.insert(std::upper_bound(points.begin(), points.end(), point.beat,
+                              [](double beat, const auto& existing) { return beat < existing.beat; }), point);
+            tensions.assign(points.size() - 1, ofxOceanodeTimelineCurveTension{});
+            automation = true;
+        } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) && nearest >= 0 && points.size() > 1) {
+            points.erase(points.begin() + nearest);
+            tensions.assign(points.size() - 1, ofxOceanodeTimelineCurveTension{});
+        } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && nearest >= 0) {
+            waveFilterDragPoint = nearest;
+            waveFilterDragTrackId = track.id;
+        }
+    }
+    if(dragging) {
+        if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            // Between its neighbours: points never cross.
+            const double minimum = waveFilterDragPoint > 0 ? points[waveFilterDragPoint - 1].beat : 0.0;
+            const double maximum = waveFilterDragPoint + 1 < static_cast<int>(points.size())
+                ? points[waveFilterDragPoint + 1].beat : std::max(minimum, endBeat);
+            points[waveFilterDragPoint].beat = ofClamp(view.snapBeat(beatForX(mouse.x)), minimum, std::max(minimum, maximum));
+            points[waveFilterDragPoint].value = valueForY(mouse.y);
+            ImGui::SetTooltip("%s", valueText(points[waveFilterDragPoint].value).c_str());
+        } else waveFilterDragPoint = -1;
+    }
+}
+
 void ofxOceanodeTimelineController::drawWaveTrackEditor(
     ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineTrack& track,
     float contentWidth, double endBeat, double beatPosition) {
@@ -9644,17 +9864,37 @@ void ofxOceanodeTimelineController::drawWaveTrackEditor(
     // Let the properties column scroll vertically if a narrow panel needs it;
     // the sample label and controls must never paint outside the column.
     ImGui::BeginChild(("##waveClipPropertiesPanel" + track.id).c_str(), ImVec2(propertiesWidth, editorHeight), true);
-    drawWaveClipProperties(timeline, track, *clip);
+    if(ImGui::BeginTabBar(("##waveEditorTabs" + track.id).c_str())) {
+        if(ImGui::BeginTabItem("Clip")) {
+            drawWaveClipProperties(timeline, track, *clip);
+            ImGui::EndTabItem();
+        }
+        const bool filterTab = ImGui::BeginTabItem("Filter");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("A filter over every clip of this track, with cutoff and resonance curves.");
+        if(filterTab) {
+            drawWaveFilterProperties(*editTrack, endBeat);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
     ImGui::EndChild();
 
     ImGui::SetCursorScreenPos(ImVec2(editorMin.x + propertiesWidth + gap, editorMin.y));
     ImGui::BeginChild(("##waveTrackVolumePanel" + track.id).c_str(), ImVec2(automationWidth, editorHeight), true,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    ImGui::TextWrapped("Track: %s / Volume automation - applies to every audio clip", track.name.c_str());
-    waveVolumeEditor.draw(timeline, scope(timeline), *editTrack,
-                          editorView(timeline, container->getTransportState().bpm, endBeat),
-                          automationWidth, std::max(40.0f, ImGui::GetContentRegionAvail().y), beatPosition,
-                          editorMin.x + kLabelWidth - timelineScrollX);
+    if(waveEditorCurve == 0) {
+        ImGui::TextWrapped("Track: %s / Volume automation - applies to every audio clip", track.name.c_str());
+        waveVolumeEditor.draw(timeline, scope(timeline), *editTrack,
+                              editorView(timeline, container->getTransportState().bpm, endBeat),
+                              automationWidth, std::max(40.0f, ImGui::GetContentRegionAvail().y), beatPosition,
+                              editorMin.x + kLabelWidth - timelineScrollX);
+    } else {
+        ImGui::TextWrapped("Track: %s / Filter %s curve - applies to every audio clip", track.name.c_str(),
+                           waveEditorCurve == 1 ? "cutoff" : "resonance");
+        drawWaveFilterCurve(timeline, *editTrack, editorView(timeline, container->getTransportState().bpm, endBeat),
+                            automationWidth, std::max(40.0f, ImGui::GetContentRegionAvail().y), beatPosition,
+                            editorMin.x + kLabelWidth - timelineScrollX, waveEditorCurve == 1);
+    }
     ImGui::EndChild();
     finishAbsoluteLayout(ImVec2(editorMin.x, editorMin.y + editorHeight));
 }
@@ -10265,6 +10505,45 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
                 ImGui::DragFloat("##rangeMax", &lane->valueMax, 0.01f, -99999, 99999, "%.4g");
                 if(ImGui::IsItemHovered()) ImGui::SetTooltip("Output range: the value at the top of the lane");
             }
+            // In and out points: the part of the clip this lane plays.
+            {
+                const double length = std::max(0.0, clip->durationBeats);
+                double in = std::min(length, std::max(0.0, lane->windowInBeats));
+                double out = lane->windowOutBeats < 0.0 ? length : std::min(length, std::max(in, lane->windowOutBeats));
+                const double step = context.view.editIncrement();
+                auto setWindow = [&](double newIn, double newOut) {
+                    newIn = std::max(0.0, std::min(length, newIn));
+                    newOut = std::max(newIn, std::min(length, newOut));
+                    lane->windowInBeats = newIn;
+                    lane->windowOutBeats = newOut >= length - 1e-9 ? -1.0 : newOut;
+                };
+                propertyLabel("In");
+                if(ImGui::InputDouble("##laneWindowIn", &in, step, step * 4.0, "%.3f") && std::isfinite(in))
+                    setWindow(std::min(context.view.snapBeat(in), out), out);
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("In point, in beats from the clip's start: the lane starts playing there.\n"
+                                      "Before it the lane is not there: gates, steps and notes rest, values hold.\n"
+                                      "Its content does not move.");
+                propertyLabel("Out");
+                if(ImGui::InputDouble("##laneWindowOut", &out, step, step * 4.0, "%.3f") && std::isfinite(out))
+                    setWindow(in, std::max(context.view.snapBeat(out), in));
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Out point, in beats from the clip's start: the lane stops playing there.\n"
+                                      "At the clip's length it follows the clip's end.");
+                const double playheadInClip = beatPosition - clip->startBeat;
+                const bool playheadInside = playheadInClip > 1e-6 && playheadInClip < length - 1e-6;
+                ImGui::BeginDisabled(!playheadInside);
+                if(ImGui::SmallButton("In here##laneWindow")) setWindow(context.view.snapBeat(playheadInClip), std::max(out, context.view.snapBeat(playheadInClip)));
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Set the in point at the playhead");
+                ImGui::SameLine();
+                if(ImGui::SmallButton("Out here##laneWindow")) setWindow(std::min(in, context.view.snapBeat(playheadInClip)), context.view.snapBeat(playheadInClip));
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Set the out point at the playhead");
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!ofxOceanodeTimelineLaneHasWindow(*lane));
+                if(ImGui::SmallButton("Whole clip##laneWindow")) { lane->windowInBeats = 0.0; lane->windowOutBeats = -1.0; }
+                ImGui::EndDisabled();
+            }
             ImGui::Separator();
             laneEditors.forType(lane->type).drawProperties(context);
             if(!context.noteGroupToEdit.empty())
@@ -10328,6 +10607,26 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
     // drawPreview is reserved for the arrow-folded branch above.
     laneEditor.drawCanvas(context, {editorMin, editorMax, timelineMin,
                                    zoneLeft, left, right, editorCanvasHovered, beatPosition});
+    // Outside its in and out points the lane does not play: shaded, with a
+    // line at each point.
+    if(ofxOceanodeTimelineLaneHasWindow(*lane)) {
+        double windowFrom = 0.0, windowTo = 0.0;
+        ofxOceanodeTimelineLaneWindow(*clip, *lane, windowFrom, windowTo);
+        const float clipX1 = timelineMin.x + beatOffset(clip->startBeat);
+        const float clipX2 = timelineMin.x + beatOffset(clip->startBeat + std::max(0.0, clip->durationBeats));
+        const float x1 = timelineMin.x + beatOffset(windowFrom), x2 = timelineMin.x + beatOffset(windowTo);
+        const ImU32 shade = IM_COL32(8, 8, 10, 165), edge = IM_COL32(255, 205, 110, 230);
+        if(x1 > clipX1 + 0.5f) {
+            dl->AddRectFilled(ImVec2(clipX1, editorMin.y), ImVec2(x1, editorMax.y), shade);
+            dl->AddLine(ImVec2(x1, editorMin.y), ImVec2(x1, editorMax.y), edge, 1.5f);
+            dl->AddTriangleFilled(ImVec2(x1, editorMin.y), ImVec2(x1 + 7.0f, editorMin.y), ImVec2(x1, editorMin.y + 7.0f), edge);
+        }
+        if(clipX2 > x2 + 0.5f) {
+            dl->AddRectFilled(ImVec2(x2, editorMin.y), ImVec2(clipX2, editorMax.y), shade);
+            dl->AddLine(ImVec2(x2, editorMin.y), ImVec2(x2, editorMax.y), edge, 1.5f);
+            dl->AddTriangleFilled(ImVec2(x2, editorMin.y), ImVec2(x2 - 7.0f, editorMin.y), ImVec2(x2, editorMin.y + 7.0f), edge);
+        }
+    }
     const float playheadX = timelineMin.x + beatOffset(beatPosition);
     if(playheadX >= zoneLeft && playheadX <= editorMax.x) dl->AddLine(ImVec2(playheadX, editorMin.y), ImVec2(playheadX, editorMax.y), kPlayhead, 2.0f);
     dl->PopClipRect();

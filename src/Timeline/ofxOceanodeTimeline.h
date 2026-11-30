@@ -509,6 +509,13 @@ struct ofxOceanodeTimelineLane {
     std::vector<ofFloatColor> colors;
     // Independent per-start roll, multiplied with the parent clip's chance.
     float chance = 1.0f;
+    // In and out points: the part of its clip the lane plays, in timeline
+    // beats counted from the clip's start (see ofxOceanodeTimelineLaneWindow).
+    // In 0 and Out negative (the clip's end) is the whole clip. Outside it
+    // the lane plays as it does around a clip: gates, steps and notes rest,
+    // values hold. The content does not move: the window only hides it.
+    double windowInBeats = 0.0;
+    double windowOutBeats = -1.0;
     // Toggle lanes: also drive their own track's solo -- on while a block
     // plays, off between blocks; outside the clip the solo holds.
     bool drivesTrackSolo = false;
@@ -577,6 +584,12 @@ struct ofxOceanodeTimelineLane {
     bool randomDeviates() const {
         return (randomOctave > 0.0f && randomOctaveRange > 0) || (randomPitch > 0.0f && randomPitchRange > 0);
     }
+    // Piano Roll lanes: the chance curve, none or one. Ordinary Curve data
+    // (curvePoints / curveTensions, values 0..1, in source beats like the
+    // notes) drawn over the roll's PROB strip: a note's own probability is
+    // multiplied by the curve's value where the note starts (see
+    // ofxOceanodeTimelinePianoChanceAt). Empty: every note keeps its own.
+    std::vector<ofxOceanodeTimelineLane> pianoChanceCurve;
     bool curveClamp = true;
     std::string curveInterpolation = "Linear";
     // Curve value scale: "" = Auto (the binding's valueScale), "Linear", "dB".
@@ -715,6 +728,7 @@ inline void ofxOceanodeTimelineSetMultiCurveCount(ofxOceanodeTimelineLane& lane,
 inline void ofxOceanodeTimelineSyncLfoControlIds(ofxOceanodeTimelineLane& lane) {
     for(auto& control : lane.lfoControls)
         control.id = ofxOceanodeTimelineLfoControlKey(lane.id, control.lfoParameter);
+    for(auto& curve : lane.pianoChanceCurve) curve.id = lane.id + "/chance";
     ofxOceanodeTimelineSyncMultiCurves(lane);
 }
 
@@ -742,6 +756,39 @@ inline ofxOceanodeTimelineMutationRules ofxOceanodeTimelineMutationRulesFor(cons
     if(entry.overrides & Rules::VelocityDirection) rules.velocityDirection = own.velocityDirection;
     if(entry.overrides & Rules::OffsetQuantum) rules.offsetQuantum = own.offsetQuantum;
     return rules;
+}
+
+// A lane's in and out points as timeline beats [from, to) inside its clip.
+inline bool ofxOceanodeTimelineLaneHasWindow(const ofxOceanodeTimelineLane& lane) {
+    return lane.windowInBeats > 1e-9 || lane.windowOutBeats >= 0.0;
+}
+// What a Piano Roll lane's chance curve leaves of a note's probability
+// (0..1) for a note starting at a source beat; 1 without a curve.
+inline bool ofxOceanodeTimelineHasPianoChanceCurve(const ofxOceanodeTimelineLane& lane) {
+    return !lane.pianoChanceCurve.empty() && !lane.pianoChanceCurve.front().curvePoints.empty();
+}
+inline float ofxOceanodeTimelinePianoChanceAt(const ofxOceanodeTimelineLane& lane, double sourceBeat) {
+    if(!ofxOceanodeTimelineHasPianoChanceCurve(lane)) return 1.0f;
+    const auto& curve = lane.pianoChanceCurve.front();
+    return std::max(0.0f, std::min(1.0f, ofxOceanodeTimelineCurve::valueAtBeat(
+        curve.curvePoints, curve.curveTensions, curve.curveInterpolation, sourceBeat, 1.0f)));
+}
+// The lane's chance curve, made (flat at 100% over the content) when it has none.
+inline ofxOceanodeTimelineLane& ofxOceanodeTimelineEnsurePianoChanceCurve(ofxOceanodeTimelineLane& lane, double contentDurationBeats) {
+    if(lane.pianoChanceCurve.empty()) lane.pianoChanceCurve.emplace_back();
+    lane.pianoChanceCurve.resize(1);
+    auto& curve = lane.pianoChanceCurve.front();
+    curve.id = lane.id + "/chance";
+    curve.type = ofxOceanodeTimelineLaneType::Curve;
+    curve.valueMin = 0.0f; curve.valueMax = 1.0f;
+    curve.curveClamp = true;
+    curve.curveScale = "Linear";
+    if(curve.curveInterpolation != "Step" && curve.curveInterpolation != "Sigmoid" && curve.curveInterpolation != "LogExp")
+        curve.curveInterpolation = "Linear";
+    if(curve.curvePoints.empty())
+        curve.curvePoints = {{0.0, 1.0f}, {std::max(1.0 / 24.0, contentDurationBeats), 1.0f}};
+    curve.curveTensions.resize(curve.curvePoints.size() - 1);
+    return curve;
 }
 
 // Removes group (1..3); its notes go back to A and later groups move down.
@@ -911,6 +958,21 @@ inline bool ofxOceanodeTimelineClipHasLfoLane(const ofxOceanodeTimelineClip& cli
     for(const auto& lane : clip.lanes)
         if(ofxOceanodeTimelineIsLfoLane(lane.type)) return true;
     return false;
+}
+
+// A lane's in and out points as timeline beats [from, to) inside its clip.
+inline void ofxOceanodeTimelineLaneWindow(const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
+                                         double& fromBeat, double& toBeat) {
+    const double end = clip.startBeat + std::max(0.0, clip.durationBeats);
+    fromBeat = std::min(end, clip.startBeat + std::max(0.0, lane.windowInBeats));
+    toBeat = lane.windowOutBeats < 0.0 ? end : std::max(fromBeat, std::min(end, clip.startBeat + lane.windowOutBeats));
+}
+// Whether the lane plays at a beat of its clip's timeline (always, without a window).
+inline bool ofxOceanodeTimelineLaneCoversBeat(const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane, double beat) {
+    if(!ofxOceanodeTimelineLaneHasWindow(lane)) return true;
+    double fromBeat = 0.0, toBeat = 0.0;
+    ofxOceanodeTimelineLaneWindow(clip, lane, fromBeat, toBeat);
+    return beat >= fromBeat - 1e-9 && beat < toBeat - 1e-9;
 }
 
 struct ofxOceanodeTimelineTrack;
@@ -1263,6 +1325,19 @@ struct ofxOceanodeTimelineTrack {
     std::string waveVolumeInterpolation = "Sigmoid";
     std::vector<ofxOceanodeTimelineCurvePoint> waveVolumePoints;
     std::vector<ofxOceanodeTimelineCurveTension> waveVolumeTensions;
+    // Wave tracks: a filter over every clip of the track (played by the audio
+    // backend: ofxOceanodeTimelineWaveAudioProvider::setWaveClipFilter).
+    // Type: 0 off, 1 low-pass, 2 high-pass, 3 band-pass. Cutoff and resonance
+    // are 0..1 (cutoff 20 Hz..20 kHz, exponential: see
+    // ofxOceanodeTimelineWaveFilter). Each has an optional curve in timeline
+    // beats, like the volume's, that replaces the fixed value while enabled.
+    int waveFilterType = 0;
+    float waveFilterCutoff = 1.0f;
+    float waveFilterResonance = 0.0f;
+    bool waveFilterCutoffAutomation = false;
+    bool waveFilterResonanceAutomation = false;
+    std::vector<ofxOceanodeTimelineCurvePoint> waveFilterCutoffPoints, waveFilterResonancePoints;
+    std::vector<ofxOceanodeTimelineCurveTension> waveFilterCutoffTensions, waveFilterResonanceTensions;
     // Latency correction, milliseconds: shifts when this track's scheduled
     // events reach their backend (positive later, negative earlier). Only
     // sample-accurate targets move; frame-rate parameters cannot be shifted.
@@ -1415,9 +1490,36 @@ struct ofxOceanodeTimelineViewState {
 // provider registered, wave clips are visual-only -- the waveform displays
 // and the clip can be positioned/stretched like any other clip, but
 // nothing actually plays.
+// A Wave track's filter (ofxOceanodeTimelineTrack::waveFilter*).
+namespace ofxOceanodeTimelineWaveFilter {
+    inline const char* typeName(int type) {
+        return type == 1 ? "Low-pass" : type == 2 ? "High-pass" : type == 3 ? "Band-pass" : "Off";
+    }
+    // 0..1 -> 20 Hz..20 kHz, three decades.
+    inline float cutoffHz(float normalized) {
+        return 20.0f * std::pow(1000.0f, std::max(0.0f, std::min(1.0f, normalized)));
+    }
+    // The cutoff (0..1) and resonance (0..1) a track's filter has at a beat.
+    inline float cutoffAt(const ofxOceanodeTimelineTrack& track, double beat) {
+        if(!track.waveFilterCutoffAutomation || track.waveFilterCutoffPoints.empty()) return track.waveFilterCutoff;
+        return std::max(0.0f, std::min(1.0f, ofxOceanodeTimelineCurve::valueAtBeat(
+            track.waveFilterCutoffPoints, track.waveFilterCutoffTensions, "Sigmoid", beat, track.waveFilterCutoff)));
+    }
+    inline float resonanceAt(const ofxOceanodeTimelineTrack& track, double beat) {
+        if(!track.waveFilterResonanceAutomation || track.waveFilterResonancePoints.empty()) return track.waveFilterResonance;
+        return std::max(0.0f, std::min(1.0f, ofxOceanodeTimelineCurve::valueAtBeat(
+            track.waveFilterResonancePoints, track.waveFilterResonanceTensions, "Sigmoid", beat, track.waveFilterResonance)));
+    }
+}
+
 class ofxOceanodeTimelineWaveAudioProvider {
 public:
     virtual ~ofxOceanodeTimelineWaveAudioProvider() = default;
+    // Called before each updateWaveClip: the filter of the clip's track now
+    // (type 0 off, 1 low-pass, 2 high-pass, 3 band-pass; resonance 0..1). A
+    // backend without a filter ignores it.
+    virtual void setWaveClipFilter(const std::string& trackId, const std::string& clipId,
+                                   int type, float cutoffHz, float resonance) {}
     // Called before each updateWaveClip: whether that clip keeps its pitch
     // when it plays at another speed than its file's (see
     // ofxOceanodeTimelineClip::waveTimestretch). A backend that cannot
@@ -1433,6 +1535,9 @@ public:
                                 float playbackRate, bool reverse, float bpm, bool isPlaying, bool active,
                                 bool forceTransportSync) = 0;
     virtual void releaseWaveClip(const std::string& trackId, const std::string& clipId) = 0;
+    // A parameter of the node that plays a track (trackId as updateWaveClip
+    // gets it), for "Show source in canvas"; nullptr when none plays it.
+    virtual ofxOceanodeAbstractParameter* waveTrackCanvasParameter(const std::string& trackId) { return nullptr; }
 };
 
 // A note tool another addon gives the piano roll (ofxOceanodeSuperCollider's

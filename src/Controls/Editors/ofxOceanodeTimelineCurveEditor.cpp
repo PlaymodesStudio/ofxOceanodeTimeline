@@ -465,7 +465,7 @@ void ofxOceanodeTimelineCurveEditor::drawCanvas(ofxOceanodeTimelineLaneEditorCon
            !ImGui::GetIO().KeyAlt && !ImGui::GetIO().KeyShift) {
             // Snapped onto a beat that has a point: after it, unless the
             // click was to its left.
-            const double newBeat = std::max(0.0, std::min(content, view.snapBeat(curveSourceBeat)));
+            const double newBeat = std::max(0.0, std::min(content, ofxOceanodeTimelineLaneEditorUi::snapSourceBeat(view, *clip, curveSourceBeat)));
             curveDragPointIndex = insertCurvePoint(*lane, {newBeat, curveValue}, curveSourceBeat >= newBeat);
             curveSelectedPointIndices = {curveDragPointIndex}; // the new point, as if clicked
         }
@@ -500,7 +500,7 @@ void ofxOceanodeTimelineCurveEditor::drawCanvas(ofxOceanodeTimelineLaneEditorCon
             const double dragMinimumBeat = std::max(minimumBeat, clipMinimumBeat);
             const double dragMaximumBeat = std::min(maximumBeat, clipMaximumBeat);
             lane->curvePoints[curveDragPointIndex].beat = std::max(dragMinimumBeat,
-                std::min(std::max(dragMinimumBeat, dragMaximumBeat), view.snapBeat(dragSourceBeat)));
+                std::min(std::max(dragMinimumBeat, dragMaximumBeat), ofxOceanodeTimelineLaneEditorUi::snapSourceBeat(view, *clip, dragSourceBeat)));
             lane->curvePoints[curveDragPointIndex].value = curveValue;
 
             // Use the edited value (after clamping/snapping), even outside the canvas.

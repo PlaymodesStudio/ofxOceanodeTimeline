@@ -74,6 +74,11 @@ private:
     // The VEL / PROB / MUT strips' heights per lane (session state, like lane
     // heights), resized by the handles above them: 0 none, 1 VEL, 2 PROB, 3 MUT.
     std::map<std::string, std::array<float, 3>> pianoStripHeights;
+    // The lanes whose PROB strip edits the lane's chance curve instead of the
+    // notes' own probability (session state), and the curve point dragged.
+    std::set<std::string> pianoChanceCurveEditLanes;
+    int pianoChanceDragPoint = -1;
+    std::string pianoChanceDragLaneId;
     int pianoStripResize = 0;
     float pianoStripResizeStartY = 0.0f, pianoStripResizeStartHeight = 0.0f;
     bool pianoMarqueeActive = false;

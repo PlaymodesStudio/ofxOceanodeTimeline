@@ -99,7 +99,7 @@ void ofxOceanodeTimelineHeldValueEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 timeline.invalidateSchedule();
                 curveDragPointIndex = -1;
             } else if(hit < 0 && !ImGui::GetIO().KeyShift) {
-                const double beat = std::max(0.0, std::min(content, view.snapBeat(sourceBeat)));
+                const double beat = std::max(0.0, std::min(content, ofxOceanodeTimelineLaneEditorUi::snapSourceBeat(view, *clip, sourceBeat)));
                 const float value = ofxOceanodeTimelineCurve::valueAtBeat(lane->curvePoints, {}, "Step", beat, 0.0f);
                 timeline.setClipNumber(sequence, track.id, clip->id, lane->id, beat, value);
                 for(size_t i = 0; i < lane->curvePoints.size(); ++i)
@@ -119,7 +119,7 @@ void ofxOceanodeTimelineHeldValueEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             const int i = curveDragPointIndex;
             const double minimum = i > 0 ? lane->curvePoints[i - 1].beat + 1.0 / kPPQ : 0.0;
             const double maximum = i + 1 < static_cast<int>(lane->curvePoints.size()) ? lane->curvePoints[i + 1].beat - 1.0 / kPPQ : content;
-            lane->curvePoints[i].beat = std::max(minimum, std::min(std::max(minimum, maximum), view.snapBeat(sourceBeat)));
+            lane->curvePoints[i].beat = std::max(minimum, std::min(std::max(minimum, maximum), ofxOceanodeTimelineLaneEditorUi::snapSourceBeat(view, *clip, sourceBeat)));
             timeline.invalidateSchedule();
         }
         if(ImGui::IsMouseReleased(ImGuiMouseButton_Left)) curveDragPointIndex = -1;
@@ -416,7 +416,7 @@ void ofxOceanodeTimelineColorEditor::drawCanvas(ofxOceanodeTimelineLaneEditorCon
             keyDragIndex = -1;
         } else if(hit < 0 && !ImGui::GetIO().KeyShift) {
             // A new key holds the colour playing there, so adding it changes nothing until it is edited.
-            const double beat = std::max(0.0, std::min(content, view.snapBeat(sourceBeat)));
+            const double beat = std::max(0.0, std::min(content, ofxOceanodeTimelineLaneEditorUi::snapSourceBeat(view, *clip, sourceBeat)));
             ofFloatColor here(1.0f, 1.0f, 1.0f, 1.0f);
             ofxOceanodeTimelineColorAt(*lane, beat, here);
             const bool taken = std::any_of(lane->curvePoints.begin(), lane->curvePoints.end(),
@@ -440,7 +440,7 @@ void ofxOceanodeTimelineColorEditor::drawCanvas(ofxOceanodeTimelineLaneEditorCon
         const int i = keyDragIndex;
         const double minimum = i > 0 ? lane->curvePoints[i - 1].beat + 1.0 / kPPQ : 0.0;
         const double maximum = i + 1 < static_cast<int>(lane->curvePoints.size()) ? lane->curvePoints[i + 1].beat - 1.0 / kPPQ : content;
-        lane->curvePoints[i].beat = std::max(minimum, std::min(std::max(minimum, maximum), view.snapBeat(sourceBeat)));
+        lane->curvePoints[i].beat = std::max(minimum, std::min(std::max(minimum, maximum), ofxOceanodeTimelineLaneEditorUi::snapSourceBeat(view, *clip, sourceBeat)));
         timeline.invalidateSchedule();
     }
     // A blend's shape, as a Global Track's easing: sideways moves the bend, up steepens it.

@@ -205,6 +205,15 @@ private:
     ofxOceanodeTimelineLaneEditors laneEditors;
     ofxOceanodeTimelineBpmEditor bpmEditor;
     ofxOceanodeTimelineWaveVolumeEditor waveVolumeEditor;
+    // The Wave track editor's curve panel: 0 the track volume, 1 the filter's
+    // cutoff, 2 its resonance (session state), and the filter point dragged.
+    int waveEditorCurve = 0;
+    int waveFilterDragPoint = -1;
+    std::string waveFilterDragTrackId;
+    void drawWaveFilterProperties(ofxOceanodeTimelineTrack& track, double endBeat);
+    void drawWaveFilterCurve(ofxOceanodeTimelineManager& timeline, ofxOceanodeTimelineTrack& track,
+                             const ofxOceanodeTimelineEditorView& view, float width, float height,
+                             double beatPosition, float timelineOriginX, bool cutoff);
     std::shared_ptr<ofxOceanodeContainer> container;
     double rulerSnapBeats = 0.25;
     bool snapEnabled = true; // magnet toggle: clip, marker, loop and playhead moves snap to the grid

@@ -166,4 +166,16 @@ struct GutterScope {
     }
 };
 void drawDivision(ofxOceanodeTimelineLane& lane);
+// Snapping inside a stretched clip. A lane's data is in source beats, which
+// a stretch makes longer or shorter on the timeline: snapped as they are,
+// the grid would stretch with the clip. These keep it the timeline's: a
+// source beat snapped to the timeline's snap, and a grid step of timeline
+// beats as the source beats it spans.
+inline double snapSourceBeat(const ofxOceanodeTimelineEditorView& view, const ofxOceanodeTimelineClip& clip, double sourceBeat) {
+    const double stretch = std::max(1e-6, ofxOceanodeTimelineClipTime::effectiveStretch(clip));
+    return view.snapBeat(sourceBeat * stretch) / stretch;
+}
+inline double sourceGridBeats(const ofxOceanodeTimelineClip& clip, double timelineGridBeats) {
+    return timelineGridBeats / std::max(1e-6, ofxOceanodeTimelineClipTime::effectiveStretch(clip));
+}
 }

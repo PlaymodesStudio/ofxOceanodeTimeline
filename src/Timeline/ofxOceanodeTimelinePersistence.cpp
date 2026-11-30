@@ -600,6 +600,22 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
     if(track.isWaveTrack) trackJson["waveTrackHeight"] = track.waveTrackHeight;
     trackJson["waveVolume"] = track.waveVolume;
     trackJson["waveVolumeAutomationEnabled"] = track.waveVolumeAutomationEnabled;
+    // The filter, when the track has one or keeps curves for one.
+    if(track.waveFilterType != 0 || track.waveFilterCutoff != 1.0f || track.waveFilterResonance != 0.0f ||
+       !track.waveFilterCutoffPoints.empty() || !track.waveFilterResonancePoints.empty()) {
+        auto curveJson = [](const std::vector<ofxOceanodeTimelineCurvePoint>& points,
+                            const std::vector<ofxOceanodeTimelineCurveTension>& tensions, bool enabled) {
+            ofJson json = {{"enabled", enabled}, {"points", ofJson::array()}, {"tensions", ofJson::array()}};
+            for(const auto& point : points) json["points"].push_back({{"beat", point.beat}, {"value", point.value}});
+            for(const auto& tension : tensions)
+                json["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
+            return json;
+        };
+        trackJson["waveFilter"] = {
+            {"type", track.waveFilterType}, {"cutoff", track.waveFilterCutoff}, {"resonance", track.waveFilterResonance},
+            {"cutoffCurve", curveJson(track.waveFilterCutoffPoints, track.waveFilterCutoffTensions, track.waveFilterCutoffAutomation)},
+            {"resonanceCurve", curveJson(track.waveFilterResonancePoints, track.waveFilterResonanceTensions, track.waveFilterResonanceAutomation)}};
+    }
     if(track.waveVolumeShapesWaveform) trackJson["waveVolumeShapesWaveform"] = true;
     if(track.latencyOffsetMs != 0.0f) trackJson["latencyOffsetMs"] = track.latencyOffsetMs;
     if(track.isFolder) trackJson["isFolder"] = true;
@@ -726,6 +742,10 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
             laneJson["id"] = lane.id;
             laneJson["name"] = lane.name;
             laneJson["muted"] = lane.muted;
+            if(ofxOceanodeTimelineLaneHasWindow(lane)) {
+                laneJson["windowIn"] = lane.windowInBeats;
+                laneJson["windowOut"] = lane.windowOutBeats;
+            }
             laneJson["solo"] = lane.solo;
             laneJson["chance"] = lane.chance;
             if(lane.drivesTrackSolo) laneJson["drivesTrackSolo"] = true;
@@ -798,6 +818,15 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
             if(lane.type == ofxOceanodeTimelineLaneType::Color) {
                 laneJson["colors"] = ofJson::array();
                 for(const auto& color : lane.colors) laneJson["colors"].push_back({color.r, color.g, color.b, color.a});
+            }
+            if(ofxOceanodeTimelineHasPianoChanceCurve(lane)) {
+                const auto& curve = lane.pianoChanceCurve.front();
+                ofJson curveJson = {{"interpolation", curve.curveInterpolation}, {"points", ofJson::array()}, {"tensions", ofJson::array()}};
+                for(const auto& point : curve.curvePoints)
+                    curveJson["points"].push_back({{"beat", point.beat}, {"value", point.value}});
+                for(const auto& tension : curve.curveTensions)
+                    curveJson["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
+                laneJson["pianoChanceCurve"] = curveJson;
             }
             laneJson["pianoNotes"] = ofJson::array();
             for(const auto& note : lane.pianoNotes) laneJson["pianoNotes"].push_back({
@@ -1169,6 +1198,33 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
         track.macroTailMs = ofClamp(trackJson.value("macroTailMs", 500.0f), 0.0f, kMaxMacroGateMs);
         // A file without it was written with straight segments (see below).
         track.waveVolumeInterpolation = trackJson.value("waveVolumeInterpolation", std::string("Linear"));
+        // (Absent: no filter.)
+        if(trackJson.contains("waveFilter") && trackJson["waveFilter"].is_object()) {
+            const auto& filterJson = trackJson["waveFilter"];
+            track.waveFilterType = std::clamp(filterJson.value("type", 0), 0, 3);
+            track.waveFilterCutoff = ofClamp(filterJson.value("cutoff", 1.0f), 0.0f, 1.0f);
+            track.waveFilterResonance = ofClamp(filterJson.value("resonance", 0.0f), 0.0f, 1.0f);
+            auto readCurve = [&](const char* key, std::vector<ofxOceanodeTimelineCurvePoint>& points,
+                                 std::vector<ofxOceanodeTimelineCurveTension>& tensions, bool& enabled) {
+                if(!filterJson.contains(key) || !filterJson[key].is_object()) return;
+                const auto& json = filterJson[key];
+                enabled = json.value("enabled", false);
+                if(json.contains("points") && json["points"].is_array())
+                    for(const auto& pointJson : json["points"])
+                        if(pointJson.is_object())
+                            points.push_back({std::max(0.0, pointJson.value("beat", 0.0)),
+                                              ofClamp(pointJson.value("value", 0.0f), 0.0f, 1.0f)});
+                std::stable_sort(points.begin(), points.end(), [](const auto& a, const auto& b) { return a.beat < b.beat; });
+                if(json.contains("tensions") && json["tensions"].is_array())
+                    for(const auto& tensionJson : json["tensions"])
+                        if(tensionJson.is_object())
+                            tensions.push_back({ofClamp(tensionJson.value("inflection", 0.5f), 0.01f, 0.99f),
+                                                ofClamp(tensionJson.value("steepness", 1.0f), 0.1f, 10.0f)});
+                tensions.resize(points.size() > 1 ? points.size() - 1 : 0);
+            };
+            readCurve("cutoffCurve", track.waveFilterCutoffPoints, track.waveFilterCutoffTensions, track.waveFilterCutoffAutomation);
+            readCurve("resonanceCurve", track.waveFilterResonancePoints, track.waveFilterResonanceTensions, track.waveFilterResonanceAutomation);
+        }
         if(trackJson.contains("waveVolumePoints") && trackJson["waveVolumePoints"].is_array()) {
             for(const auto& pointJson : trackJson["waveVolumePoints"]) {
                 if(!pointJson.is_object()) continue;
@@ -1311,6 +1367,10 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                                                  "timeline_lane", sequence.nextLaneNumber, loadedLaneIds);
                         lane.name = laneJson.value("name", std::string("Lane"));
                         lane.muted = laneJson.value("muted", false);
+                        // (Absent: the lane plays the whole clip.)
+                        lane.windowInBeats = std::max(0.0, laneJson.value("windowIn", 0.0));
+                        lane.windowOutBeats = laneJson.value("windowOut", -1.0);
+                        if(!(lane.windowOutBeats >= 0.0)) lane.windowOutBeats = -1.0;
                         lane.solo = laneJson.value("solo", false);
                         lane.chance = ofClamp(laneJson.value("chance", 1.0f), 0.0f, 1.0f);
                         lane.drivesTrackSolo = laneJson.value("drivesTrackSolo", false);
@@ -1485,6 +1545,29 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             }
                         }
                         lane.multiCurveStacked = laneJson.value("multiCurveStacked", false);
+                        // (Absent: no chance curve, every note at its own probability.)
+                        if(laneJson.contains("pianoChanceCurve") && laneJson["pianoChanceCurve"].is_object()) {
+                            const auto& curveJson = laneJson["pianoChanceCurve"];
+                            ofxOceanodeTimelineLane curve;
+                            curve.curveInterpolation = curveJson.value("interpolation", std::string("Linear"));
+                            if(curveJson.contains("points") && curveJson["points"].is_array())
+                                for(const auto& pointJson : curveJson["points"])
+                                    if(pointJson.is_object())
+                                        curve.curvePoints.push_back({pointJson.value("beat", 0.0),
+                                                                     ofClamp(pointJson.value("value", 1.0f), 0.0f, 1.0f)});
+                            std::stable_sort(curve.curvePoints.begin(), curve.curvePoints.end(),
+                                             [](const auto& a, const auto& b) { return a.beat < b.beat; });
+                            if(curveJson.contains("tensions") && curveJson["tensions"].is_array())
+                                for(const auto& tensionJson : curveJson["tensions"])
+                                    if(tensionJson.is_object())
+                                        curve.curveTensions.push_back({
+                                            ofClamp(tensionJson.value("inflection", 0.5f), 0.01f, 0.99f),
+                                            ofClamp(tensionJson.value("steepness", 1.0f), 0.1f, 10.0f)});
+                            if(!curve.curvePoints.empty()) {
+                                lane.pianoChanceCurve.assign(1, std::move(curve));
+                                ofxOceanodeTimelineEnsurePianoChanceCurve(lane, clip.contentDurationBeats);
+                            }
+                        }
                         if(lane.type == ofxOceanodeTimelineLaneType::MultiCurve)
                             ofxOceanodeTimelineSetMultiCurveCount(lane, static_cast<int>(lane.multiCurves.size()),
                                                                   clip.contentDurationBeats);

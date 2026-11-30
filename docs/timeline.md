@@ -297,6 +297,28 @@ Mute, Solo and name). Resized lanes retain their normal editable canvas at every
 height. Only the fold arrow switches to the compact preview. The minimum follows
 the current font size.
 
+### Lane in and out points
+
+A lane can play only part of its clip. Its **Lane** tab has **In** and **Out**,
+in beats from the clip's start (**In here** / **Out here** set them at the
+playhead, **Whole clip** clears them). Outside them the lane is shaded in the
+editor and is not there for playback: steps, gates and notes rest, values hold
+(as they do around a clip). The content does not move, so a lane can start
+later or end earlier than its clip without being edited. Out at the clip's
+length follows the clip's end. Splitting, trimming or extending the clip's
+start keeps both points where they are on the timeline; reversing the clip
+swaps them, stretching it stretches them with it, and merging two clips keeps
+the first one's In and plays the joined lane to the end. Saved as `windowIn` / `windowOut` on the lane (absent: the whole
+clip).
+
+### Snapping in a stretched clip
+
+Edits inside a stretched clip snap to the timeline's grid, not to a grid
+stretched with the clip: curve and number points use the timeline's snap, and
+the piano roll and the region lanes use their own Division measured on the
+timeline (a 1/16 is a 1/16 of the timeline at any stretch). Step, Multi Slider
+and Drum Grid cells are the pattern itself and still stretch with the clip.
+
 When playback stops, piano rolls release their gates once and stop writing
 pitch, gate and velocity. The instrument's own keyboard can then play freely
 while the timeline remains stopped. The piano roll's keyboard preview still
@@ -1268,6 +1290,38 @@ mutation, and with the lane's Seed), after mutation and on top of it: Drift
 builds on mutated notes, never on deviated ones. Voices, the scheduler and the
 roll's ghosts follow the deviated notes. Saved with the lane; older presets
 load with no deviation.
+
+## Piano chance curve
+
+Besides each note's own probability (the PROB strip's handles), a piano roll
+can have a **chance curve**: a curve over time, drawn across the PROB strip,
+that every note's probability is multiplied by where the note starts. A
+passage can thin out or fill in over the clip without touching its notes.
+**Edit chance curve** in the Lane tab switches the strip between the notes'
+handles and the curve (its label reads PROB CURVE meanwhile): click adds a point,
+drag moves it (on the timeline's snap), right-click removes it. **Clear** in
+the Lane tab removes the curve. It is cut, reversed, trimmed and merged with
+its notes, repeats with the clip's content, and is saved as `pianoChanceCurve`
+on the lane (absent: none).
+
+## Wave track filter
+
+A Wave track's editor has a **Filter** tab beside **Clip**: a low-pass,
+high-pass or band-pass filter over every clip of the track, with **Cutoff**
+(20 Hz to 20 kHz) and **Resonance**. Each has a **Curve** over the timeline,
+edited under the clips where the volume curve is (**Edit** shows it there;
+**Edit volume** goes back): double-click adds a point, drag moves it,
+right-click removes it. With Curve off the fixed value plays and the curve is
+kept. While the filter is on, its curves are also drawn over the track's clips
+(cutoff blue, resonance pink), like the volume curve. The filter is the
+track's: every clip on it goes through the same one. The audio backend plays it
+(`ofxOceanodeTimelineWaveAudioProvider::setWaveClipFilter`):
+ofxOceanodeSuperCollider's Wave Track SynthDefs must be the ones with the
+`filterType` / `filterFreq` / `filterRes` controls, or nothing is heard to
+change. Saved as `waveFilter` on the track (absent: off).
+
+A Wave clip's menu also has **Show source in canvas**: it selects the Timeline
+Wave Track node that plays the track.
 
 ## Gates, chance notes and duplicated lanes
 

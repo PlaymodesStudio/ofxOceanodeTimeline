@@ -793,6 +793,11 @@ void ofxOceanodeTimelineController::drawTimelineActions(ofxOceanodeTimelineManag
                 // The nodes' loop views too, before the render's first frame.
                 if(root.lock() != nullptr) manager->publishLoopViews();
             };
+            host.seekGlobalBeat = [root](double beat) {
+                auto locked = root.lock();
+                if(locked == nullptr) return;
+                if(auto transport = locked->getTransport()) transport->seekToBeat(std::max(0.0, beat));
+            };
             ofxOceanodeTimelineRenderRange range;
             range.timelineName = timeline.timelineName(shown);
             if(const auto* play = timeline.playSettings(shown)) {

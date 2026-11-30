@@ -244,7 +244,9 @@ int main() {
         press(ImGuiKey_V);
         assert(pitchLane->pianoNotes.size()==7 && (pianoEditor.pianoSelectedNoteIndices==std::set<int>{4,5,6}));
         const double at=pitchLane->pianoNotes[4].startBeat, step=pitchLane->beatsPerStep;
-        assert(at>0 && std::abs(at/step-std::round(at/step))<1e-9);
+        // On the lane's division as the timeline shows it: the clip is stretched 1.7x,
+        // and the grid does not stretch with it.
+        assert(at>0 && std::abs(at*1.7/step-std::round(at*1.7/step))<1e-6);
         assert(pitchLane->pianoNotes[5].startBeat==at+2 && pitchLane->pianoNotes[6].startBeat==at+20);
         for(int i=4;i<7;++i) assert(pitchLane->pianoNotes[i].pitch==60 && pitchLane->pianoNotes[i].velocity==0.8f);
         press(ImGuiKey_X);
