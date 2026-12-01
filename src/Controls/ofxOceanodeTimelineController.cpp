@@ -203,6 +203,73 @@ void nativeAudioDrop(GLFWwindow* window, int count, const char** paths) {
 }
 #endif
 
+// The edit lock's read-only stretch of a window: while one of these lives,
+// what is drawn sees no mouse (no position, no button) and no key, and its
+// widgets are disabled, so nothing in it can be clicked, dragged, typed in
+// or opened. Hundreds of the clips area's interactions test the mouse
+// directly (not through an ImGui item), so they are cut off here, at the
+// input, in one place. ImGui's own state is put back as it was at the end.
+// Scrollbars and the wheel are handled before it starts, and still work.
+class ReadOnlyInputGuard {
+public:
+    explicit ReadOnlyInputGuard(bool enabled) : active(enabled) {
+        if(!active) return;
+        auto& io = ImGui::GetIO();
+        mousePos = io.MousePos;
+        // Far outside any window, and finite: positions are still computed from it.
+        io.MousePos = ImVec2(-1.0e6f, -1.0e6f);
+        wheel = ImVec2(io.MouseWheelH, io.MouseWheel);
+        io.MouseWheelH = io.MouseWheel = 0.0f;
+        for(int i = 0; i < IM_ARRAYSIZE(io.MouseDown); ++i) {
+            buttons[i] = {io.MouseDown[i], io.MouseClicked[i], io.MouseDoubleClicked[i], io.MouseReleased[i],
+                          io.MouseClickedCount[i], io.MouseDownDuration[i], io.MouseDownDurationPrev[i]};
+            io.MouseDown[i] = io.MouseClicked[i] = io.MouseDoubleClicked[i] = io.MouseReleased[i] = false;
+            io.MouseClickedCount[i] = 0;
+            io.MouseDownDuration[i] = io.MouseDownDurationPrev[i] = -1.0f;
+        }
+        for(int i = 0; i < IM_ARRAYSIZE(io.KeysData); ++i) {
+            keys[i] = io.KeysData[i];
+            io.KeysData[i].Down = false;
+            io.KeysData[i].DownDuration = io.KeysData[i].DownDurationPrev = -1.0f;
+            io.KeysData[i].AnalogValue = 0.0f;
+        }
+        // Disabled, but drawn as ever: the padlock says it is locked.
+        ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.0f);
+        ImGui::BeginDisabled();
+        ImGui::PopStyleVar();
+    }
+    ~ReadOnlyInputGuard() {
+        if(!active) return;
+        ImGui::EndDisabled();
+        auto& io = ImGui::GetIO();
+        io.MousePos = mousePos;
+        io.MouseWheelH = wheel.x;
+        io.MouseWheel = wheel.y;
+        for(int i = 0; i < IM_ARRAYSIZE(io.MouseDown); ++i) {
+            io.MouseDown[i] = buttons[i].down;
+            io.MouseClicked[i] = buttons[i].clicked;
+            io.MouseDoubleClicked[i] = buttons[i].doubleClicked;
+            io.MouseReleased[i] = buttons[i].released;
+            io.MouseClickedCount[i] = buttons[i].clickedCount;
+            io.MouseDownDuration[i] = buttons[i].downDuration;
+            io.MouseDownDurationPrev[i] = buttons[i].downDurationPrev;
+        }
+        for(int i = 0; i < IM_ARRAYSIZE(io.KeysData); ++i) io.KeysData[i] = keys[i];
+    }
+    ReadOnlyInputGuard(const ReadOnlyInputGuard&) = delete;
+    ReadOnlyInputGuard& operator=(const ReadOnlyInputGuard&) = delete;
+private:
+    struct Button {
+        bool down, clicked, doubleClicked, released;
+        ImU16 clickedCount;
+        float downDuration, downDurationPrev;
+    };
+    bool active;
+    ImVec2 mousePos, wheel;
+    Button buttons[IM_ARRAYSIZE(ImGuiIO::MouseDown)] = {};
+    ImGuiKeyData keys[ImGuiKey_NamedKey_COUNT] = {};
+};
+
 
 // Keep long timelines practical: at the minimum zoom, one hour occupies
 // about 900 px while still leaving enough scale for beat-based editing.
@@ -780,6 +847,7 @@ void ofxOceanodeTimelineController::importDroppedAudio(ofxOceanodeTimelineManage
     auto drops = std::move(pendingAudioDrops);
     pendingAudioDrops.clear();
     if(shownSequence == nullptr) return; // no timeline shown: nowhere to drop
+    if(timeline.isEditLocked()) return;  // locked: files dropped on it are ignored
     timeline.beginTimelineEdit(*shownSequence);
     for(const auto& drop : drops) {
         for(const auto& path : drop.files) {
@@ -1633,6 +1701,9 @@ void ofxOceanodeTimelineController::draw() {
     editorScreenSpans.clear();
     auto& timeline = container->getTimelineManager();
     lastTimelineDrawFrame = ImGui::GetFrameCount();
+    // The edit lock (the toolbar's padlock): clips, curves, tracks and
+    // markers are read-only; transport, loop, scrolling and zoom are not.
+    const bool editLocked = timeline.isEditLocked();
     // A horizontal swipe would also make ImGui scroll this whole window
     // sideways; only the clips area moves (handled further down), so the
     // window holds the horizontal wheel while hovered. ImGui hands the
@@ -1640,7 +1711,7 @@ void ofxOceanodeTimelineController::draw() {
     if(ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows))
         ImGui::SetKeyOwner(ImGuiKey_MouseWheelX, ImGui::GetID("##timelineWheelX"));
     const auto& historyIO = ImGui::GetIO();
-    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+    if(!editLocked && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !historyIO.WantTextInput && !ImGui::IsAnyItemActive() &&
        !ImGui::IsMouseDown(0) && !ImGui::IsMouseDown(1) && !historyIO.KeyAlt &&
        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
@@ -1739,7 +1810,7 @@ void ofxOceanodeTimelineController::draw() {
     // S is deliberately a timeline-level shortcut rather than a text-field
     // shortcut: it cuts the one selected clip (Wave or automation) at the current transport
     // beat and leaves both resulting slices independently editable.
-    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+    if(!editLocked && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
        ImGui::IsKeyPressed(ImGuiKey_S, false) && selectedClips.size() == 1) {
@@ -1767,7 +1838,7 @@ void ofxOceanodeTimelineController::draw() {
     // transport and toggles are drawn as icons.
     // The scope bar's frame padding is the toolbar's, so one height fits both.
     const float toolbarHeight = ImGui::GetFrameHeight();
-    enum class ToolIcon { Play, Pause, Stop, ToStart, Loop, Follow, Fit, FitLoop, Tap, Clock, Magnet, Metronome };
+    enum class ToolIcon { Play, Pause, Stop, ToStart, Loop, Follow, Fit, FitLoop, Tap, Clock, Magnet, Metronome, Lock, Unlock };
     auto drawIcon = [&](ImDrawList* dl, ToolIcon icon, ImVec2 c, float s, ImU32 col) {
         switch(icon) {
             case ToolIcon::Play:
@@ -1848,6 +1919,20 @@ void ofxOceanodeTimelineController::draw() {
                 dl->AddLine(c, ImVec2(c.x, c.y - s * 0.28f), col, 1.6f);
                 dl->AddLine(c, ImVec2(c.x + s * 0.2f, c.y + s * 0.08f), col, 1.6f);
                 break;
+            case ToolIcon::Lock:
+            case ToolIcon::Unlock: { // padlock: closed, or its shackle swung open
+                const float bodyTop = c.y - s * 0.04f;
+                dl->AddRectFilled(ImVec2(c.x - s * 0.36f, bodyTop), ImVec2(c.x + s * 0.36f, c.y + s * 0.46f), col, 2.0f);
+                const float r = s * 0.22f;
+                const bool open = icon == ToolIcon::Unlock;
+                // Open: the shackle is lifted, and its right leg is out of the body.
+                const float archY = c.y - s * (open ? 0.34f : 0.2f);
+                dl->PathLineTo(ImVec2(c.x - r, bodyTop));
+                dl->PathArcTo(ImVec2(c.x, archY), r, 3.14159265f, 2.0f * 3.14159265f, 12);
+                dl->PathLineTo(ImVec2(c.x + r, open ? archY + s * 0.1f : bodyTop));
+                dl->PathStroke(col, 0, 1.8f);
+                break;
+            }
         }
     };
     // Square icon button. `on` tints it with `accent` (toggles, playing).
@@ -2181,7 +2266,16 @@ void ofxOceanodeTimelineController::draw() {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 5.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 3.0f));
-    // ---- Toolbar: clock source | start options ----
+    // ---- Toolbar: edit lock | clock source | start options ----
+    if(iconButton("##tbEditLock", editLocked ? ToolIcon::Lock : ToolIcon::Unlock,
+                  editLocked ? "Locked: clips, curves, tracks and markers cannot be edited, in any timeline window.\n"
+                               "Transport, loop, scrolling and zoom still work. Click to unlock."
+                             : "Lock editing (for shows): clips, curves, tracks and markers become read-only,\n"
+                               "in every timeline window. Transport, loop, scrolling and zoom keep working.\n"
+                               "Kept across presets and restarts.",
+                  editLocked, IM_COL32(235, 95, 95, 255)))
+        timeline.setEditLocked(!editLocked);
+    groupSeparator();
     ImGui::PushID("playerBar");
     drawPlayerBar(timeline, shownRef);
     ImGui::PopID();
@@ -2307,6 +2401,7 @@ void ofxOceanodeTimelineController::draw() {
     }
 
     groupSeparator();
+    ImGui::BeginDisabled(editLocked); // the buttons that edit: + Wave, + Markers, Paste
     // A Wave Track is created together with its first audio clip. Selecting
     // the file here avoids leaving an empty track behind and makes the
     // waveform visible immediately after the track is added.
@@ -2349,6 +2444,7 @@ void ofxOceanodeTimelineController::draw() {
             }
         }
     }
+    ImGui::EndDisabled();
     ImGui::PopStyleVar(3);
     {
         // Stop just short of the next row (the style's item spacing below the rows).
@@ -2380,7 +2476,7 @@ void ofxOceanodeTimelineController::draw() {
     // track's clip vector.
     // Selected markers of a Marker Track go with whatever else Delete
     // removes: a box can select them together with clips.
-    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+    if(!editLocked && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
        !trackMarkerSelection.empty() && !lastClickInEditor &&
        (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
@@ -2389,7 +2485,7 @@ void ofxOceanodeTimelineController::draw() {
     }
     // Selected Global Track keyframes come first: Delete removes them, not
     // the clip they are in (which a click on one of them selects too).
-    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+    if(!editLocked && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
        !globalKeySelection.empty() && !lastClickInEditor &&
        (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
@@ -2400,7 +2496,7 @@ void ofxOceanodeTimelineController::draw() {
         for(const int index : globalKeySelection)
             if(index >= 0) globalKeyRemoveIndexes.push_back(static_cast<size_t>(index));
     } else
-    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+    if(!editLocked && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
        !selectedClips.empty() && !lastClickInEditor && // in the editor, Delete edits the clip's content
        !(editorState.clipEditorOpen && laneEditors.hasNoteSelection(editorState.editorLaneId)) &&
@@ -2436,7 +2532,7 @@ void ofxOceanodeTimelineController::draw() {
                         if(index >= 0) indexes.push_back(static_cast<size_t>(index));
                     timeline.copyGlobalKeyframes(scope(timeline), globalKeySelTrackId, globalKeySelClipId, indexes);
                 } else copySelection(timeline);
-            } else if(ImGui::IsKeyPressed(ImGuiKey_V, false)) {
+            } else if(!editLocked && ImGui::IsKeyPressed(ImGuiKey_V, false)) {
                 if(timeline.copiedGlobalKeyframeCount() > 0) {
                     const double playhead = std::max(0.0, transportState.beatPosition);
                     const bool live = globalKeySelScope.sequence == nullptr || timeline.isLiveSequence(*globalKeySelScope.sequence);
@@ -2480,7 +2576,7 @@ void ofxOceanodeTimelineController::draw() {
     // prompted this: a toolbar button here for whatever is currently
     // Shift+click-selected, and (see drawClipMenu below) a right-click
     // menu item on the clip itself.
-    if(selectedClips.size() >= 2) {
+    if(!editLocked && selectedClips.size() >= 2) {
         ImGui::SameLine();
         const std::string label = "Group clips (" + ofToString(selectedClips.size()) + ")##groupSelectedClips";
         if(ImGui::Button(label.c_str())) {
@@ -2490,14 +2586,18 @@ void ofxOceanodeTimelineController::draw() {
             // grouped are exactly what's still highlighted, which is the
             // most useful confirmation that the group now contains them.
         }
-    } else if(selectedClips.size() == 1 && timeline.getGroupForClip(scope(timeline), selectedClips.begin()->first, selectedClips.begin()->second) != nullptr) {
+    } else if(!editLocked && selectedClips.size() == 1 && timeline.getGroupForClip(scope(timeline), selectedClips.begin()->first, selectedClips.begin()->second) != nullptr) {
         ImGui::SameLine();
         if(ImGui::Button("Ungroup clips##ungroupSelectedClip")) {
             timeline.ungroupClip(scope(timeline), selectedClips.begin()->first, selectedClips.begin()->second);
         }
     }
 
-    if(targetInspectorOpen) drawTargetInspector(timeline);
+    if(targetInspectorOpen) {
+        ImGui::BeginDisabled(editLocked);
+        drawTargetInspector(timeline);
+        ImGui::EndDisabled();
+    }
 
     const double endBeat = getContentEndBeat(timeline);
     const float availableWidth = std::max(320.0f, ImGui::GetContentRegionAvail().x);
@@ -2707,6 +2807,9 @@ void ofxOceanodeTimelineController::draw() {
     fileDropOriginX = zoneLeft - timelineScrollX;
     fileDropBpm = transportState.bpm;
     fileDropEndBeat = endBeat;
+    // Locked: the tracks, clips and editors below are drawn read-only (the
+    // wheel and the scrollbars, handled above, still move the view).
+    auto viewportLock = std::make_unique<ReadOnlyInputGuard>(editLocked);
     if(auto lane = shownBpmLaneTarget(timeline); lane.points != nullptr && *lane.visible)
         bpmEditor.draw(lane, editorView(timeline, transportState.bpm, endBeat), contentWidth, transportState.beatPosition);
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -8788,8 +8891,20 @@ void ofxOceanodeTimelineController::draw() {
     // state change on this frame (collapse/close/delete) cannot leave ImGui's
     // final cursor position uncommitted.
     updateNativeAudioDropPreview();
-    drawAudioDropPreview(timeline);
+    if(!editLocked) drawAudioDropPreview(timeline);
     drawZoomAnchor();
+    viewportLock.reset();
+    if(editLocked) {
+        // Nothing above took the mouse, and a press on a window nothing
+        // takes drags the window: the locked area takes it, and says why.
+        const ImRect area = ImGui::GetCurrentWindow()->InnerRect;
+        const ImVec2 cursor = ImGui::GetCursorPos();
+        ImGui::SetCursorScreenPos(area.Min);
+        ImGui::InvisibleButton("##editLockedArea", ImVec2(std::max(1.0f, area.GetWidth()), std::max(1.0f, area.GetHeight())),
+                               ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+        if(ImGui::IsItemActive()) ImGui::SetTooltip("Locked: unlock with the padlock in the toolbar to edit.");
+        ImGui::SetCursorPos(cursor);
+    }
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
     ImGui::EndChild();
 
@@ -9414,6 +9529,7 @@ void ofxOceanodeTimelineController::drawTrackMarkerPopup(ofxOceanodeTimelineMana
 void ofxOceanodeTimelineController::drawRuler(ofxOceanodeTimelineManager& timeline, float labelWidth,
                                               float timelineWidth, double endBeat,
                                               double beatPosition, float bpm) {
+    const bool editLocked = timeline.isEditLocked(); // markers are read-only; seeking and the loop are not
     const auto& viewState = timeline.getViewState();
     const float pixelsPerSecond = viewState.pixelsPerSecond;
     const float timelineScrollX = viewState.scrollX;
@@ -9533,7 +9649,7 @@ void ofxOceanodeTimelineController::drawRuler(ofxOceanodeTimelineManager& timeli
             ImGui::TextUnformatted(marker->name.c_str());
             contextMenuSection("Marker");
             if(ImGui::MenuItem("Jump here")) jumpToBeat(marker->beat);
-            if(ImGui::MenuItem("Rename...")) {
+            if(ImGui::MenuItem("Rename...", nullptr, false, !editLocked)) {
                 markerRenameId = marker->id;
                 std::strncpy(markerRenameBuffer, marker->name.c_str(), sizeof(markerRenameBuffer) - 1);
                 markerRenameBuffer[sizeof(markerRenameBuffer) - 1] = '\0';
@@ -9542,18 +9658,18 @@ void ofxOceanodeTimelineController::drawRuler(ofxOceanodeTimelineManager& timeli
         } else {
             ImGui::TextUnformatted("Ruler");
             contextMenuSection("Markers");
-            if(ImGui::MenuItem("Add marker here")) timeline.addMarker(markerMenuBeat);
-            if(ImGui::MenuItem("Add marker at playhead", "M")) timeline.addMarker(snapBeat(beatPosition));
+            if(ImGui::MenuItem("Add marker here", nullptr, false, !editLocked)) timeline.addMarker(markerMenuBeat);
+            if(ImGui::MenuItem("Add marker at playhead", "M", false, !editLocked)) timeline.addMarker(snapBeat(beatPosition));
         }
         contextMenuSection("Playback");
         ImGui::MenuItem("Wait for the next bar to jump", nullptr, &quantizeJumps);
         if(marker != nullptr) {
             contextMenuSection("Remove");
-            if(ImGui::MenuItem("Delete marker")) timeline.removeMarker(markerMenuId);
+            if(ImGui::MenuItem("Delete marker", nullptr, false, !editLocked)) timeline.removeMarker(markerMenuId);
         }
         ImGui::EndPopup();
     }
-    if(!hoveredMarkerId.empty() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if(!editLocked && !hoveredMarkerId.empty() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         if(const auto* marker = timeline.getMarker(hoveredMarkerId)) {
             markerRenameId = marker->id;
             std::strncpy(markerRenameBuffer, marker->name.c_str(), sizeof(markerRenameBuffer) - 1);
@@ -9604,7 +9720,8 @@ void ofxOceanodeTimelineController::drawRuler(ofxOceanodeTimelineManager& timeli
     if(ImGui::IsMouseReleased(ImGuiMouseButton_Left)) loopDragMode = LoopDragMode::None;
     if(!markerDragId.empty()) {
         if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if(std::abs(mouse.x - markerDragStartX) >= std::max(3.0f, ImGui::GetIO().MouseDragThreshold)) markerDragMoved = true;
+            // (Locked: a marker is not moved, a click on it still jumps there.)
+            if(!editLocked && std::abs(mouse.x - markerDragStartX) >= std::max(3.0f, ImGui::GetIO().MouseDragThreshold)) markerDragMoved = true;
             if(markerDragMoved) {
                 timeline.moveMarker(markerDragId, mouseBeat);
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
@@ -9638,6 +9755,7 @@ void ofxOceanodeTimelineController::drawClipSettingsWindow(ofxOceanodeTimelineMa
     ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f), ImGuiCond_Always);
     const std::string title = "Clip settings - " + track->name + "###timelineClipSettings" + ofToString(windowId);
     if(ImGui::Begin(title.c_str(), &clipSettingsOpen, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) {
+        const ReadOnlyInputGuard readOnly(timeline.isEditLocked());
         auto* clip = timeline.getClip(scope(timeline), track->id, clipSettingsClipId);
         if(clip == nullptr && !track->clips.empty()) {
             clipSettingsClipId = track->clips.front().id;

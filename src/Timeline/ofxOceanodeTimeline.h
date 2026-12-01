@@ -2989,6 +2989,14 @@ public:
     ofxOceanodeTimelineViewState& getViewState() { return viewState; }
     const ofxOceanodeTimelineViewState& getViewState() const { return viewState; }
 
+    // Edit lock (the toolbar's padlock): every timeline window turns
+    // read-only for clips, curves, tracks and markers; transport, loop,
+    // scrolling and zoom stay live. For show computers. It is the
+    // application's, not a preset's: one flag for every timeline, kept in
+    // data/timelineLock.json across presets and restarts.
+    static bool isEditLocked();
+    static void setEditLocked(bool locked);
+
     ofxOceanodeTimelineTimebase getTimebase() const { return timebase; }
     void setTimebase(ofxOceanodeTimelineTimebase value) { timebase = value; }
     // Called before applying a manual BPM change while Time is selected.

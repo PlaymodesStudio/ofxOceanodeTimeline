@@ -1099,6 +1099,31 @@ ofxOceanodeTimelineManager::ofxOceanodeTimelineManager(ofxOceanodeContainer* own
     playContext.salt = clipChanceSalt;
 }
 
+namespace {
+const char* const kEditLockFile = "timelineLock.json";
+// Read from its file the first time it is asked for.
+bool& editLockState() {
+    static bool locked = [] {
+        const std::string path = ofToDataPath(kEditLockFile, true);
+        if(!ofFile::doesFileExist(path)) return false;
+        const ofJson json = ofLoadJson(path);
+        return json.is_object() && json.value("editLocked", false);
+    }();
+    return locked;
+}
+}
+
+bool ofxOceanodeTimelineManager::isEditLocked() { return editLockState(); }
+
+void ofxOceanodeTimelineManager::setEditLocked(bool locked) {
+    if(editLockState() == locked) return;
+    editLockState() = locked;
+    ofJson json;
+    json["editLocked"] = locked;
+    if(!ofSavePrettyJson(ofToDataPath(kEditLockFile, true), json))
+        ofLogWarning("ofxOceanodeTimeline") << "Could not save the edit lock to " << kEditLockFile;
+}
+
 bool ofxOceanodeTimelineManager::setMetronomeEnabled(bool enabled, const TimelineRef& given) {
     const auto ref = normalizedRef(given);
     if(!enabled) {
