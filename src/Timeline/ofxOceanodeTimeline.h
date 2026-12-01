@@ -2849,6 +2849,12 @@ public:
                        double durationBeats, ofxOceanodeTimelineEndEdit operation);
     bool resizeClipEnd(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                        double durationBeats, ofxOceanodeTimelineEndEdit operation);
+    // Stretch from the left edge: the clip starts at newStartBeat and keeps
+    // its end, its content scaled over the new length (as resizeClipEnd's
+    // Stretch does from the right edge).
+    bool stretchClipStart(const std::string& trackId, const std::string& clipId, double newStartBeat);
+    bool stretchClipStart(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
+                          double newStartBeat);
     // Does not write parameters, schedule events, or change source content.
     // On the primary: answered by the engine playing the edit target (made
     // and brought up to date if need be), else by the engine driving the

@@ -1101,8 +1101,16 @@ ofxOceanodeTimelineController::ClipDragMode ofxOceanodeTimelineController::right
          : tool == 2 ? ClipDragMode::Stretch : ClipDragMode::Repeat;
 }
 
+ofxOceanodeTimelineController::ClipDragMode ofxOceanodeTimelineController::leftEdgeDragMode() const {
+    const auto& io = ImGui::GetIO();
+    const bool commandDown = io.KeyCtrl || (io.KeyMods & ImGuiMod_Ctrl) != 0;
+    // The same tool and keys as the right edge: Stretch stretches from this
+    // edge, Repeat and Trim trim it (Shift then extends, as it always did).
+    return rightEdgeToolWith(io.KeyShift, commandDown) == 2 ? ClipDragMode::StretchStart : ClipDragMode::TrimStart;
+}
+
 void ofxOceanodeTimelineController::showEdgeCursor(ClipDragMode mode) const {
-    if(mode != ClipDragMode::Resize && mode != ClipDragMode::TrimStart &&
+    if(mode != ClipDragMode::Resize && mode != ClipDragMode::TrimStart && mode != ClipDragMode::StretchStart &&
        mode != ClipDragMode::Stretch && mode != ClipDragMode::Repeat) return;
     // The system's resize arrow cannot tell the three apart, so each is drawn
     // in its place: the clip's edge with arrows either side, a bracket round
@@ -1126,7 +1134,7 @@ void ofxOceanodeTimelineController::showEdgeCursor(ClipDragMode mode) const {
         }
         for(const float side : {-1.0f, 1.0f}) {
             const float tip = 11.0f * side;
-            if(mode == ClipDragMode::Stretch) {
+            if(mode == ClipDragMode::Stretch || mode == ClipDragMode::StretchStart) {
                 // A spring from the edge to the arrowhead.
                 float x = 2.5f * side;
                 for(int i = 0; i < 4; ++i) {
@@ -2246,7 +2254,8 @@ void ofxOceanodeTimelineController::draw() {
         if(ImGui::IsItemHovered())
             ImGui::SetTooltip("Right edge tool: what dragging a clip's right edge does.\n"
                               "Also used by Timeline length fields. Audio always stretches its full source slice.\n"
-                              "The other two stay on the keys: Shift+drag: %s; Cmd/Ctrl+drag: %s.",
+                              "The other two stay on the keys: Shift+drag: %s; Cmd/Ctrl+drag: %s.\n"
+                              "Left edge: stretches where this selects Stretch, trims otherwise.",
                               edgeTools[rightEdgeToolWith(true, false)], edgeTools[rightEdgeToolWith(false, true)]);
     }
 
@@ -4052,7 +4061,7 @@ void ofxOceanodeTimelineController::draw() {
                         // Edges only where the clip's own edge is (not where a placement cuts it).
                         const bool edge = std::abs(clipRight - hit->x2) < 1.0f && mouse.x >= hit->x2 - edgeZone;
                         const bool leftEdge = !edge && std::abs(clipLeft - hit->x1) < 1.0f && mouse.x <= hit->x1 + edgeZone;
-                        if(edge || leftEdge) showEdgeCursor(edge ? rightEdgeDragMode(innerTrack.isWaveTrack) : ClipDragMode::TrimStart);
+                        if(edge || leftEdge) showEdgeCursor(edge ? rightEdgeDragMode(innerTrack.isWaveTrack) : leftEdgeDragMode());
                         if(clicked) {
                             anyClipInteractionClaimedThisFrame = true;
                             selectedClips.clear();
@@ -4082,14 +4091,14 @@ void ofxOceanodeTimelineController::draw() {
                                 innerDrag.trackId = innerTrack.id;
                                 innerDrag.clipId = clip->id;
                                 innerDrag.mode = edge ? rightEdgeDragMode(innerTrack.isWaveTrack)
-                                               : leftEdge ? ClipDragMode::TrimStart : ClipDragMode::Move;
+                                               : leftEdge ? leftEdgeDragMode() : ClipDragMode::Move;
                                 innerDrag.initial = *clip;
                                 innerDrag.grabOffsetBeats = placement.at.map.toSequence(beatAtOffset(mouse.x - unfoldedOriginX)) - clip->startBeat;
                                 innerDrag.originX = unfoldedOriginX;
                                 innerDrag.pressX = mouse.x;
                                 innerDrag.rowTop = rowMin.y;
                                 innerDrag.rowBottom = rowMax.y;
-                                innerDrag.extend = leftEdge && ImGui::GetIO().KeyShift;
+                                innerDrag.extend = innerDrag.mode == ClipDragMode::TrimStart && ImGui::GetIO().KeyShift;
                             }
                         } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !anyClipInteractionClaimedThisFrame) {
                             anyClipInteractionClaimedThisFrame = true;
@@ -5925,7 +5934,7 @@ void ofxOceanodeTimelineController::draw() {
             if(clipDragMode == ClipDragMode::None) {
                 const float hoverEdgeZone = std::min(kEdgePixels, (x2 - x1) * 0.25f);
                 if(mouse.x >= x2 - hoverEdgeZone) showEdgeCursor(rightEdgeDragMode(track.isWaveTrack));
-                else if(mouse.x <= x1 + hoverEdgeZone) showEdgeCursor(ClipDragMode::TrimStart);
+                else if(mouse.x <= x1 + hoverEdgeZone) showEdgeCursor(leftEdgeDragMode());
             }
             if(ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
                 if(clipInteractionClaimedThisFrame) return;
@@ -5957,8 +5966,9 @@ void ofxOceanodeTimelineController::draw() {
                 // Edge zones shrink on narrow clips so a short clip can still be moved.
                 const float edgeZone = std::min(kEdgePixels, (x2 - x1) * 0.25f);
                 const bool edge = mouse.x >= x2 - edgeZone;
-                // The left edge trims; with Shift it can also extend the
-                // clip to the left (adding empty time in front).
+                // The left edge trims (with Shift it can also extend the
+                // clip to the left, adding empty time in front), or
+                // stretches where the edge tool and keys select Stretch.
                 const bool leftEdge = !edge && mouse.x <= x1 + edgeZone;
                 if(ImGui::GetIO().KeyShift && !edge && !leftEdge) {
                     clipInteractionClaimedThisFrame = true;
@@ -6028,12 +6038,12 @@ void ofxOceanodeTimelineController::draw() {
                         editThisClip();
                     // Cmd on the body (not on an edge) drags out a copy instead.
                     clipDragMode = edge ? rightEdgeDragMode(track.isWaveTrack)
-                                        : leftEdge ? ClipDragMode::TrimStart
+                                        : leftEdge ? leftEdgeDragMode()
                                         : commandDown ? ClipDragMode::Duplicate
                                         : ClipDragMode::Move;
                     clipDragStartMouseX = mouse.x;
                     clipDragStartMouseY = mouse.y;
-                    trimExtends = leftEdge && ImGui::GetIO().KeyShift;
+                    trimExtends = clipDragMode == ClipDragMode::TrimStart && ImGui::GetIO().KeyShift;
                     dragSourceBindingId = currentRowBindingId;
                     dragSourceLaneId = lane != nullptr ? lane->id : (clip.lanes.empty() ? std::string() : clip.lanes.front().id);
                     clipDragCommitted = false;
@@ -6068,6 +6078,8 @@ void ofxOceanodeTimelineController::draw() {
                                 groupDragSnapshot.push_back({member.first, member.second, memberClip->startBeat,
                                     memberClip->durationBeats, memberClip->contentDurationBeats, ofxOceanodeTimelineClipTime::effectiveStretch(*memberClip),
                                     memberClip->repeatContent});
+                                for(const auto& memberLane : memberClip->lanes)
+                                    groupDragSnapshot.back().laneWindows.push_back({memberLane.windowInBeats, memberLane.windowOutBeats});
                                 anchorBeat = std::min(anchorBeat, memberClip->startBeat);
                             }
                         }
@@ -8420,6 +8432,10 @@ void ofxOceanodeTimelineController::draw() {
                         if(newX > oldX)
                             trimDl->AddRectFilled(ImVec2(oldX, innerDrag.rowTop), ImVec2(newX, innerDrag.rowBottom), IM_COL32(0, 0, 0, 140));
                         trimDl->AddLine(ImVec2(newX, innerDrag.rowTop), ImVec2(newX, innerDrag.rowBottom), IM_COL32(255, 210, 90, 240), 2.0f);
+                    } else if(innerDrag.mode == ClipDragMode::StretchStart) {
+                        // From the clip as it was, each frame: its end stays.
+                        *clip = initial;
+                        timeline.stretchClipStart(scope(timeline), innerDrag.trackId, innerDrag.clipId, std::max(0.0, snapBeat(mouseBeat)));
                     } else {
                         // From the clip as it was, each frame: never accumulate.
                         *clip = initial;
@@ -8433,7 +8449,8 @@ void ofxOceanodeTimelineController::draw() {
                     else showEdgeCursor(innerDrag.mode);
                     ImGui::SetTooltip("%s in the macro's timeline\nStart: %.3f beats | Length: %.3f beats",
                         innerDrag.mode == ClipDragMode::Move ? "Move clip" : innerDrag.mode == ClipDragMode::TrimStart ? "Trim clip start"
-                            : innerDrag.mode == ClipDragMode::Stretch ? "Stretch source" : innerDrag.mode == ClipDragMode::Resize
+                            : innerDrag.mode == ClipDragMode::Stretch || innerDrag.mode == ClipDragMode::StretchStart ? "Stretch source"
+                            : innerDrag.mode == ClipDragMode::Resize
                             ? "Trim source window" : "Repeat source",
                         innerDrag.mode == ClipDragMode::TrimStart ? trimBeat : clip->startBeat, clip->durationBeats);
                 }
@@ -8451,7 +8468,7 @@ void ofxOceanodeTimelineController::draw() {
     if(clipDragMode != ClipDragMode::None && clipDragCommitted) {
         if(const auto* activeClip = timeline.getClip(scope(timeline), draggingTrackId, draggingClipId)) {
             const char* action = clipDragMode == ClipDragMode::Repeat ? "Repeat source"
-                : clipDragMode == ClipDragMode::Stretch ? "Stretch source"
+                : clipDragMode == ClipDragMode::Stretch || clipDragMode == ClipDragMode::StretchStart ? "Stretch source"
                 : clipDragMode == ClipDragMode::Resize ? "Trim source window (hidden data retained)"
                 : clipDragMode == ClipDragMode::TrimStart ? "Trim clip start"
                 : clipDragMode == ClipDragMode::Duplicate ? "Duplicate clip" : "Move clip";
@@ -8576,6 +8593,59 @@ void ofxOceanodeTimelineController::draw() {
                         timeline.setClipTiming(scope(timeline), draggingTrackId, draggingClipId, newStart, clip->durationBeats);
                     }
                 }
+                else if(clipDragMode == ClipDragMode::StretchStart) {
+                    const double target = std::max(0.0, snapBeat(mouseBeat));
+                    const double initialEnd = dragInitialClip.startBeat + dragInitialClip.durationBeats;
+                    if(!groupDragSnapshot.empty() && anchorSnapshot != groupDragSnapshot.end()) {
+                        // The mirror of a group's right-edge stretch: the
+                        // drag is a scale factor on the anchor clip's span,
+                        // applied to every member about the group's shared
+                        // right edge.
+                        double earliest = anchorSnapshot->startBeat, groupEnd = 0.0;
+                        for(const auto& entry : groupDragSnapshot) {
+                            earliest = std::min(earliest, entry.startBeat);
+                            groupEnd = std::max(groupEnd, entry.startBeat + entry.durationBeats);
+                        }
+                        // The one that puts the dragged clip's start under the mouse.
+                        double scale = std::max(1.0 / kPPQ, groupEnd - target) /
+                            std::max(1.0 / kPPQ, groupEnd - anchorSnapshot->startBeat);
+                        // The earliest member stops at beat 0.
+                        if(groupEnd - earliest > 1e-9) scale = std::min(scale, groupEnd / (groupEnd - earliest));
+                        for(const auto& entry : groupDragSnapshot) {
+                            const double memberEnd = groupEnd - (groupEnd - (entry.startBeat + entry.durationBeats)) * scale;
+                            // As it was, ending where it will: the stretch below scales from there.
+                            timeline.setClipTiming(scope(timeline), entry.trackId, entry.clipId,
+                                                   std::max(0.0, memberEnd - entry.durationBeats), entry.durationBeats);
+                            if(auto* member = timeline.getClip(scope(timeline), entry.trackId, entry.clipId)) {
+                                member->contentDurationBeats = entry.contentDurationBeats;
+                                member->contentStretch = std::max(1.0 / 1024.0, entry.contentStretch);
+                                member->repeatContent = entry.repeatContent;
+                                for(size_t i = 0; i < member->lanes.size() && i < entry.laneWindows.size(); ++i) {
+                                    member->lanes[i].windowInBeats = entry.laneWindows[i].first;
+                                    member->lanes[i].windowOutBeats = entry.laneWindows[i].second;
+                                }
+                                timeline.stretchClipStart(scope(timeline), entry.trackId, entry.clipId,
+                                                          std::max(0.0, memberEnd - entry.durationBeats * scale));
+                            }
+                        }
+                    } else {
+                        // From the clip as it was, each frame: never accumulate.
+                        *clip = dragInitialClip;
+                        if(target > initialEnd + 1.0 / kPPQ &&
+                           timeline.reverseClip(scope(timeline), draggingTrackId, draggingClipId)) {
+                            // Stretched on past its end: the clip flips and
+                            // plays backwards, from its old end to the mouse.
+                            timeline.setClipTiming(scope(timeline), draggingTrackId, draggingClipId, initialEnd, clip->durationBeats);
+                            clip->repeatContent = dragInitialClip.repeatContent;
+                            clip->contentStretch = std::max(1.0 / 1024.0, dragInitialContentStretch);
+                            timeline.resizeClipEnd(scope(timeline), draggingTrackId, draggingClipId,
+                                                   target - initialEnd, ofxOceanodeTimelineEndEdit::Stretch);
+                        } else {
+                            // (A clip that cannot play backwards stops at its shortest.)
+                            timeline.stretchClipStart(scope(timeline), draggingTrackId, draggingClipId, target);
+                        }
+                    }
+                }
                 else {
                     const double duration = std::max(1.0 / kPPQ, snapBeat(mouseBeat - clip->startBeat));
                     if(!groupDragSnapshot.empty() && anchorSnapshot != groupDragSnapshot.end()) {
@@ -8597,6 +8667,10 @@ void ofxOceanodeTimelineController::draw() {
                                 // Restore the source mapping before applying a fresh
                                 // delta; never accumulate edits over previous frames.
                                 member->repeatContent = clipDragMode == ClipDragMode::Stretch ? entry.repeatContent : true;
+                                for(size_t i = 0; i < member->lanes.size() && i < entry.laneWindows.size(); ++i) {
+                                    member->lanes[i].windowInBeats = entry.laneWindows[i].first;
+                                    member->lanes[i].windowOutBeats = entry.laneWindows[i].second;
+                                }
                                 const auto operation = clipDragMode == ClipDragMode::Repeat ? ofxOceanodeTimelineEndEdit::Repeat
                                     : clipDragMode == ClipDragMode::Stretch ? ofxOceanodeTimelineEndEdit::Stretch : ofxOceanodeTimelineEndEdit::Trim;
                                 timeline.resizeClipEnd(scope(timeline), entry.trackId, entry.clipId, newMemberDuration, operation);

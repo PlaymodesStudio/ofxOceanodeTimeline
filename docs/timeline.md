@@ -236,8 +236,16 @@ selects Repeat instead (Shift wins when both are held):
 
 The selector's tooltip shows what each key does now. Audio always stretches
 the complete source slice, which
-changes playback speed. Left-edge trim and Cmd/Ctrl-drag on a clip body (copy)
-retain their existing shortcuts. Drag feedback identifies the operation,
+changes playback speed. Cmd/Ctrl-drag on a clip body (copy) retains its
+shortcut.
+
+The left edge follows the same tool and keys: where they select Stretch (a
+plain drag with the Stretch tool, Cmd/Ctrl-drag with Repeat or Trim) dragging
+it stretches the clip from the left, its right edge staying where it is;
+dragging on past the right edge flips the clip, as stretching the right edge
+back past the start does. Otherwise the left edge trims, and Shift lets the
+trim extend the clip with empty time. A Wave clip's left edge stretches the
+same way, and trims otherwise. Drag feedback identifies the operation,
 source/timeline lengths and the number of affected clips.
 
 **Source length** is the length of one source cycle. **Stretch** is timeline
@@ -551,7 +559,7 @@ band and light on a dark one, so it reads on any track color.
 
 Clips on these rows are edited in place: drag one to move it, drag its right
 edge to repeat, trim or stretch it (the **Right edge** tool and its modifiers
-apply), drag its left edge to trim it, and double-click it to open its content
+apply), drag its left edge to trim or stretch it, and double-click it to open its content
 editor under its row. The arrow on a track's row does the same, as on a
 track's own pad: it shows the track's lanes under the row (on its first clip
 with lanes) and folds them away again. Any number of rows can show their

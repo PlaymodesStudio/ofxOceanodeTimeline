@@ -246,7 +246,7 @@ private:
 
     // Duplicate: Cmd+drag on a clip's body drops a copy on whichever row the
     // mouse is over (same row, another parameter row, another track).
-    enum class ClipDragMode { None, Move, Resize, Stretch, Repeat, TrimStart, Duplicate };
+    enum class ClipDragMode { None, Move, Resize, Stretch, Repeat, TrimStart, StretchStart, Duplicate };
     ClipDragMode clipDragMode = ClipDragMode::None;
     // The Right edge tool (0 Repeat, 1 Trim, 2 Stretch, as endEditTool) a
     // drag uses with these keys held: the selected one with neither. Shift
@@ -256,6 +256,10 @@ private:
     // What dragging a clip's right edge does now (rightEdgeToolWith the keys
     // held); Wave clips stretch.
     ClipDragMode rightEdgeDragMode(bool waveTrack) const;
+    // What dragging a clip's left edge does now: StretchStart (the end stays,
+    // the content scales) where the tool and keys held select Stretch,
+    // TrimStart otherwise.
+    ClipDragMode leftEdgeDragMode() const;
     // Shows the cursor of an edge drag (trim, stretch or repeat) at the mouse.
     void showEdgeCursor(ClipDragMode mode) const;
     std::string draggingTrackId;
@@ -338,6 +342,9 @@ private:
         std::string trackId, clipId;
         double startBeat, durationBeats, contentDurationBeats, contentStretch;
         bool repeatContent;
+        // Each lane's in and out points: a stretch scales them, so every
+        // frame of the drag starts from these.
+        std::vector<std::pair<double, double>> laneWindows;
     };
     std::vector<GroupDragSnapshotEntry> groupDragSnapshot;
     double groupDragAnchorBeat = 0.0;

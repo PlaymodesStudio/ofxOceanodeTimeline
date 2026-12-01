@@ -5028,6 +5028,50 @@ void extendGridLanesForTrim(ofxOceanodeTimelineClip& clip, double oldContent, do
 }
 } // namespace
 
+namespace {
+// Stretch scales the clip as it plays now (longer = slower), keeping
+// what it shows and its repeats; it never refits the whole source,
+// which sped up a clip showing less than its content (a macro clip
+// over part of its macro's timeline). The clip already has its new length:
+// source, ratio and previousDuration are what it had before.
+void stretchClipContent(ofxOceanodeTimelineManager& manager, ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                        ofxOceanodeTimelineClip& clip, double source, double ratio, double previousDuration) {
+    const double scale = clip.durationBeats / previousDuration;
+    clip.contentStretch = std::max(1.0 / 1024.0, ratio * scale);
+    manager.setClipContentDuration(sequence, trackId, clip.id, source, clip.repeatContent);
+    // Lanes' in and out points stretch with what they frame.
+    for(auto& lane : clip.lanes) {
+        lane.windowInBeats *= scale;
+        if(lane.windowOutBeats >= 0.0) lane.windowOutBeats *= scale;
+    }
+}
+} // namespace
+
+bool ofxOceanodeTimelineManager::stretchClipStart(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
+                                                  double newStartBeat) {
+    auto* clip = getClip(sequence, trackId, clipId);
+    if(clip == nullptr || !std::isfinite(newStartBeat)) return false;
+    const double source = ofxOceanodeTimelineClipTime::sourceDuration(*clip);
+    const double ratio = ofxOceanodeTimelineClipTime::effectiveStretch(*clip);
+    const double previousDuration = std::max(1.0 / 24.0, clip->durationBeats);
+    // The end stays where it is: the content, laid from the start, scales
+    // about it.
+    const double end = clip->startBeat + clip->durationBeats;
+    newStartBeat = std::max(0.0, std::min(newStartBeat, end - 1.0 / 24.0));
+    // (A Macro Morphing Track may hold the clip back for its neighbours.)
+    if(!setClipTiming(sequence, trackId, clipId, newStartBeat, end - newStartBeat)) return false;
+    const auto* track = getTrack(sequence, trackId);
+    // Audio always stretches its full slice: setClipTiming has done it.
+    if(track == nullptr || !track->isWaveTrack) stretchClipContent(*this, sequence, trackId, *clip, source, ratio, previousDuration);
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return true;
+}
+
+bool ofxOceanodeTimelineManager::stretchClipStart(const std::string& trackId, const std::string& clipId, double newStartBeat) {
+    return stretchClipStart(editSequence(), trackId, clipId, newStartBeat);
+}
+
 bool ofxOceanodeTimelineManager::resizeClipEnd(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                                                double duration, ofxOceanodeTimelineEndEdit operation) {
     auto* clip = getClip(sequence, trackId, clipId);
@@ -5050,17 +5094,7 @@ bool ofxOceanodeTimelineManager::resizeClipEnd(ofxOceanodeTimelineSequence& sequ
         if(track != nullptr && !track->isMorphTrack)
             extendGridLanesForTrim(*clip, source, ofxOceanodeTimelineClipTime::sourceDuration(*clip));
     } else {
-        // Stretch scales the clip as it plays now (longer = slower), keeping
-        // what it shows and its repeats; it never refits the whole source,
-        // which sped up a clip showing less than its content (a macro clip
-        // over part of its macro's timeline).
-        clip->contentStretch = std::max(1.0 / 1024.0, ratio * duration / previousDuration);
-        setClipContentDuration(sequence, trackId, clipId, source, clip->repeatContent);
-        // Lanes' in and out points stretch with what they frame.
-        for(auto& lane : clip->lanes) {
-            lane.windowInBeats *= duration / previousDuration;
-            if(lane.windowOutBeats >= 0.0) lane.windowOutBeats *= duration / previousDuration;
-        }
+        stretchClipContent(*this, sequence, trackId, *clip, source, ratio, previousDuration);
     }
     invalidateEvaluationIndexes();
     invalidateSchedule();
