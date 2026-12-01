@@ -5,6 +5,7 @@
 
 #include "Managers/ofxOceanodeContainer.h"
 #include "ofxOceanodeShared.h"
+#include "Timeline/ofxOceanodeTimelineSampleEmbedding.h"
 #include "Nodes/ofxOceanodeNode.h"
 #include "Nodes/ofxOceanodeNodeMacro.h"
 #include "Nodes/ofxOceanodeMorph.h"
@@ -98,7 +99,11 @@ ofxOceanodeTimelineManager::MorphDocument* ofxOceanodeTimelineManager::ensureMor
     std::string file = ofFilePath::join(folder, kSequenceFile);
     const bool macroFile = ofFile::doesFileExist(file);
     if(!macroFile) file = ofFilePath::join(folder, "timeline.json");
-    if(ofFile::doesFileExist(file)) canvasFromJson(*document.timelines, upgradeTimelineDocument(ofLoadJson(file), macroFile));
+    if(ofFile::doesFileExist(file)) {
+        ofJson json = ofLoadJson(file);
+        ofxOceanodeTimelineSamples::rebaseWavePaths(json, folder);
+        canvasFromJson(*document.timelines, upgradeTimelineDocument(std::move(json), macroFile));
+    }
     for(auto& timeline : document.timelines->timelines) timeline->loadStamp = ofxOceanodeTimelineSequence::nextLoadStamp();
     document.folder = folder;
     document.macroFile = macroFile;
@@ -189,6 +194,8 @@ bool ofxOceanodeTimelineManager::writeMorphDocument(MorphDocument& document, std
     }
     json["nextTimelineNumber"] = document.timelines->nextTimelineNumber;
     json["version"] = kPresetVersion;
+    // A source keeps its Wave clips' audio in its own folder.
+    ofxOceanodeTimelineSamples::embedWavePaths(json["timelines"], ofxOceanodeTimelineSamples::saveRoot(document.folder));
     if(!ofSavePrettyJson(file, json)) {
         error = "Could not write " + file;
         return false;
@@ -351,7 +358,11 @@ void ofxOceanodeTimelineManager::loadMacroSequence(ofxOceanodeContainer& macroCo
         std::string file = ofFilePath::join(folder, kSequenceFile);
         const bool macroFile = ofFile::doesFileExist(file);
         if(!macroFile) file = ofFilePath::join(folder, "timeline.json");
-        if(ofFile::doesFileExist(file)) canvasFromJson(*entry.timelines, upgradeTimelineDocument(ofLoadJson(file), macroFile));
+        if(ofFile::doesFileExist(file)) {
+            ofJson json = ofLoadJson(file);
+            ofxOceanodeTimelineSamples::rebaseWavePaths(json, folder);
+            canvasFromJson(*entry.timelines, upgradeTimelineDocument(std::move(json), macroFile));
+        }
         for(auto& timeline : entry.timelines->timelines) timeline->loadStamp = ofxOceanodeTimelineSequence::nextLoadStamp();
         if(document != nullptr) {
             document->timelines = entry.timelines;
@@ -469,6 +480,11 @@ bool ofxOceanodeTimelineManager::saveMacroSequence(const ofxOceanodeContainer& m
     json["nextTimelineNumber"] = found->timelines->nextTimelineNumber;
     if(!outside.empty()) json["outsideTargets"] = outside;
     json["version"] = kPresetVersion;
+    // Wave clips' audio goes with the macro: in the open preset's samples
+    // folder for a macro inside it, in a global macro's own folder otherwise.
+    // (Nothing is copied on a copy, cut, encapsulate or undo save.)
+    ofxOceanodeTimelineSamples::embedWavePaths(json["timelines"],
+        ofxOceanodeTimelineSamples::saveRoot(folder, ofxOceanodeShared::getCurrentPresetPath()));
     return ofSavePrettyJson(file, json);
 }
 

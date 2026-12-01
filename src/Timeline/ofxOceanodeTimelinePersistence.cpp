@@ -28,6 +28,7 @@
 #include <set>
 #include <type_traits>
 #include "Timeline/ofxOceanodeTimelineInternal.h"
+#include "Timeline/ofxOceanodeTimelineSampleEmbedding.h"
 
 using namespace ofxOceanodeTimelineDetail;
 
@@ -2114,7 +2115,11 @@ bool ofxOceanodeTimelineManager::savePreset(const std::string& presetFolderPath)
         ofFile::copyFromTo(path, presetFolderPath + "/timeline.unreadable.json", false, true);
         failedLoadPath.clear();
     }
-    return oceanodePresetSave::saveJson(path, toJson());
+    // Wave clips' audio goes with the preset: copied into its samples folder,
+    // the saved path naming that copy (the running clips keep their files).
+    ofJson json = toJson();
+    ofxOceanodeTimelineSamples::embedWavePaths(json, ofxOceanodeTimelineSamples::saveRoot(presetFolderPath));
+    return oceanodePresetSave::saveJson(path, json);
 }
 
 bool ofxOceanodeTimelineManager::loadPreset(const std::string& presetFolderPath) {
@@ -2132,7 +2137,9 @@ bool ofxOceanodeTimelineManager::loadPreset(const std::string& presetFolderPath)
     }
     failedLoadPath.clear();
     try {
-        const ofJson json = ofLoadJson(path);
+        ofJson json = ofLoadJson(path);
+        // (Embedded audio is this folder's, whatever it was called when saved.)
+        ofxOceanodeTimelineSamples::rebaseWavePaths(json, presetFolderPath);
         if(!json.is_object()) {
             // ofLoadJson reports a parse error and hands back nothing.
             ofLogError("ofxOceanodeTimeline") << "Could not read " << path

@@ -6,6 +6,7 @@
 // nodes pointing at the timeline publish its routers.
 
 #include "Timeline/ofxOceanodeTimeline.h"
+#include "Timeline/ofxOceanodeTimelineSampleEmbedding.h"
 
 #include "Managers/ofxOceanodeContainer.h"
 #include "Nodes/MacroMixerRuntime.h"
@@ -599,7 +600,9 @@ double ofxOceanodeTimelineManager::morphSourceLength(const std::string& folder) 
     if(!macroFile) file = ofFilePath::join(folder, "timeline.json");
     if(!ofFile::doesFileExist(file)) return 0.0;
     ofxOceanodeTimelineCanvas saved;
-    canvasFromJson(saved, upgradeTimelineDocument(ofLoadJson(file), macroFile));
+    ofJson json = ofLoadJson(file);
+    ofxOceanodeTimelineSamples::rebaseWavePaths(json, folder);
+    canvasFromJson(saved, upgradeTimelineDocument(std::move(json), macroFile));
     if(saved.timelines.empty()) return 0.0;
     return macroTimelineLength(*saved.timelines.front());
 }

@@ -27,6 +27,7 @@
 #include <string_view>
 #include <type_traits>
 #include "Timeline/ofxOceanodeTimelineInternal.h"
+#include "Timeline/ofxOceanodeTimelineSampleEmbedding.h"
 
 using namespace ofxOceanodeTimelineDetail;
 
@@ -250,13 +251,7 @@ float fadeGain(const ofxOceanodeTimelineClip& clip, double localBeat) {
 namespace {
 
 std::string resolveTimelineAudioPath(const std::string& input) {
-    if(input.empty()) return {};
-    if(ofFile::doesFileExist(input)) return input;
-    const std::string dataPath = ofToDataPath(input, true);
-    if(ofFile::doesFileExist(dataPath)) return dataPath;
-    const std::string samplePath = ofToDataPath("Supercollider/Samples/" + input, true);
-    if(ofFile::doesFileExist(samplePath)) return samplePath;
-    return input;
+    return ofxOceanodeTimelineSamples::resolveAudioPath(input);
 }
 
 std::string sumAutomationValues(const std::vector<std::string>& values,
