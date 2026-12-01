@@ -1097,6 +1097,10 @@ destination's binding of the same parameter; a Piano Roll or Drum Grid whose
 parameters that track lacks plays the track's own note group instead, so a
 phrase can be copied from one instrument to another.
 
+With several clips selected, Cmd+dragging one of them copies them all: each
+copy stays on its own track, moved by the beats the grabbed clip is dragged,
+and the copies are left selected.
+
 ## Number clips
 
 Choose **Number** in the clip type selector or lane type menu. Click in the

@@ -179,6 +179,50 @@ int main() {
     assert(ui.selectedTracks.empty() && ui.selectedClips.empty());
     assert(model.toJson()==selectionModel);
 
+    {
+        // Cmd+drag with several clips selected copies every one of them: each
+        // onto its own track, all moved by the same beats, left selected.
+        auto rectOf=[&](const std::string& clip) {
+            const auto it=std::find_if(ui.clipScreenRects.begin(),ui.clipScreenRects.end(),[&](const auto& r){return r.clipId==clip;});
+            assert(it!=ui.clipScreenRects.end()); return *it;
+        };
+        const auto grab=rectOf(c);
+        const ImVec2 from((grab.x1+grab.x2)*0.5f,(grab.y1+grab.y2)*0.5f);
+        auto cmdDrag=[&](ImVec2 to) {
+            for(int i=0;i<25;++i) frame(); // apart from the press before: not a double-click
+            ui.selectedClips={{t,c},{wt,wc}};
+            // Cmd: the key that arrives as io.KeyCtrl (ImGui swaps the two on macOS,
+            // where the other one would turn the click into a right click).
+            const ImGuiKey cmd=io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+            io.AddKeyEvent(cmd,true); frame(); // (ImGui holds a mouse move back behind a key event)
+            frame(1250,from,false); frame(1250,from,true);
+            assert(ui.clipDragMode==ofxOceanodeTimelineController::ClipDragMode::Duplicate && ui.groupDragSnapshot.size()==2);
+            frame(1250,ImVec2((from.x+to.x)*0.5f,(from.y+to.y)*0.5f),true); frame(1250,to,true); frame(1250,to,false);
+            io.AddKeyEvent(cmd,false); frame();
+            assert(ui.clipDragMode==ofxOceanodeTimelineController::ClipDragMode::None);
+        };
+        const auto clipCount=[&](const std::string& track){ return model.getTrack(track)->clips.size(); };
+        // Straight down, no beats moved: nothing is copied.
+        cmdDrag(ImVec2(from.x,from.y+40));
+        assert(clipCount(t)==2 && clipCount(wt)==1 && model.toJson()==selectionModel);
+        cmdDrag(ImVec2(from.x+(grab.x2-grab.x1)*3.0f,from.y)); // 12 beats to the right
+        assert(clipCount(t)==3 && clipCount(wt)==2);
+        assert(ui.selectedClips.size()==2 && !ui.selectedClips.count({t,c}) && !ui.selectedClips.count({wt,wc}));
+        double synthStart=-1, waveStart=-1;
+        for(const auto& selected : ui.selectedClips) {
+            const auto* copy=model.getClip(selected.first,selected.second);
+            assert(copy);
+            if(selected.first==t) { synthStart=copy->startBeat; assert(copy->durationBeats==4 && copy->lanes.size()==3); }
+            else { assert(selected.first==wt); waveStart=copy->startBeat; assert(copy->durationBeats==4); }
+        }
+        assert(synthStart>4 && std::abs((waveStart-synthStart)-4.0)<1e-6); // the spacing of the originals
+        assert(model.getClip(t,c)->startBeat==0 && model.getClip(wt,wc)->startBeat==4);
+        for(const auto selected : std::vector<std::pair<std::string,std::string>>(ui.selectedClips.begin(),ui.selectedClips.end()))
+            model.removeClip(selected.first,selected.second);
+        ui.selectedClips.clear(); frame(); frame();
+        assert(clipCount(t)==2 && clipCount(wt)==1);
+    }
+
     // Real track M/S buttons work on automation and audio tracks.
     auto trackToggle=[&](const std::string& track,float offset) {
         const auto row=std::find_if(ui.clipDropRows.begin(),ui.clipDropRows.end(),[&](const auto& r){return r.trackId==track;});

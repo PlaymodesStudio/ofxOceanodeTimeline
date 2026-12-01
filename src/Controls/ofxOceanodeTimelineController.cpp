@@ -6066,9 +6066,15 @@ void ofxOceanodeTimelineController::draw() {
                     // declaration in the header for why).
                     groupDragSnapshot.clear();
                     std::vector<std::pair<std::string, std::string>> dragMembers;
-                    if(const auto* group = timeline.getGroupForClip(scope(timeline), track.id, clip.id)) {
+                    // A duplicate copies the selection (every selected clip),
+                    // or just the grabbed clip: never a group it was not
+                    // selected with.
+                    const bool selectedWithOthers = selectedClips.count(memberKey) > 0 && selectedClips.size() > 1;
+                    if(clipDragMode == ClipDragMode::Duplicate) {
+                        if(selectedWithOthers) dragMembers.assign(selectedClips.begin(), selectedClips.end());
+                    } else if(const auto* group = timeline.getGroupForClip(scope(timeline), track.id, clip.id)) {
                         dragMembers = group->members;
-                    } else if(selectedClips.count(memberKey) > 0 && selectedClips.size() > 1) {
+                    } else if(selectedWithOthers) {
                         dragMembers.assign(selectedClips.begin(), selectedClips.end());
                     }
                     if(dragMembers.size() > 1) {
@@ -8506,7 +8512,66 @@ void ofxOceanodeTimelineController::draw() {
             const bool sameRow = dropRow != nullptr && dropRow->trackId == draggingTrackId &&
                 (dropRow->bindingId.empty() || dropRow->bindingId == dragSourceBindingId);
             const std::string dropBindingId = dropRow == nullptr || sameRow ? std::string() : dropRow->bindingId;
-            if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            // Several selected clips are copied together: each one whole,
+            // onto its own track, all moved by the beats the grabbed clip is
+            // dragged, so their spacing holds. (Not moved at all: no copies,
+            // they would only hide the clips they copy.)
+            const bool several = groupDragSnapshot.size() > 1;
+            double severalDelta = 0.0;
+            if(several && sourceClip != nullptr) {
+                double anchorStart = sourceClip->startBeat, earliest = sourceClip->startBeat;
+                for(const auto& entry : groupDragSnapshot) {
+                    if(entry.trackId == draggingTrackId && entry.clipId == draggingClipId) anchorStart = entry.startBeat;
+                    earliest = std::min(earliest, entry.startBeat);
+                }
+                // The earliest copy stops at beat 0.
+                severalDelta = std::max(dropStart - anchorStart, -earliest);
+            }
+            const bool severalMoved = std::abs(severalDelta) > 1e-9;
+            if(several && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                if(clipDragCommitted && sourceClip != nullptr && dropRow != nullptr && severalMoved) {
+                    ImDrawList* ghostDl = ImGui::GetWindowDrawList();
+                    for(const auto& entry : groupDragSnapshot) {
+                        const auto* member = timeline.getClip(scope(timeline), entry.trackId, entry.clipId);
+                        if(member == nullptr) continue;
+                        const float x1 = dragTimelineOriginX + beatOffset(entry.startBeat + severalDelta);
+                        const float x2 = dragTimelineOriginX + beatOffset(entry.startBeat + severalDelta + entry.durationBeats);
+                        // On every row of its track the clip is drawn on.
+                        for(const auto& row : clipDropRows) {
+                            if(row.trackId != entry.trackId) continue;
+                            if(!row.bindingId.empty() &&
+                               std::none_of(member->lanes.begin(), member->lanes.end(), [&](const auto& lane) {
+                                   return std::find(lane.bindingIds.begin(), lane.bindingIds.end(), row.bindingId) != lane.bindingIds.end();
+                               })) continue;
+                            const ImVec2 ghostMin(x1, row.top + 2.0f), ghostMax(x2, row.bottom - 2.0f);
+                            ghostDl->AddRectFilled(ghostMin, ghostMax, IM_COL32(255, 255, 255, 40), 3.0f);
+                            ghostDl->AddRect(ghostMin, ghostMax, IM_COL32(255, 255, 255, 200), 3.0f, 0, 1.5f);
+                            ghostDl->AddText(ImVec2(x1 + 5.0f, row.top + 4.0f), IM_COL32(255, 255, 255, 220),
+                                             ("+ " + member->name).c_str());
+                        }
+                    }
+                }
+            } else if(several) {
+                if(clipDragCommitted && sourceClip != nullptr && dropRow != nullptr && severalMoved) {
+                    std::vector<std::pair<std::string, std::string>> copies;
+                    for(const auto& entry : groupDragSnapshot) {
+                        const std::string newClipId = timeline.duplicateClip(scope(timeline), entry.trackId, entry.clipId,
+                            entry.trackId, std::max(0.0, entry.startBeat + severalDelta));
+                        if(newClipId.empty())
+                            ofLogWarning("ofxOceanodeTimelineController") << "Cannot duplicate clip " << entry.clipId << " on its track";
+                        else copies.push_back({entry.trackId, newClipId});
+                    }
+                    if(!copies.empty()) {
+                        selectedClips.clear();
+                        selectedClips.insert(copies.begin(), copies.end());
+                    }
+                }
+                clipDragMode = ClipDragMode::None;
+                clipDragCommitted = false;
+                draggingTrackId.clear();
+                draggingClipId.clear();
+                groupDragSnapshot.clear();
+            } else if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
                 if(clipDragCommitted && sourceClip != nullptr && dropRow != nullptr) {
                     ImDrawList* ghostDl = ImGui::GetWindowDrawList();
                     const float x1 = dragTimelineOriginX + beatOffset(dropStart);

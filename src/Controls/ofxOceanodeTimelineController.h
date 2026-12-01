@@ -245,7 +245,9 @@ private:
     double pendingWaveClipBeat = 0.0;
 
     // Duplicate: Cmd+drag on a clip's body drops a copy on whichever row the
-    // mouse is over (same row, another parameter row, another track).
+    // mouse is over (same row, another parameter row, another track). With
+    // several clips selected, every one is copied, each onto its own track,
+    // all moved by the same beats.
     enum class ClipDragMode { None, Move, Resize, Stretch, Repeat, TrimStart, StretchStart, Duplicate };
     ClipDragMode clipDragMode = ClipDragMode::None;
     // The Right edge tool (0 Repeat, 1 Trim, 2 Stretch, as endEditTool) a
