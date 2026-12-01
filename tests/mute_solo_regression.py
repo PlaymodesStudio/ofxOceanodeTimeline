@@ -101,14 +101,24 @@ int main() {
     near(ofxOceanodeTimelineLfo::evaluateParameter(oscillator->lanes.front(),"scale",0,1),1);
     model.setTrackMuted(other,true); model.update(); assert(!model.evaluateLfoTrack(other,0).active);
     model.setTrackMuted(other,false); assert(model.evaluateLfoTrack(other,0).active);
-    AudioProbe audio; model.setWaveAudioProvider(&audio);
+    AudioProbe audio; model.addWaveAudioProvider(&audio);
     const auto wt=model.createWaveTrack("Audio"), wc=model.createClip(wt,"Sample",0,4);
     model.update(); assert(audio.active);
     model.setTrackMuted(wt,true); model.update(); assert(!audio.active);
     model.setTrackMuted(wt,false); model.update(); assert(audio.active);
     model.setTrackSolo(t,true); model.update(); assert(!audio.active);
     model.setTrackSolo(wt,true); model.update(); assert(audio.active);
-    model.setWaveAudioProvider(nullptr);
+    // Several backends (one node per Wave track): each one hears every clip,
+    // and removing one leaves the others playing.
+    AudioProbe audio2;
+    model.addWaveAudioProvider(&audio2); model.addWaveAudioProvider(&audio2);
+    model.update(); assert(audio.active && audio2.active);
+    model.setTrackMuted(wt,true); model.update(); assert(!audio.active && !audio2.active);
+    model.setTrackMuted(wt,false);
+    model.removeWaveAudioProvider(&audio); audio.active=false;
+    model.update(); assert(!audio.active && audio2.active);
+    model.removeWaveAudioProvider(&audio2); audio2.active=false;
+    model.update(); assert(!audio2.active && model.getWaveAudioProvider()==nullptr);
     std::cout << "Mute/solo passed: lane and track playback, shared piano roles, gates, persistence, history, queued corrections, automation, LFO and audio.\n";
 }
 '''

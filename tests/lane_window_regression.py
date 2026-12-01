@@ -116,7 +116,7 @@ int main() {
     model.removeTrack(pt);
 
     // ---- A Wave track's filter reaches the audio backend before each clip.
-    FilterProbe audio; model.setWaveAudioProvider(&audio);
+    FilterProbe audio; model.addWaveAudioProvider(&audio);
     const auto wt=model.createWaveTrack("Audio"); model.createClip(wt,"Sample",0,8);
     at(1); assert(audio.filterFirst && audio.type==0); near(audio.resonance,0); assert(std::abs(audio.hz-20000)<1);
     {
@@ -145,7 +145,7 @@ int main() {
     auto waveLegacy=waveSaved;
     for(auto& tr:waveLegacy["tracks"]) tr.erase("waveFilter");
     model.fromJson(waveLegacy); assert(model.getTrack(wt)->waveFilterType==0 && model.getTrack(wt)->waveFilterCutoff==1);
-    model.setWaveAudioProvider(nullptr);
+    model.removeWaveAudioProvider(&audio);
 
     // ---- Snapping inside a stretched clip stays on the timeline's grid.
     {

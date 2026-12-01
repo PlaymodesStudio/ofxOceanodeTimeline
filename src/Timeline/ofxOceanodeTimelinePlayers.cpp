@@ -650,12 +650,22 @@ void ofxOceanodeTimelineManager::setPlaySettings(const TimelineRef& ref, const o
 
 // ---- Players ----
 
-void ofxOceanodeTimelineManager::setWaveAudioProvider(ofxOceanodeTimelineWaveAudioProvider* provider) {
-    waveAudioProvider = provider;
-    // Each engine keeps its own copy (syncPlayer): one left behind would
-    // dangle once the provider is destroyed, and destroyPlayer calls it.
+void ofxOceanodeTimelineManager::addWaveAudioProvider(ofxOceanodeTimelineWaveAudioProvider* provider) {
+    waveAudioFanout.add(provider);
+    syncWaveAudioProvider();
+}
+
+void ofxOceanodeTimelineManager::removeWaveAudioProvider(ofxOceanodeTimelineWaveAudioProvider* provider) {
+    waveAudioFanout.remove(provider);
+    syncWaveAudioProvider();
+}
+
+void ofxOceanodeTimelineManager::syncWaveAudioProvider() {
+    waveAudioProvider = waveAudioFanout.empty() ? nullptr : &waveAudioFanout;
+    // Each engine keeps its own copy (syncPlayer) of the pointer to this
+    // manager's fan-out, so a removed backend is gone for them at once.
     for(auto& player : players)
-        if(player != nullptr && player->engine != nullptr) player->engine->waveAudioProvider = provider;
+        if(player != nullptr && player->engine != nullptr) player->engine->waveAudioProvider = waveAudioProvider;
 }
 
 void ofxOceanodeTimelineManager::destroyPlayer(Player& player) {

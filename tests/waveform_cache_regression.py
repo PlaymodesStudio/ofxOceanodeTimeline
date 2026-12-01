@@ -139,7 +139,7 @@ int main() {
         assert(timeline.setWaveClipFades(timeline.editSequence(), track, clipId, 1.0, 9.0) && clip->waveFadeOutBeats == 3.0);
         assert(timeline.setWaveClipFades(timeline.editSequence(), track, clipId, 2.0, 1.0));
         timeline.setSchedulingEnabled(false);
-        timeline.setWaveAudioProvider(&probe);
+        timeline.addWaveAudioProvider(&probe);
         project.transport->setDriverMode(TransportDriverMode::External);
         for(const auto& at : std::vector<std::pair<double, float>>{{1.0, 0.4f}, {2.5, 0.8f}, {3.5, 0.4f}}) {
             project.transport->seekToBeat(at.first); timeline.update();
@@ -206,7 +206,7 @@ int main() {
         assert(timeline.removeWaveTrackVolumePoint(timeline.editSequence(), track, 2.0, 1e-6));
         assert(audio->waveVolumePoints.size() == 3 && audio->waveVolumeTensions.size() == 2);
         assert(audio->waveVolumeTensions[0].steepness == 3.0f && audio->waveVolumeTensions[1].inflection == 0.3f);
-        timeline.setWaveAudioProvider(nullptr);
+        timeline.removeWaveAudioProvider(&probe);
         // Saved and read back, with the track's "waveform follows volume".
         audio->waveVolumeShapesWaveform = true;
         const auto saved = timeline.toJson();

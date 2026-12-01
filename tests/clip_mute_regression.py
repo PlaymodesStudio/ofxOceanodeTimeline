@@ -116,13 +116,13 @@ int main() {
     model.update(); model.applyAutomation(); near(controlValue,0.75);
     // Audio mute sends an inactive clip to its backend and can resume it.
     AudioProbe audio;
-    model.setWaveAudioProvider(&audio);
+    model.addWaveAudioProvider(&audio);
     const auto wt=model.createWaveTrack("Audio");
     const auto wc=model.createClip(wt,"Sample",0,4);
     model.update(); assert(audio.active);
     model.setClipMuted(wt,wc,true); model.update(); assert(!audio.active);
     model.setClipMuted(wt,wc,false); model.update(); assert(audio.active);
-    model.setWaveAudioProvider(nullptr);
+    model.removeWaveAudioProvider(&audio);
     std::cout << "Clip mute passed: stopped live notes, single release, previews, overlaps, persistence, history, queued corrections, polyphony and audio.\n";
 }
 '''

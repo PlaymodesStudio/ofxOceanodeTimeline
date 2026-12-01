@@ -1486,7 +1486,7 @@ struct ofxOceanodeTimelineViewState {
 // available when ofxOceanodeSuperCollider is in the project) lives entirely
 // on the implementer's side: a small bridge class inside
 // ofxOceanodeSuperCollider, gated by its own build flag, implements this
-// interface and registers itself via setWaveAudioProvider below. With no
+// interface and registers itself via addWaveAudioProvider below. With no
 // provider registered, wave clips are visual-only -- the waveform displays
 // and the clip can be positioned/stretched like any other clip, but
 // nothing actually plays.
@@ -1538,6 +1538,52 @@ public:
     // A parameter of the node that plays a track (trackId as updateWaveClip
     // gets it), for "Show source in canvas"; nullptr when none plays it.
     virtual ofxOceanodeAbstractParameter* waveTrackCanvasParameter(const std::string& trackId) { return nullptr; }
+};
+
+// Every registered backend as one: the timeline reports each Wave clip to all
+// of them, so several nodes can each play a track of their own (a backend
+// that does not play a track keeps its voices silent). Not owning.
+class ofxOceanodeTimelineWaveAudioFanout : public ofxOceanodeTimelineWaveAudioProvider {
+public:
+    void add(ofxOceanodeTimelineWaveAudioProvider* provider) {
+        if(provider == nullptr || provider == this) return;
+        if(std::find(providers.begin(), providers.end(), provider) == providers.end()) providers.push_back(provider);
+    }
+    void remove(ofxOceanodeTimelineWaveAudioProvider* provider) {
+        providers.erase(std::remove(providers.begin(), providers.end(), provider), providers.end());
+    }
+    bool empty() const { return providers.empty(); }
+
+    void setWaveClipFilter(const std::string& trackId, const std::string& clipId,
+                           int type, float cutoffHz, float resonance) override {
+        for(auto* provider : providers) provider->setWaveClipFilter(trackId, clipId, type, cutoffHz, resonance);
+    }
+    void setWaveClipTimestretch(const std::string& trackId, const std::string& clipId, bool timestretch) override {
+        for(auto* provider : providers) provider->setWaveClipTimestretch(trackId, clipId, timestretch);
+    }
+    void updateWaveClip(const std::string& trackId, const std::string& clipId,
+                        const std::string& filePath, float gain, float trackVolume,
+                        int numChannels, double clipContentStartBeat, double contentDurationBeats,
+                        double sourceStartBeat, double sourceFileDurationBeats,
+                        float playbackRate, bool reverse, float bpm, bool isPlaying, bool active,
+                        bool forceTransportSync) override {
+        for(auto* provider : providers)
+            provider->updateWaveClip(trackId, clipId, filePath, gain, trackVolume, numChannels, clipContentStartBeat,
+                                     contentDurationBeats, sourceStartBeat, sourceFileDurationBeats, playbackRate,
+                                     reverse, bpm, isPlaying, active, forceTransportSync);
+    }
+    void releaseWaveClip(const std::string& trackId, const std::string& clipId) override {
+        for(auto* provider : providers) provider->releaseWaveClip(trackId, clipId);
+    }
+    // The first backend that plays the track.
+    ofxOceanodeAbstractParameter* waveTrackCanvasParameter(const std::string& trackId) override {
+        for(auto* provider : providers)
+            if(auto* parameter = provider->waveTrackCanvasParameter(trackId)) return parameter;
+        return nullptr;
+    }
+
+private:
+    std::vector<ofxOceanodeTimelineWaveAudioProvider*> providers;
 };
 
 // A note tool another addon gives the piano roll (ofxOceanodeSuperCollider's
@@ -2906,13 +2952,16 @@ public:
     bool removeWaveTrackVolumePoint(const std::string& trackId, double beat, double epsilon = 1e-6);
     bool removeWaveTrackVolumePoint(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, double beat, double epsilon = 1e-6);
 
-    // Registers/clears the optional audio backend for Wave lanes (see
-    // ofxOceanodeTimelineWaveAudioProvider above). The manager does not own
-    // the provider; the caller (typically a bridge object living inside
-    // ofxOceanodeSuperCollider) is responsible for its lifetime and must
-    // clear it (pass nullptr) before destroying it. The players' engines
-    // hold the same pointer, so they take the change at once.
-    void setWaveAudioProvider(ofxOceanodeTimelineWaveAudioProvider* provider);
+    // Registers/removes an optional audio backend for Wave lanes (see
+    // ofxOceanodeTimelineWaveAudioProvider above). Several can be registered
+    // at once (one node per Wave track, say): every clip is reported to all
+    // of them. The manager does not own a provider; the caller (typically a
+    // node of ofxOceanodeSuperCollider) is responsible for its lifetime and
+    // must remove it before it is destroyed. The players' engines take the
+    // change at once.
+    void addWaveAudioProvider(ofxOceanodeTimelineWaveAudioProvider* provider);
+    void removeWaveAudioProvider(ofxOceanodeTimelineWaveAudioProvider* provider);
+    // All the registered backends as one; nullptr with none registered.
     ofxOceanodeTimelineWaveAudioProvider* getWaveAudioProvider() const { return waveAudioProvider; }
 
     // Cross-track clip grouping (see ofxOceanodeTimelineClipGroup above).
@@ -4018,8 +4067,12 @@ private:
     // frame-rate send is suppressed (the value still reaches the parameter,
     // the GUI and the node graph as usual).
     std::set<std::string> scheduledBackendPaths;
-    // Not owned -- see setWaveAudioProvider above.
+    // The registered backends (not owned -- see addWaveAudioProvider above).
+    ofxOceanodeTimelineWaveAudioFanout waveAudioFanout;
+    // What the Wave tracks are reported to: this manager's fan-out while it
+    // has a backend (an engine's points at its primary's), else nullptr.
     ofxOceanodeTimelineWaveAudioProvider* waveAudioProvider = nullptr;
+    void syncWaveAudioProvider();
 
     // ---- Macro Morphing Track engines (ofxOceanodeTimelineMorph.cpp) ----
     // The primary's: an engine (a manager playing a copy) has none and asks
