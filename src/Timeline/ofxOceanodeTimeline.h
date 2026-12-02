@@ -1304,7 +1304,8 @@ struct ofxOceanodeTimelineTrack {
     float unfoldedRowHeight = 0.0f;
     // The height of its own row in the Clips view, dragged from that row's
     // bottom edge (0: the view's default, ofxOceanodeTimelineViewState::trackHeight).
-    // A Wave track uses waveTrackHeight instead.
+    // A Wave track uses waveTrackHeight instead. A folder uses this one for
+    // its row, in either view (0: its compact height).
     float trackHeight = 0.0f;
     bool muted = false;
     bool solo = false;

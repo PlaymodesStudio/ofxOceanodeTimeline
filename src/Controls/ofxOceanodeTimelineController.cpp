@@ -1580,6 +1580,7 @@ void ofxOceanodeTimelineController::resetEditorForScope() {
     groupDragSnapshot.clear();
     trackHeaderDragId.clear();
     trackHeaderDragging = false;
+    trackHeaderDragKeptSelection = false;
     markerDragId.clear();
     trackMarkerDragUid = -1;
     trackMarkerEditUid = -1;
@@ -2895,9 +2896,15 @@ void ofxOceanodeTimelineController::draw() {
     {
         // Drag the ruler's column divider to resize the pinned left column.
         // Applied from the next frame, so every row of this one stays aligned.
+        // The handle is inside the left column, short of the border: nothing
+        // of it is over the ruler's time zone, where a loop in point at beat
+        // 0 (or a marker there) is grabbed right at that border.
+        // (The gap is wider than the reach of a loop point's grab, which at
+        // beat 0 extends that far into the column: see drawRuler.)
+        constexpr float kColumnHandleWidth = 9.0f, kColumnHandleGap = 12.0f;
         const ImVec2 rulerPos = ImGui::GetWindowPos();
-        ImGui::SetCursorScreenPos(ImVec2(rulerPos.x + kLabelWidth - 3.0f, rulerPos.y));
-        ImGui::InvisibleButton("##labelWidthHandle", ImVec2(7.0f, rulerHeight()));
+        ImGui::SetCursorScreenPos(ImVec2(rulerPos.x + kLabelWidth - kColumnHandleGap - kColumnHandleWidth, rulerPos.y));
+        ImGui::InvisibleButton("##labelWidthHandle", ImVec2(kColumnHandleWidth, rulerHeight()));
         const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
         if(ImGui::IsItemActivated()) labelWidthDragStart = viewState.labelWidth;
         if(active) viewState.labelWidth = ofClamp(labelWidthDragStart + ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).x,
@@ -2912,9 +2919,10 @@ void ofxOceanodeTimelineController::draw() {
         ImGui::GetWindowDrawList()->AddLine(ImVec2(x, rulerPos.y), ImVec2(x, rulerPos.y + rulerHeight()),
             active ? IM_COL32(245, 195, 90, 230) : hovered ? IM_COL32(200, 200, 210, 200) : IM_COL32(90, 90, 98, 200),
             active || hovered ? 2.0f : 1.0f);
-        // Grip dots so the handle can be found without hovering.
+        // Grip dots so the handle can be found without hovering: where it is grabbed.
+        const float gripX = rulerPos.x + kLabelWidth - kColumnHandleGap - kColumnHandleWidth * 0.5f;
         for(int dot = -1; dot <= 1; ++dot)
-            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(x, rulerPos.y + rulerHeight() * 0.5f + dot * 5.0f), 1.5f,
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(gripX, rulerPos.y + rulerHeight() * 0.5f + dot * 5.0f), 1.5f,
                                                         IM_COL32(170, 170, 180, hovered || active ? 255 : 160));
     }
     ImGui::EndChild();
@@ -3052,6 +3060,26 @@ void ofxOceanodeTimelineController::draw() {
         trackHeaderDragId = pressed.id;
         trackHeaderDragStart = ImGui::GetIO().MousePos;
         trackHeaderDragging = false;
+        trackHeaderDragKeptSelection = false;
+    };
+    // A press on a track's or a folder's pad selects it: alone, or (Shift or
+    // Cmd/Ctrl held) added to or taken from the others. On one of several
+    // selected tracks it keeps them all, so a drag moves them together; a
+    // click without a drag then selects it alone (on release, see the
+    // header drag).
+    auto pressHeaderPad = [&](const ofxOceanodeTimelineTrack& pressed) {
+        const auto& io = ImGui::GetIO();
+        bool keptSelection = false;
+        if(io.KeyShift || io.KeyCtrl || io.KeySuper) {
+            if(selectedTracks.count(pressed.id)) selectedTracks.erase(pressed.id);
+            else selectedTracks.insert(pressed.id);
+        } else if(selectedTracks.size() > 1 && selectedTracks.count(pressed.id)) {
+            keptSelection = true;
+        } else {
+            selectedTracks = {pressed.id};
+        }
+        beginHeaderDrag(pressed);
+        trackHeaderDragKeptSelection = keptSelection;
     };
     // ---- Pad layout, the same for a track, a folder and a row of an
     // unfolded macro ----
@@ -3805,13 +3833,17 @@ void ofxOceanodeTimelineController::draw() {
                     // the folder is folded wherever that timeline shows. ----
                     const std::string rowId = group + "/" + innerTrack.id;
                     const float indent = std::min(kLabelWidth - 140.0f, rowTab + inner->depthOf(innerTrack) * kFolderIndent);
+                    // Its own height once its bottom edge was dragged, like a track's row here.
+                    const float folderRowHeight = innerTrack.unfoldedRowHeight > 0.0f
+                        ? ofClamp(innerTrack.unfoldedRowHeight, kMinUnfoldedRowHeight, kMaxTrackHeight) : kCollapsedHeight;
                     ImGui::SetCursorPos(ImVec2(0, ImGui::GetCursorPosY()));
-                    ImGui::Dummy(ImVec2(contentWidth, kCollapsedHeight));
+                    ImGui::Dummy(ImVec2(contentWidth, folderRowHeight));
                     const ImVec2 rowMin = ImGui::GetItemRectMin(), rowMax = ImGui::GetItemRectMax();
                     const ImVec2 padMax(rowMin.x + kLabelWidth, rowMax.y);
                     dl->AddRectFilled(rowMin, rowMax, mutedTrackColor(innerTrack.color, 0.10f));
                     drawGutter(dl, rowMin, rowMax.y, indent, rowLevelsOf(innerTrack));
                     dl->AddRectFilled(ImVec2(rowMin.x + indent, rowMin.y), padMax, mutedTrackColor(innerTrack.color, 0.34f, 0.5f));
+                    const bool overResize = rowResizeEdge(*inner, innerTrack.id, rowMin, rowMax, false, indent);
                     const PadRow pad = padRow(rowMin, rowMax, indent);
                     drawFoldArrow(dl, ImVec2(pad.arrowX, pad.y), !innerTrack.collapsed);
                     size_t inside = 0;
@@ -3825,12 +3857,21 @@ void ofxOceanodeTimelineController::draw() {
                     auto foldFolder = [&](bool collapsed) {
                         if(auto* editFolder = timeline.getTrack(*inner, innerTrack.id)) editFolder->collapsed = collapsed;
                     };
-                    if(hoverRect(rowMin, folderPadMax) && !overPadSwatch(pad)) {
+                    if(hoverRect(rowMin, folderPadMax) && !overPadSwatch(pad) && !overResize) {
                         if(!ImGui::IsAnyItemActive())
                             ImGui::SetTooltip("%s", (innerTrack.name + "  (" + macroLabel + ")\nA folder of that timeline: mute and solo apply to everything inside." +
-                                "\nClick the arrow to fold it (it folds wherever that timeline shows).").c_str());
-                        if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::GetIO().MousePos.x < rowMin.x + indent + kPadArrowSlot)
-                            foldFolder(!innerTrack.collapsed);
+                                "\nClick the arrow to fold it (it folds wherever that timeline shows). Double-click to rename.").c_str());
+                        const bool overArrowSlot = ImGui::GetIO().MousePos.x < rowMin.x + indent + kPadArrowSlot;
+                        if(overArrowSlot) {
+                            if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) foldFolder(!innerTrack.collapsed);
+                        } else if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                            // Renamed like a track of that timeline (the same dialog).
+                            innerRenameSequence = inner;
+                            innerRenameTrackId = innerTrack.id;
+                            std::strncpy(innerRenameName, innerTrack.name.c_str(), sizeof(innerRenameName) - 1);
+                            innerRenameName[sizeof(innerRenameName) - 1] = '\0';
+                            requestInnerRename = true;
+                        }
                     }
                     ofColor pickedColor;
                     if(padColorSwatch(rowId, innerTrack.color, pad, pickedColor))
@@ -4747,7 +4788,10 @@ void ofxOceanodeTimelineController::draw() {
         if(track.isFolder) {
             // ---- Folder row: header pad, then a summary of what is inside ----
             const float rowY = ImGui::GetCursorPosY();
-            const float rowHeight = kCollapsedHeight;
+            // Its own height once its bottom edge was dragged (a taller
+            // preview of what is inside), the compact one otherwise.
+            const float rowHeight = track.trackHeight > 0.0f
+                ? ofClamp(track.trackHeight, kCollapsedHeight, kMaxTrackHeight) : kCollapsedHeight;
             ImGui::SetCursorPos(ImVec2(0, rowY));
             ImGui::Dummy(ImVec2(contentWidth, rowHeight));
             const ImVec2 rowMin = ImGui::GetItemRectMin(), rowMax = ImGui::GetItemRectMax();
@@ -4775,7 +4819,41 @@ void ofxOceanodeTimelineController::draw() {
                     dl->AddRect(ImVec2(rowMin.x + 1, rowMin.y + 1), ImVec2(rowMax.x - 1, rowMax.y - 1), IM_COL32(150, 190, 255, 255), 0.0f, 0, 2.0f);
                 }
             }
-            if(hoverRect(rowMin, folderPadMax) && !overPadSwatch(pad)) {
+            // The bottom edge resizes the row, like a track's: before the pad
+            // and the preview (not from the colour, M or S reaching into it).
+            const bool folderResizeHovered = trackResizeId.empty() && trackHeaderDragId.empty() && clipDragMode == ClipDragMode::None &&
+                hoverRect(ImVec2(rowMin.x, rowMax.y - kTrackResizeHandleHeight), rowMax) && !overPadSwatch(pad) &&
+                !ImGui::IsMouseHoveringRect(ImVec2(pad.muteX, pad.y), ImVec2(pad.right, pad.y + ImGui::GetFontSize()));
+            const bool folderResizeHot = folderResizeHovered || trackResizeId == track.id;
+            if(folderResizeHot) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+                if(rowShown)
+                    dl->AddLine(ImVec2(rowMin.x, rowMax.y - 1.0f), ImVec2(rowMax.x, rowMax.y - 1.0f), IM_COL32(220, 220, 245, 220), 2.0f);
+                if(folderResizeHovered && !ImGui::IsAnyItemActive())
+                    ImGui::SetTooltip("Drag to resize this folder's row. Double-click for its default height.");
+            }
+            if(folderResizeHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                anyClipInteractionClaimedThisFrame = true;
+                if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    // Back to the compact height.
+                    if(auto* editFolder = timeline.getTrack(scope(timeline), track.id)) editFolder->trackHeight = 0.0f;
+                    trackResizeId.clear();
+                } else {
+                    trackResizeId = track.id;
+                    trackResizeStartMouseY = ImGui::GetIO().MousePos.y;
+                    trackResizeStartHeight = rowHeight;
+                }
+            }
+            if(trackResizeId == track.id) {
+                // Only this row: the ones above keep their height, so the edge follows the mouse.
+                if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    const float height = trackResizeStartHeight + ImGui::GetIO().MousePos.y - trackResizeStartMouseY;
+                    if(auto* editFolder = timeline.getTrack(scope(timeline), track.id))
+                        editFolder->trackHeight = ofClamp(height, kCollapsedHeight, kMaxTrackHeight);
+                }
+                if(ImGui::IsMouseReleased(ImGuiMouseButton_Left)) trackResizeId.clear();
+            }
+            if(hoverRect(rowMin, folderPadMax) && !overPadSwatch(pad) && !folderResizeHot) {
                 if(!ImGui::IsAnyItemActive())
                     ImGui::SetTooltip("Folder: mute, solo and latency apply to everything inside.\nClick the arrow to fold. Drag tracks onto it to file them; drag it to move it.\nDouble-click to rename. Right-click for folder actions. New folders: + Track on the toolbar.");
                 if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -4790,12 +4868,7 @@ void ofxOceanodeTimelineController::draw() {
                     if(ImGui::GetIO().MousePos.x < rowMin.x + folderIndent + 22) {
                         if(auto* editFolder = timeline.getTrack(scope(timeline), track.id)) editFolder->collapsed = !track.collapsed;
                     } else {
-                        const auto& io = ImGui::GetIO();
-                        if(io.KeyShift || io.KeyCtrl || io.KeySuper) {
-                            if(selectedTracks.count(track.id)) selectedTracks.erase(track.id);
-                            else selectedTracks.insert(track.id);
-                        } else selectedTracks = {track.id};
-                        beginHeaderDrag(track);
+                        pressHeaderPad(track);
                     }
                 } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
                     selectedClips.clear();
@@ -4838,7 +4911,7 @@ void ofxOceanodeTimelineController::draw() {
                 dl->PopClipRect();
             }
             // A click on a folded folder's summary unfolds it.
-            if(track.collapsed && hoverRect(ImVec2(zoneLeft, rowMin.y), rowMax) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if(track.collapsed && !folderResizeHot && hoverRect(ImVec2(zoneLeft, rowMin.y), rowMax) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 if(auto* editFolder = timeline.getTrack(scope(timeline), track.id)) editFolder->collapsed = false;
                 emptyTrackAreaClickedThisFrame = false;
             }
@@ -5063,21 +5136,14 @@ void ofxOceanodeTimelineController::draw() {
             trackPadClickedThisFrame = true;
             selectedClips.clear();
             innerSelectedTracks.clear();   // (tracks of unfolded timelines are selected apart)
-            const auto& io = ImGui::GetIO();
-            if(io.KeyShift || io.KeyCtrl || io.KeySuper) {
-                if(selectedTracks.count(track.id)) selectedTracks.erase(track.id);
-                else selectedTracks.insert(track.id);
-            } else {
-                selectedTracks = {track.id};
-            }
-            beginHeaderDrag(track);
+            pressHeaderPad(track);
         }
         if(trackPadHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             selectedClips.clear();
             if(!selectedTracks.count(track.id)) selectedTracks = {track.id};
         }
         if(trackPadHovered && !ImGui::IsAnyItemActive())
-            ImGui::SetTooltip("Select track. Shift or Cmd/Ctrl-click to toggle multiple tracks.\nDouble-click to rename. Right-click for track actions.");
+            ImGui::SetTooltip("Select track. Shift or Cmd/Ctrl-click to toggle multiple tracks.\nDrag to reorder or into a folder (every selected track, when it is one of several).\nDouble-click to rename. Right-click for track actions.");
         if(track.isMorphTrack) {
             // A Macro Morphing Track whose engine has something to say (a
             // source that does not load, a backend not ready): a mark where
@@ -7920,8 +7986,29 @@ void ofxOceanodeTimelineController::draw() {
            std::abs(mouse.y - trackHeaderDragStart.y) > 5.0f) trackHeaderDragging = true;
         // Where the dragged track would land under the mouse: before or after
         // a row, or (the middle of a folder row) inside that folder.
-        struct Drop { std::string parentId; size_t index = 0; float lineY = 0; float lineX = 0; const TrackHeaderRow* into = nullptr; bool valid = false; };
+        // outOf: the outermost folder the drop leaves (see below); canLeave: it could leave one.
+        struct Drop {
+            std::string parentId; size_t index = 0; float lineY = 0; float lineX = 0; const TrackHeaderRow* into = nullptr; bool valid = false;
+            const ofxOceanodeTimelineTrack* outOf = nullptr; bool canLeave = false;
+        };
         Drop drop;
+        // How far left of the press the mouse goes for each folder a drop leaves.
+        constexpr float kFolderLeaveStep = kFolderIndent * 2.0f;
+        // What the drag moves: the pressed track, or every selected one when
+        // it is one of several. In track order, and without what is inside
+        // a selected folder (that goes with its folder).
+        std::vector<const ofxOceanodeTimelineTrack*> moved;
+        if(trackHeaderDragging) {
+            const bool several = selectedTracks.size() > 1 && selectedTracks.count(trackHeaderDragId) > 0;
+            for(const auto& candidate : arrangement.tracks) {
+                if(several ? selectedTracks.count(candidate.id) == 0 : candidate.id != trackHeaderDragId) continue;
+                bool insideMoved = false;
+                if(several)
+                    for(const auto* parent = arrangement.parentOf(candidate); parent != nullptr && !insideMoved; parent = arrangement.parentOf(*parent))
+                        insideMoved = selectedTracks.count(parent->id) > 0;
+                if(!insideMoved) moved.push_back(&candidate);
+            }
+        }
         if(trackHeaderDragging && !trackHeaderRows.empty()) {
             const TrackHeaderRow* row = nullptr;
             for(const auto& candidate : trackHeaderRows)
@@ -7937,17 +8024,44 @@ void ofxOceanodeTimelineController::draw() {
                     drop.index = std::numeric_limits<size_t>::max();
                     drop.into = row;
                 } else {
-                    drop.parentId = rowTrack->parentId;
-                    drop.index = siblingIndex(*rowTrack) + (t >= 0.5f ? 1 : 0);
+                    // Under the last row of a folder there is no row of the
+                    // level outside to drop before: the drop leaves the folder
+                    // (after it, one level out) for each step the mouse is
+                    // left of where the drag started, and leaves every folder
+                    // when it is below the last row. Never further out than
+                    // the row that follows.
+                    const ofxOceanodeTimelineTrack* after = rowTrack;
+                    int depth = row->depth;
+                    if(t >= 0.5f) {
+                        const bool lastRow = row == &trackHeaderRows.back();
+                        const int shallowest = lastRow ? 0 : std::min((row + 1)->depth, row->depth);
+                        const int stepsOut = mouse.y >= trackHeaderRows.back().maxY ? row->depth
+                            : static_cast<int>(std::max(0.0f, trackHeaderDragStart.x - mouse.x) / kFolderLeaveStep);
+                        const int wanted = std::max(shallowest, row->depth - stepsOut);
+                        drop.canLeave = shallowest < row->depth;
+                        while(depth > wanted) {
+                            const auto* folder = arrangement.parentOf(*after);
+                            if(folder == nullptr) break;
+                            after = folder;
+                            drop.outOf = folder;
+                            --depth;
+                        }
+                    }
+                    drop.parentId = after->parentId;
+                    drop.index = siblingIndex(*after) + (t >= 0.5f ? 1 : 0);
                     drop.lineY = t >= 0.5f ? row->maxY : row->minY;
-                    drop.lineX = rowLeft + row->depth * kFolderIndent;
+                    drop.lineX = rowLeft + depth * kFolderIndent;
                 }
-                const auto* dragged = timeline.getTrack(scope(timeline), trackHeaderDragId);
-                drop.valid = dragged != nullptr &&
-                    (drop.parentId.empty() || !arrangement.isWithin(drop.parentId, trackHeaderDragId));
-                // Among its own siblings, the dragged track's old place closes up.
-                if(drop.valid && dragged->parentId == drop.parentId && drop.index != std::numeric_limits<size_t>::max() &&
-                   siblingIndex(*dragged) < drop.index) --drop.index;
+                // Never into one of the dragged folders, or anything inside it.
+                drop.valid = !moved.empty();
+                for(const auto* each : moved)
+                    if(!drop.parentId.empty() && arrangement.isWithin(drop.parentId, each->id)) drop.valid = false;
+                // Among their new siblings, the old places of the dragged tracks before the drop close up.
+                if(drop.valid && drop.index != std::numeric_limits<size_t>::max()) {
+                    const size_t under = drop.index;
+                    for(const auto* each : moved)
+                        if(each->parentId == drop.parentId && siblingIndex(*each) < under) --drop.index;
+                }
             }
             ImDrawList* overlay = ImGui::GetWindowDrawList();
             const ImU32 color = drop.valid ? IM_COL32(150, 200, 255, 255) : IM_COL32(255, 110, 110, 200);
@@ -7956,14 +8070,34 @@ void ofxOceanodeTimelineController::draw() {
                                  ImVec2(ImGui::GetWindowPos().x + kLabelWidth - 1, drop.into->maxY - 1), color, 0.0f, 0, 2.0f);
             else
                 overlay->AddLine(ImVec2(drop.lineX, drop.lineY), ImVec2(ImGui::GetWindowPos().x + kLabelWidth, drop.lineY), color, 2.0f);
-            if(const auto* dragged = timeline.getTrack(scope(timeline), trackHeaderDragId))
-                ImGui::SetTooltip("%s", drop.into != nullptr ? ("Move " + dragged->name + " into " +
-                    timeline.getTrack(scope(timeline), drop.into->trackId)->name).c_str() : ("Move " + dragged->name).c_str());
+            if(!moved.empty()) {
+                const std::string what = moved.size() > 1 ? ofToString(moved.size()) + " tracks" : moved.front()->name;
+                const auto* intoFolder = drop.into != nullptr ? timeline.getTrack(scope(timeline), drop.into->trackId) : nullptr;
+                ImGui::SetTooltip("%s", intoFolder != nullptr ? ("Move " + what + " into " + intoFolder->name).c_str()
+                                      : drop.outOf != nullptr ? ("Move " + what + " after " + drop.outOf->name + ", out of it").c_str()
+                                      : drop.canLeave ? ("Move " + what + "\nDrag left, or below the last track, to take it out of the folder.").c_str()
+                                      : ("Move " + what).c_str());
+            }
         }
         if(!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if(trackHeaderDragging && drop.valid) trackMoveRequests.push_back({trackHeaderDragId, drop.parentId, drop.index});
+            if(trackHeaderDragging && drop.valid && moved.size() == 1) {
+                trackMoveRequests.push_back({moved.front()->id, drop.parentId, drop.index});
+            } else if(trackHeaderDragging && drop.valid) {
+                // Several: each to the end of where they go first, in track
+                // order, so they are together whatever was between them; then
+                // (dropped between two rows) each to its place from there.
+                for(const auto* each : moved)
+                    trackMoveRequests.push_back({each->id, drop.parentId, std::numeric_limits<size_t>::max()});
+                if(drop.index != std::numeric_limits<size_t>::max())
+                    for(size_t place = 0; place < moved.size(); ++place)
+                        trackMoveRequests.push_back({moved[place]->id, drop.parentId, drop.index + place});
+            } else if(!trackHeaderDragging && trackHeaderDragKeptSelection) {
+                // A click on one of several selected tracks, not a drag: that track alone.
+                selectedTracks = {trackHeaderDragId};
+            }
             trackHeaderDragId.clear();
             trackHeaderDragging = false;
+            trackHeaderDragKeptSelection = false;
         }
     }
 
@@ -8124,7 +8258,10 @@ void ofxOceanodeTimelineController::draw() {
         if(innerRenameSequence == nullptr || !timeline.isLiveSequence(*innerRenameSequence)) {
             ImGui::CloseCurrentPopup();
         } else {
-            ImGui::TextDisabled("A track of the macro's timeline: it is renamed wherever that timeline shows.");
+            const auto* renamedTrack = timeline.getTrack(*innerRenameSequence, innerRenameTrackId);
+            ImGui::TextDisabled(renamedTrack != nullptr && renamedTrack->isFolder
+                ? "A folder of the macro's timeline: it is renamed wherever that timeline shows."
+                : "A track of the macro's timeline: it is renamed wherever that timeline shows.");
             if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
             const bool entered = ImGui::InputText("Name##innerTrackName", innerRenameName, sizeof(innerRenameName),
                                                   ImGuiInputTextFlags_EnterReturnsTrue);
@@ -9211,6 +9348,15 @@ void ofxOceanodeTimelineController::draw() {
         requestClipRenamePopup = false;
     }
     drawClipRenamePopup(timeline);
+    // A track or folder rename asked in this window (a double-click on its
+    // pad, its menu's Rename): opened by the window itself. Left to
+    // drawPendingTrackPopup alone it only opened in the window that last
+    // took a canvas request, and in none before the first one.
+    if(requestRenamePopup) {
+        ImGui::OpenPopup(pendingNewTrackDialog ? "New Timeline Track" : "Rename Timeline Track");
+        requestRenamePopup = false;
+    }
+    drawRenamePopup(timeline);
     drawTrackMarkerPopup(timeline);
     drawClipImportPopup(timeline);
     drawPasteNoticePopup();
@@ -9818,7 +9964,15 @@ void ofxOceanodeTimelineController::drawRuler(ofxOceanodeTimelineManager& timeli
     if(px >= zoneLeft && px <= max.x) dl->AddLine(ImVec2(px, min.y), ImVec2(px, max.y), kPlayhead, 2.5f);
     dl->PopClipRect();
 
-    const bool hovered = ImGui::IsItemHovered() && mouse.x >= zoneLeft;
+    const bool rulerHovered = ImGui::IsItemHovered();
+    const bool hovered = rulerHovered && mouse.x >= zoneLeft;
+    // The loop's in point right at the left border (beat 0, the view at its
+    // start) is grabbed from either side of it, like anywhere else: also
+    // from the last pixels of the left column.
+    constexpr float kLoopPointReach = 7.0f;
+    const float loopInX = laneMin.x + beatToPixels(timeline, loopStartBeat, bpm);
+    const bool loopInAtBorder = loopEnabled && rulerHovered && mouse.x < zoneLeft && mouse.x >= zoneLeft - kLoopPointReach &&
+                                loopInX >= zoneLeft && std::abs(mouse.x - loopInX) <= kLoopPointReach;
     const double rawMouseBeat = ofClamp(
         pixelsToBeat(timeline, mouse.x - laneMin.x, bpm, endBeat), 0.0, endBeat);
     const double mouseBeat = snapBeat(rawMouseBeat);
@@ -9870,12 +10024,14 @@ void ofxOceanodeTimelineController::drawRuler(ofxOceanodeTimelineManager& timeli
         const double loopStart = snapBeat(std::max(0.0, mouseBeat - loopLength * 0.5));
         setShownLoop(timeline, loopStart, loopStart + loopLength);
         loopDragMode = LoopDragMode::None;
+    } else if(loopInAtBorder && markerDragId.empty() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        loopDragMode = LoopDragMode::Start;
     } else if(hovered && markerDragId.empty() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         const float loopStartX = laneMin.x + beatToPixels(timeline, loopStartBeat, bpm);
         const float loopEndX = laneMin.x + beatToPixels(timeline, loopEndBeat, bpm);
-        if(loopEnabled && std::abs(mouse.x - loopStartX) <= 7.0f) {
+        if(loopEnabled && std::abs(mouse.x - loopStartX) <= kLoopPointReach) {
             loopDragMode = LoopDragMode::Start;
-        } else if(loopEnabled && std::abs(mouse.x - loopEndX) <= 7.0f) {
+        } else if(loopEnabled && std::abs(mouse.x - loopEndX) <= kLoopPointReach) {
             loopDragMode = LoopDragMode::End;
         } else if(loopEnabled && ImGui::GetIO().KeyShift &&
                   mouseBeat > loopStartBeat && mouseBeat < loopEndBeat) {

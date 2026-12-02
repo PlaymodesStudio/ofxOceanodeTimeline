@@ -437,6 +437,10 @@ private:
     std::string trackHeaderDragId;
     ImVec2 trackHeaderDragStart;
     bool trackHeaderDragging = false;
+    // The press was on one of several selected tracks and kept them all
+    // selected (the drag moves them together): released without a drag, it
+    // selects that track alone.
+    bool trackHeaderDragKeptSelection = false;
     struct TrackHeaderRow { std::string trackId; bool isFolder = false; int depth = 0; float minY = 0, maxY = 0; };
     std::vector<TrackHeaderRow> trackHeaderRows;
     bool requestTrackDeletion = false;

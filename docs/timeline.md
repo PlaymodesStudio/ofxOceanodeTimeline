@@ -25,7 +25,15 @@ Each track is one arrangement row and can contain a sequence of clips,
 including overlapping clips. Right-click a clip and use **Clips at this
 position** to reach a clip hidden beneath another. Click the left track pad
 to select and outline a track; Shift or Cmd/Ctrl-click toggles additional
-tracks. Clicking a clip switches back to clip selection, and clicking empty
+tracks. Drag a pad up or down to reorder the track, or onto the middle of a
+folder's row to put it in that folder; dragging one of several selected
+tracks moves them all, kept together in their order (a selected folder goes
+with what is inside). To take a track out of a folder at the folder's end,
+drop it under the folder's last row with the mouse left of where the drag
+started (one folder out for each 24 pixels), or below the last track of the
+timeline (out of every folder): the line that shows the drop starts at the
+level it lands on. A plain click on one of several selected tracks selects
+it alone. Clicking a clip switches back to clip selection, and clicking empty
 arrangement space clears the selection. Track selection is editor state and
 is not saved in a preset. Higher-level track grouping is reserved for a
 future **Create group** action on selected tracks; existing **Group clips**
@@ -41,7 +49,10 @@ lists every type:
 - **Macro Morphing track**, **Marker track** and **Global track**: a timeline
   holds one of each at most, so each is greyed out once it has one.
 - **Folder** makes an empty folder; **Folder around the selected track** puts
-  it in the one selected track's place, with that track inside.
+  it in the one selected track's place, with that track inside. A folder's
+  row previews the clips of the tracks inside; drag the row's bottom edge to
+  make it taller (double-click the edge for the compact height). The height
+  is saved with the timeline.
 
 The new track goes after the selected track (the last one, when several are
 selected), at the same folder level, and last when none is selected. It is
@@ -351,7 +362,10 @@ against its right edge (as on a track pad), followed directly by its tabs:
 **Targets** (what the lane drives), **Lane** (name, type, output range and
 the editor's own settings), **Mutate** and **Rndm** (piano rolls only, see
 below). Drag the divider in the ruler's top-left corner to make the
-column wider or narrower; double-click it for the default width. The width is
+column wider or narrower; double-click it for the default width. Its grip
+(three dots) is inside the left column, about 16 pixels from the border, so
+the border itself stays free for a loop in point or a marker at beat 0 (a loop
+in point there is grabbed from either side of the border). The width is
 saved with the timeline.
 
 Drag an expanded lane's bottom divider to reduce it to its header row (fold,
@@ -579,7 +593,8 @@ each folder): the indentation alone shows the levels. A folder of that timeline 
 with its tracks tabbed in under it: its **M** and **S** apply to everything
 inside, its row previews those tracks, and its arrow folds them away (a click
 on the preview of a folded folder unfolds it). Folding a folder is the
-timeline's own state, so it is folded wherever that timeline shows. Each
+timeline's own state, so it is folded wherever that timeline shows; a
+double-click on its name renames it, for every place that timeline shows too. Each
 track's row shows its clips where the
 macro clips play them, through their repeats, tempo, content offset and
 reverse, so you can see the macro's contents against the rest of the
@@ -598,7 +613,8 @@ clips only (and over its own header while you hover or drag it).
 A lane's header is its track's header color, 25% darker, folded or not.
 
 The line at the bottom of a track's row is its separator: drag it to resize
-that row (double-click it for the default height). While the track's lanes
+that row (double-click it for the default height); a folder's row resizes the
+same way. While the track's lanes
 show under it, the line in the track's color between the row and its first
 lane is that handle, here and on a track of the timeline shown: it sits
 directly between the two headers, with no gap above or under it. The height is the track's
