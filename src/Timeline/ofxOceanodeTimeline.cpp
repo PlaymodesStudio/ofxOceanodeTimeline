@@ -797,6 +797,12 @@ int64_t cycleIndex(const ofxOceanodeTimelineClip& clip, double timelineBeat) {
     return static_cast<int64_t>(std::floor(
         std::max(0.0, timelineBeat - clip.startBeat) / cycleDuration(clip)));
 }
+
+bool showsRepeats(const ofxOceanodeTimelineClip& clip) {
+    if(!clip.repeatContent) return false;
+    if(contentOffset(clip) > 1e-9) return true;
+    return clip.durationBeats / effectiveStretch(clip) > sourceDuration(clip) + 1e-6;
+}
 } // namespace ofxOceanodeTimelineClipTime
 namespace ofxOceanodeTimelineDrumGrid {
 
@@ -2823,6 +2829,8 @@ std::string ofxOceanodeTimelineManager::createClip(ofxOceanodeTimelineSequence& 
     clip.startBeat = std::max(0.0, startBeat);
     clip.durationBeats = std::max(1.0 / 24.0, durationBeats);
     clip.contentDurationBeats = clip.durationBeats;
+    // (Audio plays its slice once: it loops only when asked to.)
+    if(track->isWaveTrack) clip.repeatContent = false;
     ++sequence.nextClipNumber;
     track->clips.push_back(std::move(clip));
     invalidateEvaluationIndexes();
@@ -5355,7 +5363,7 @@ double moveWaveSliceEnd(ofxOceanodeTimelineClip& clip, bool clipStart, double so
 
 // resizeClipEnd for a Wave clip. source and stretch are the clip's before the
 // edit (its slice length and its timeline beats per source beat). (Trim comes
-// here for a clip that does not loop: one that does keeps its repeats.)
+// here for a clip that shows no repeats: one that does keeps them.)
 void resizeWaveClipEnd(ofxOceanodeTimelineClip& clip, double duration, ofxOceanodeTimelineEndEdit operation,
                        double source, double stretch, double previousDuration) {
     if(operation == ofxOceanodeTimelineEndEdit::Repeat) {
@@ -5368,6 +5376,8 @@ void resizeWaveClipEnd(ofxOceanodeTimelineClip& clip, double duration, ofxOceano
         clip.durationBeats = duration;
     } else if(operation == ofxOceanodeTimelineEndEdit::Trim) {
         // The speed stays: the end shows more or less of the file.
+        // (One set to loop that shows a single pass or less: a one-shot.)
+        clip.repeatContent = false;
         const double moved = moveWaveSliceEnd(clip, false, source - duration / stretch);
         clip.durationBeats = std::max(1.0 / 24.0, (source - moved) * stretch);
     } else {
@@ -5561,8 +5571,8 @@ bool ofxOceanodeTimelineManager::resizeClipStart(ofxOceanodeTimelineSequence& se
     if(track->isMorphTrack) return trimClipStart(sequence, trackId, clipId, newStartBeat);
     // A macro clip's content is its macro's timeline, which a trim cannot
     // take out of it: its start moves through that timeline, as with Repeat.
-    // And a repeating clip keeps its repeats: Trim shows more or fewer of them.
-    if(track->isMacroTrack() || clip->repeatContent) operation = ofxOceanodeTimelineEndEdit::Repeat;
+    // And a clip that shows repeats keeps them: Trim shows more or fewer.
+    if(track->isMacroTrack() || ofxOceanodeTimelineClipTime::showsRepeats(*clip)) operation = ofxOceanodeTimelineEndEdit::Repeat;
     const double minimum = 1.0 / 24.0;
     const double end = clip->startBeat + clip->durationBeats;
     newStartBeat = std::max(0.0, std::min(newStartBeat, end - minimum));
@@ -5585,6 +5595,8 @@ bool ofxOceanodeTimelineManager::resizeClipStart(ofxOceanodeTimelineSequence& se
         if(track->isWaveTrack) normalizeWaveClipMapping(*clip);
     } else if(track->isWaveTrack) {
         // The speed stays: the start shows more or less of the file.
+        // (One set to loop that shows a single pass or less: a one-shot.)
+        clip->repeatContent = false;
         const double moved = moveWaveSliceEnd(*clip, true, (newStartBeat - clip->startBeat) / ratio);
         clip->startBeat = std::max(0.0, clip->startBeat + moved * ratio);
         clip->durationBeats = std::max(minimum, end - clip->startBeat);
@@ -5592,6 +5604,14 @@ bool ofxOceanodeTimelineManager::resizeClipStart(ofxOceanodeTimelineSequence& se
     } else {
         // (Content turned inside the clip is laid from where it plays first.)
         bakeContentOffset(*clip);
+        // A clip set to repeat that shows a single pass or less has no
+        // repeats to keep: a one-shot of what it shows, as the end's Trim
+        // makes it (the rest of its content stays beyond its end).
+        if(clip->repeatContent) {
+            const double source = ofxOceanodeTimelineClipTime::sourceDuration(*clip);
+            setClipContentDuration(sequence, trackId, clipId, clip->durationBeats / ratio, false);
+            extendGridLanesForTrim(*clip, source, ofxOceanodeTimelineClipTime::sourceDuration(*clip));
+        }
         clip->contentStretch = ratio;
         const double hidden = clip->hiddenStart != nullptr ? std::max(0.0, clip->hiddenStart->contentDurationBeats) : 0.0;
         // Source beats hidden once the start is where it is asked to be.
@@ -5632,8 +5652,10 @@ bool ofxOceanodeTimelineManager::resizeClipEnd(ofxOceanodeTimelineSequence& sequ
     const double ratio = ofxOceanodeTimelineClipTime::effectiveStretch(*clip);
     const double previousDuration = std::max(1.0 / 24.0, clip->durationBeats);
     duration = std::max(1.0 / 24.0, duration);
-    // A repeating clip keeps its repeats: Trim shows more or fewer of them.
-    if(operation == ofxOceanodeTimelineEndEdit::Trim && clip->repeatContent) operation = ofxOceanodeTimelineEndEdit::Repeat;
+    // A clip that shows repeats keeps them: Trim shows more or fewer. (One
+    // set to repeat that shows a single pass or less has none to keep.)
+    if(operation == ofxOceanodeTimelineEndEdit::Trim && ofxOceanodeTimelineClipTime::showsRepeats(*clip))
+        operation = ofxOceanodeTimelineEndEdit::Repeat;
     const auto* track = getTrack(sequence, trackId);
     if(track != nullptr && track->isWaveTrack) {
         // Audio: the slice of the file is what the three tools change.

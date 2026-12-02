@@ -784,18 +784,19 @@ int main() {
         clip=model.getClip(t,c);
         assert(clip->durationBeats>4.5);
         if(tool==0) { assert(clip->repeatContent); assert(clip->contentDurationBeats==4); }
-        // Trim keeps a repeating clip's repeats; a one-shot shows more content.
+        // Trim of a clip that shows one pass (no repeats to keep): more
+        // content, a one-shot. One that shows repeats keeps them.
         if(tool==1) {
-            assert(clip->repeatContent); assert(clip->contentDurationBeats==4);
-            clip->durationBeats=4; clip->contentDurationBeats=4; clip->contentStretch=1; clip->repeatContent=false;
+            assert(!clip->repeatContent); assert(clip->contentDurationBeats>4.5);
+            clip->durationBeats=4; clip->contentDurationBeats=2; clip->contentStretch=1; clip->repeatContent=true;
             for(int settle=0; settle<25; ++settle) frame();
-            const auto shot=ui.clipScreenRects.front();
-            const float sx=shot.x2-2, sy=(shot.y1+shot.y2)*0.5f;
-            frame(1250,ImVec2(sx,sy),false); frame(1250,ImVec2(sx,sy),true);
-            frame(1250,ImVec2(sx+70,sy),true); frame(1250,ImVec2(sx+70,sy),false);
+            const auto looped=ui.clipScreenRects.front();
+            const float lx=looped.x2-2, ly=(looped.y1+looped.y2)*0.5f;
+            frame(1250,ImVec2(lx,ly),false); frame(1250,ImVec2(lx,ly),true);
+            frame(1250,ImVec2(lx+70,ly),true); frame(1250,ImVec2(lx+70,ly),false);
             clip=model.getClip(t,c);
             assert(clip->durationBeats>4.5);
-            assert(!clip->repeatContent); assert(clip->contentDurationBeats>4.5);
+            assert(clip->repeatContent); assert(clip->contentDurationBeats==2);
         }
         // Stretch scales the clip as it plays (its repeat setting kept): one cycle, slower.
         if(tool==2) { assert(clip->repeatContent); assert(clip->contentDurationBeats==4); assert(clip->contentStretch>1);

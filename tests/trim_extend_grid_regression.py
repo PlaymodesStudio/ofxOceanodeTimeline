@@ -31,7 +31,7 @@ int main() {
             }
         }
     }
-    clip->repeatContent = false; // a one-shot (a repeating clip keeps its repeats under Trim)
+    clip->repeatContent = true; // as new clips are: set to repeat, showing one pass (no repeats for Trim to keep)
     assert(model.resizeClipEnd(t, c, 8, ofxOceanodeTimelineEndEdit::Trim));
     clip = model.getClip(t, c);
     assert(!clip->repeatContent);

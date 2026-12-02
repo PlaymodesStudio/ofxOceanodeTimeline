@@ -401,7 +401,10 @@ clip first so a refusal changes nothing.
 
 `resizeClipEnd` is the canonical Repeat / Trim / Stretch operation for numeric
 length edits and edge drags (`resizeClipStart` is its mirror for the start).
-Trim on a repeating clip acts as Repeat: the clip keeps its repeats. Drag
+Trim on a clip that shows repeats (`ofxOceanodeTimelineClipTime::showsRepeats`:
+more than one pass of its content, or content played from an offset) acts as
+Repeat, so the clip keeps them; a clip set to repeat that shows one pass or
+less is trimmed as a one-shot. Drag
 snapshots restore the clip as it was before each application (its source
 mapping and whether it repeats), including group edits, to avoid accumulating
 rounding or stretch changes between frames.

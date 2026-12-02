@@ -1089,6 +1089,11 @@ namespace ofxOceanodeTimelineClipTime {
                        double timelineBeat);
     // contentOffsetBeats kept inside [0, source duration).
     double contentOffset(const ofxOceanodeTimelineClip& clip);
+    // Whether the clip shows repeats of its content: it is set to repeat and
+    // plays more than one pass of it, or plays it turned (from an offset).
+    // These are what the Edge tool's Trim keeps. (New clips are set to
+    // repeat; one that shows a single pass or less has no repeats to keep.)
+    bool showsRepeats(const ofxOceanodeTimelineClip& clip);
 }
 
 // Where a sequence's beats sit on the main timeline: sequence beat b plays at
@@ -2881,8 +2886,10 @@ public:
     //  Trim: what the clip plays stays where it is on the timeline. Moving
     //   the start in hides content (kept: hiddenStart, or a Wave clip's
     //   file); moving it out shows it again, then adds empty time (a Wave
-    //   clip stops at the start of its file). A repeating clip keeps its
-    //   repeats, at either edge: Trim then acts as Repeat does.
+    //   clip stops at the start of its file). A clip that shows repeats
+    //   (ofxOceanodeTimelineClipTime::showsRepeats) keeps them, at either
+    //   edge: Trim then acts as Repeat does. One set to repeat that shows a
+    //   single pass or less becomes a one-shot of what it shows.
     //  Repeat: turns repeats on and adds or removes them at the start (the
     //   content already playing stays where it is: contentOffsetBeats).
     //  Stretch: stretchClipStart.

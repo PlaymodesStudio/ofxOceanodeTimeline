@@ -225,10 +225,13 @@ Every edit is undone by dragging the edge back: none of them removes content.
   content hidden at the start is kept with the clip (`hiddenStart` in the
   preset) and is neither played nor shown until the start is trimmed back
   out. A Wave clip's file is never cut: trimming moves the slice of it the
-  clip plays. A repeating clip keeps its repeats: on one, Trim does what
+  clip plays. A clip that shows repeats (it plays its content more than
+  once through, or from partway in) keeps them: on one, Trim does what
   Repeat does and shows more or fewer of them, at either edge (a looping
-  Wave clip too). To trim its content, turn Repeat off in the clip's
-  settings first.
+  Wave clip too). A clip that shows a single pass of its content or less has
+  no repeats to keep, even with Repeat ticked as new clips have it: Trim
+  hides and shows its content, then adds empty time, and leaves it a
+  one-shot.
 - **Repeat** loops the clip's content at its current stretch. On a Wave clip
   it loops the slice the clip plays, each pass drawn with a line where it
   ends; the audio backend needs the Wave Track SynthDefs that loop (compile

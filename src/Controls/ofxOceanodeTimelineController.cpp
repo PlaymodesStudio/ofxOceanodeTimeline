@@ -1225,7 +1225,7 @@ ofxOceanodeTimelineController::ClipDragMode ofxOceanodeTimelineController::leftE
 // How far left a drag of a clip's start can take it: beat 0, or for a Wave
 // clip's Trim where its file starts (a Trim shows no more than there is).
 static double clipStartLowestBeat(const ofxOceanodeTimelineTrack* track, const ofxOceanodeTimelineClip& clip, bool repeat) {
-    if(repeat || track == nullptr || !track->isWaveTrack || clip.repeatContent) return 0.0;
+    if(repeat || track == nullptr || !track->isWaveTrack || ofxOceanodeTimelineClipTime::showsRepeats(clip)) return 0.0;
     double before = clip.waveSourceStartBeat;
     if(clip.waveReverse) {
         if(!(clip.waveFileDurationBeats > 0.0)) return 0.0;
@@ -1236,7 +1236,7 @@ static double clipStartLowestBeat(const ofxOceanodeTimelineTrack* track, const o
 
 ofxOceanodeTimelineController::ClipDragMode ofxOceanodeTimelineController::edgeDragShownFor(ClipDragMode mode,
                                                                                             const ofxOceanodeTimelineClip* clip) {
-    if(clip == nullptr || !clip->repeatContent) return mode;
+    if(clip == nullptr || !ofxOceanodeTimelineClipTime::showsRepeats(*clip)) return mode;
     return mode == ClipDragMode::Resize ? ClipDragMode::Repeat
          : mode == ClipDragMode::TrimStart ? ClipDragMode::RepeatStart : mode;
 }
@@ -2412,7 +2412,7 @@ void ofxOceanodeTimelineController::draw() {
         if(ImGui::IsItemHovered())
             ImGui::SetTooltip("Edge tool: what dragging either edge of a clip does, on every kind of track (audio too).\n"
                               "  Trim: hides or shows content at that edge, at the same speed. Nothing is lost.\n"
-                              "    (A repeating clip keeps its repeats: Trim shows more or fewer of them.)\n"
+                              "    (A clip that shows repeats keeps them: Trim shows more or fewer of them.)\n"
                               "  Repeat: loops the content, adding or removing repeats at that edge.\n"
                               "  Stretch: fits the content into the new length (audio changes speed).\n"
                               "The other two stay on the keys: Shift+drag: %s; Cmd/Ctrl+drag: %s.\n"

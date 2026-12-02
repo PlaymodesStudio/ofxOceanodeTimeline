@@ -9,8 +9,9 @@ exactly; out past it adds empty time. A note the trim cuts through is one note
 again afterwards. Repeat of the start turns repeats on and keeps what was
 playing where it is. A Wave clip's Trim moves the slice of the file it plays
 (both edges, as far as the file goes, at the same speed), Repeat loops that
-slice and Stretch changes its speed. A repeating clip keeps its repeats under
-Trim (a looping Wave clip too): it shows more or fewer of them.
+slice and Stretch changes its speed. A clip that shows repeats keeps them under
+Trim (a looping Wave clip too): it shows more or fewer of them. One set to
+repeat that shows a single pass has none to keep: Trim adds empty time.
 """
 import clip_mute_regression as fixture
 
@@ -116,17 +117,25 @@ int main() {
         // (The repeat before plays what the clip plays one cycle later.)
         for(size_t i = 0; i < beats.size(); ++i)
             if(beats[i] - 4.0 >= 1.5 && beats[i] - 4.0 < 3.9) assert(std::abs(sample(beats[i] - 4.0) - before[i]) <= 0.01f);
-        // Trim keeps a repeating clip's repeats: it takes them off and adds
-        // them as Repeat does, at either edge.
+        // Trim keeps the repeats of a clip that shows them: it adds them and
+        // takes them off as Repeat does, at either edge.
+        assert(ofxOceanodeTimelineClipTime::showsRepeats(*model.getClip(t, c)));
+        assert(model.resizeClipEnd(t, c, 9, Trim));
+        assert(model.getClip(t, c)->repeatContent);
+        near(model.getClip(t, c)->durationBeats, 9); near(model.getClip(t, c)->contentDurationBeats, 4);
+        same(4, "repeats added at the end");
+        assert(model.resizeClipEnd(t, c, 6.5, Trim));
         assert(model.resizeClipStart(t, c, 4, Trim));
         assert(model.getClip(t, c)->repeatContent);
         near(model.getClip(t, c)->startBeat, 4); near(model.getClip(t, c)->durationBeats, 4);
         near(ofxOceanodeTimelineClipTime::contentOffset(*model.getClip(t, c)), 0);
         same(4, "repeats taken off again");
-        assert(model.resizeClipEnd(t, c, 9, Trim));
-        assert(model.getClip(t, c)->repeatContent);
-        near(model.getClip(t, c)->durationBeats, 9); near(model.getClip(t, c)->contentDurationBeats, 4);
-        same(4, "repeats added at the end");
+        // One pass left: no repeats to keep, so Trim adds empty time (a one-shot).
+        assert(!ofxOceanodeTimelineClipTime::showsRepeats(*model.getClip(t, c)));
+        assert(model.resizeClipEnd(t, c, 6, Trim));
+        assert(!model.getClip(t, c)->repeatContent);
+        near(model.getClip(t, c)->durationBeats, 6); near(model.getClip(t, c)->contentDurationBeats, 6);
+        same(4, "empty time after one pass");
         model.removeTrack(t);
     }
 
