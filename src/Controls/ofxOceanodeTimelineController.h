@@ -297,6 +297,11 @@ private:
     // its start restores it each frame and reverses it from there.
     ofxOceanodeTimelineClip dragInitialClip;
     float dragTimelineOriginX = 0.0f;
+    // A clip drag near a side of the view scrolls it that way.
+    // dragScrollCarry: the part of a pixel still to scroll. dragScrollXSeen:
+    // the view's scroll on the last frame, so a drag's origin follows it.
+    float dragScrollCarry = 0.0f;
+    float dragScrollXSeen = 0.0f;
     // A press only becomes a drag once the mouse has moved: a plain click
     // (or the double-click that opens the editor) must not change the clip.
     float clipDragStartMouseX = 0.0f;

@@ -243,6 +243,13 @@ On a Macro Morphing Track the start of a clip grows and shrinks by repeats
 within the track's overlap rules, whatever the tool. A macro clip's start
 moves through its macro's timeline with Trim as with Repeat.
 
+A drag that reaches a side of the timeline area scrolls the view that way, so
+an edge (or a clip being moved) can go past what is shown without zooming out
+first. It starts about 48 pixels inside the border, slowly, and gets faster
+towards the border and past it. It only scrolls once the mouse has moved that
+way from where it pressed, so a handle grabbed next to a border and dragged
+inwards scrolls nothing. Following the playhead waits while the drag scrolls.
+
 The tool is chosen per timeline window and saved with the window in the
 preset (`rightEdgeTool` in its `"windows"` entry); a new window, and a preset
 saved before the tool was saved, start on Trim.

@@ -2793,11 +2793,41 @@ void ofxOceanodeTimelineController::draw() {
     const float maxTimelineScrollX = std::max(0.0f, timelineWidth - visibleWidth);
     auto beatOffset = [&](double beat) { return beatToPixels(timeline, beat, transportState.bpm); };
     auto beatAtOffset = [&](float pixels) { return pixelsToBeat(timeline, pixels, transportState.bpm, endBeat); };
+    // A clip drag (an edge with any tool, or the clip itself) near a side of
+    // the view scrolls it that way, so the drag can go on past what is shown:
+    // slowly just inside the border, faster towards it and beyond it. Only
+    // once the mouse has gone that way from where it pressed: a handle
+    // grabbed next to a border and dragged inwards scrolls nothing.
+    const bool clipDragHeld = ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+        ((clipDragMode != ClipDragMode::None && clipDragCommitted) ||
+         (innerDrag.mode != ClipDragMode::None && innerDrag.committed));
+    float dragScrollStep = 0.0f;
+    if(clipDragHeld) {
+        const float zone = std::min(48.0f, visibleWidth * 0.2f);
+        const float viewLeft = timelineAreaMin.x + kLabelWidth, viewRight = viewLeft + visibleWidth;
+        const float mouseX = ImGui::GetIO().MousePos.x;
+        const float pressX = clipDragMode != ClipDragMode::None ? clipDragStartMouseX : innerDrag.pressX;
+        // How far into a border's zone: 0 where it starts, 1 on the border,
+        // up to 2 past it.
+        float depth = 0.0f, direction = 0.0f;
+        if(mouseX > viewRight - zone && mouseX > pressX) { depth = (mouseX - (viewRight - zone)) / zone; direction = 1.0f; }
+        else if(mouseX < viewLeft + zone && mouseX < pressX) { depth = ((viewLeft + zone) - mouseX) / zone; direction = -1.0f; }
+        if(direction != 0.0f) {
+            depth = std::min(depth, 2.0f);
+            // Pixels per second, in whole pixels a frame (so text stays sharp).
+            const float speed = 40.0f + 560.0f * depth * depth;
+            dragScrollCarry += direction * speed * std::min(ImGui::GetIO().DeltaTime, 0.1f);
+            dragScrollStep = std::trunc(dragScrollCarry);
+            dragScrollCarry -= dragScrollStep;
+        } else dragScrollCarry = 0.0f;
+    } else dragScrollCarry = 0.0f;
     // Follow playhead: it runs to the view's centre, then stays there while
     // the clips scroll under it, frame by frame (whole pixels, so text stays
     // sharp). Out of view (a seek, a loop wrap), it is brought to the centre.
-    // Give a manual zoom time to settle first.
-    if(followPlayhead && transportState.isPlaying && transportState.beatPosition > kHiddenPlayheadBeat + 1.0 &&
+    // Give a manual zoom time to settle first. (A drag's scroll comes first:
+    // following the playhead waits for it.)
+    if(dragScrollStep != 0.0f) timelineScrollX += dragScrollStep;
+    else if(followPlayhead && transportState.isPlaying && transportState.beatPosition > kHiddenPlayheadBeat + 1.0 &&
        !zoomedThisFrame && ImGui::GetTime() >= zoomAnchorUntil) {
         const float playheadX = beatOffset(transportState.beatPosition);
         const float center = visibleWidth * 0.5f;
@@ -2805,6 +2835,14 @@ void ofxOceanodeTimelineController::draw() {
             timelineScrollX = std::round(playheadX - center);
     }
     timelineScrollX = ofClamp(timelineScrollX, 0.0f, maxTimelineScrollX);
+    // A drag reads the mouse against where beat 0 was on screen: that moves
+    // with the view, whatever scrolled it (this, the wheel, the scrollbar).
+    if(clipDragHeld) {
+        const float scrolled = timelineScrollX - dragScrollXSeen;
+        dragTimelineOriginX -= scrolled;
+        innerDrag.originX -= scrolled;
+    }
+    dragScrollXSeen = timelineScrollX;
     auto drawZoomAnchor = [&]() {
         if(ImGui::GetTime() >= zoomAnchorUntil) return;
         const float x = ImGui::GetWindowPos().x + zoomAnchorViewportX;
