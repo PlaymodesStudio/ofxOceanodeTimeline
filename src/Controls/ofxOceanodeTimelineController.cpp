@@ -8903,6 +8903,15 @@ void ofxOceanodeTimelineController::draw() {
         ImGui::InvisibleButton("##editLockedArea", ImVec2(std::max(1.0f, area.GetWidth()), std::max(1.0f, area.GetHeight())),
                                ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
         if(ImGui::IsItemActive()) ImGui::SetTooltip("Locked: unlock with the padlock in the toolbar to edit.");
+        // Washed out, so it reads as locked at a glance: one translucent
+        // rectangle, in a window of its own begun last so it also lies over
+        // the editors' panels (windows of their own, drawn after this one's list).
+        ImGui::SetCursorScreenPos(area.Min);
+        if(ImGui::BeginChild("##editLockedWash", area.GetSize(), false,
+                             ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing))
+            ImGui::GetWindowDrawList()->AddRectFilled(area.Min, area.Max, IM_COL32(26, 27, 31, 125));
+        ImGui::EndChild();
         ImGui::SetCursorPos(cursor);
     }
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
