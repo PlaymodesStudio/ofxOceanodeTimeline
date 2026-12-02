@@ -4102,6 +4102,28 @@ bool ofxOceanodeTimelineManager::removeClip(ofxOceanodeTimelineSequence& sequenc
     return removed;
 }
 
+bool ofxOceanodeTimelineManager::moveClipToTrack(ofxOceanodeTimelineSequence& sequence, const std::string& srcTrackId,
+                                                 const std::string& clipId, const std::string& dstTrackId) {
+    const std::string from = srcTrackId, id = clipId, to = dstTrackId; // callers may pass ids that move
+    auto* src = getTrack(sequence, from);
+    auto* dst = getTrack(sequence, to);
+    if(src == nullptr || dst == nullptr || src == dst || !src->isWaveTrack || !dst->isWaveTrack) return false;
+    const auto found = std::find_if(src->clips.begin(), src->clips.end(), [&](const auto& clip) { return clip.id == id; });
+    if(found == src->clips.end()) return false;
+    // Its voice is keyed by the track it plays on: the next evaluation starts it on the new one.
+    if(auto* engine = enginePlaying(sequence)) engine->releaseWaveClipIfNeeded(from, id);
+    ofxOceanodeTimelineClip clip = std::move(*found);
+    src->clips.erase(found);
+    clip.name = ofxOceanodeTimelineSequence::makeUniqueClipName(*dst, clip.name);
+    dst->clips.push_back(std::move(clip));
+    for(auto& group : sequence.clipGroups)
+        for(auto& member : group.members)
+            if(member.first == from && member.second == id) member.first = to;
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return true;
+}
+
 void ofxOceanodeTimelineManager::removeClipFromGroups(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId) {
     for(auto& group : sequence.clipGroups) {
         group.members.erase(std::remove_if(group.members.begin(), group.members.end(), [&](const auto& member) {
@@ -8075,6 +8097,10 @@ bool ofxOceanodeTimelineManager::extendClipStart(const std::string& trackId, con
 
 bool ofxOceanodeTimelineManager::renameClip(const std::string& trackId, const std::string& clipId, const std::string& requestedName) {
     return renameClip(editSequence(), trackId, clipId, requestedName);
+}
+
+bool ofxOceanodeTimelineManager::moveClipToTrack(const std::string& srcTrackId, const std::string& clipId, const std::string& dstTrackId) {
+    return moveClipToTrack(editSequence(), srcTrackId, clipId, dstTrackId);
 }
 
 bool ofxOceanodeTimelineManager::removeClip(const std::string& trackId, const std::string& clipId) {

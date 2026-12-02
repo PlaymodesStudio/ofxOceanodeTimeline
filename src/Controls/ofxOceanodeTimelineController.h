@@ -92,9 +92,23 @@ private:
     float fileDropOriginX = 0.0f;
     double fileDropEndBeat = 0.0;
     float fileDropBpm = 120.0f;
+    // Where files dragged to (x, y) go: onto the Wave track under them, or
+    // onto new Wave tracks, one per file, right under the track at or above
+    // the mouse. The outline draws it each frame and the drop takes the one
+    // last outlined, so a file lands where its outline was.
+    struct AudioDropTarget {
+        double beat = 0.0;
+        std::string trackId;       // the Wave track under the mouse; empty: new tracks
+        std::string afterTrackId;  // new tracks go under this one (and what is inside it); empty: first
+        float top = 0.0f, height = 0.0f; // the first outline's row
+        int frame = -1;            // the frame it was outlined in
+    };
+    AudioDropTarget audioDropTarget;
+    AudioDropTarget audioDropTargetAt(ofxOceanodeTimelineManager& timeline, float x, float y);
     struct AudioFileDrop {
         std::vector<std::string> files;
         std::string trackId;
+        std::string afterTrackId;
         double beat = 0.0;
     };
     std::vector<AudioFileDrop> pendingAudioDrops;

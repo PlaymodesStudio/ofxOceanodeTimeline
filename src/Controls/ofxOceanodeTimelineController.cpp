@@ -804,30 +804,68 @@ void ofxOceanodeTimelineController::updateNativeAudioDropPreview() {
 #endif
 }
 
-void ofxOceanodeTimelineController::drawAudioDropPreview(ofxOceanodeTimelineManager& timeline) {
-    if(!audioDropPreviewActive || !fileDropBounds.inside(audioDropPreviewX, audioDropPreviewY)) return;
-    const double beat = std::max(0.0, snapBeat(pixelsToBeat(timeline,
-        audioDropPreviewX - fileDropOriginX, fileDropBpm, fileDropEndBeat)));
-    float top = audioDropPreviewY;
-    float height = kWaveTrackMinHeight;
-    bool newTrack = true;
+ofxOceanodeTimelineController::AudioDropTarget ofxOceanodeTimelineController::audioDropTargetAt(
+    ofxOceanodeTimelineManager& timeline, float x, float y) {
+    AudioDropTarget target;
+    target.beat = std::max(0.0, snapBeat(pixelsToBeat(timeline, x - fileDropOriginX, fileDropBpm, fileDropEndBeat)));
+    target.top = fileDropBounds.y;
+    target.height = kWaveTrackMinHeight;
+    const auto& sequence = scope(timeline);
+    // The row under the mouse, else the last one above it.
+    const ClipDropRow* above = nullptr;
     for(const auto& row : clipDropRows) {
-        const auto* track = timeline.getTrack(scope(timeline), row.trackId);
-        if(track && track->isWaveTrack && audioDropPreviewY >= row.top && audioDropPreviewY < row.bottom) {
-            top = row.top;
-            height = row.bottom - row.top;
-            newTrack = false;
-            break;
+        const auto* track = timeline.getTrack(sequence, row.trackId);
+        if(track == nullptr) continue;
+        if(track->isWaveTrack && y >= row.top && y < row.bottom) {
+            target.trackId = row.trackId;
+            target.top = row.top;
+            target.height = row.bottom - row.top;
+            return target;
         }
+        if(row.top <= y && (above == nullptr || row.top >= above->top)) above = &row;
     }
-    if(newTrack) top = std::max(fileDropBounds.y, std::min(top, fileDropBounds.getBottom() - height));
+    if(above == nullptr) {
+        // Above every row: new tracks come first.
+        for(const auto& row : clipDropRows) target.top = std::min(target.top, row.top);
+        return target;
+    }
+    // Under that track and everything inside it (a folder's tracks).
+    target.afterTrackId = above->trackId;
+    const auto* track = sequence.findTrack(above->trackId);
+    const size_t first = track != nullptr ? static_cast<size_t>(track - sequence.tracks.data()) : 0;
+    const size_t last = track != nullptr ? sequence.subtreeEnd(first) : 0;
+    target.top = above->bottom;
+    for(const auto& row : clipDropRows)
+        for(size_t i = first; i < last; ++i)
+            if(sequence.tracks[i].id == row.trackId) target.top = std::max(target.top, row.bottom);
+    return target;
+}
+
+void ofxOceanodeTimelineController::drawAudioDropPreview(ofxOceanodeTimelineManager& timeline) {
+    if(!audioDropPreviewActive || !fileDropBounds.inside(audioDropPreviewX, audioDropPreviewY)) {
+        audioDropTarget.frame = -1; // nothing outlined
+        return;
+    }
+    audioDropTarget = audioDropTargetAt(timeline, audioDropPreviewX, audioDropPreviewY);
+    audioDropTarget.frame = ImGui::GetFrameCount();
+    const double beat = audioDropTarget.beat;
+    const bool newTrack = audioDropTarget.trackId.empty();
+    const float height = audioDropTarget.height;
+    float top = audioDropTarget.top;
     auto* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(ImVec2(fileDropBounds.x, fileDropBounds.y),
                     ImVec2(fileDropBounds.getRight(), fileDropBounds.getBottom()), true);
+    if(newTrack) {
+        // The line the new tracks open at; their outlines stay in view under it.
+        const float line = std::max(fileDropBounds.y + 1.0f, std::min(top, fileDropBounds.getBottom() - 1.0f));
+        dl->AddLine(ImVec2(fileDropBounds.x, line), ImVec2(fileDropBounds.getRight(), line), IM_COL32(100, 210, 255, 200), 2.0f);
+        top = std::max(fileDropBounds.y, std::min(top, fileDropBounds.getBottom() - height));
+    }
     const float left = fileDropOriginX + beatToPixels(timeline, beat, fileDropBpm);
     for(const auto& file : audioDropPreviewFiles) {
-        // Match the exact content duration used by createWaveClipFromFile.
-        const double durationBeats = std::max(1.0 / kPPQ, file.durationSeconds * std::max(1.0f, fileDropBpm) / 60.0);
+        // The exact content duration createWaveClipFromFile gives the clip (at the patch's tempo).
+        const double durationBeats = std::max(1.0 / kPPQ, file.durationSeconds *
+            std::max(1.0f, container != nullptr ? container->getTransportState().bpm : fileDropBpm) / 60.0);
         const float right = fileDropOriginX + beatToPixels(timeline, beat + durationBeats, fileDropBpm);
         const ImVec2 min(left, top + 2), max(right, top + height - 2);
         dl->AddRectFilled(min, max, IM_COL32(100, 210, 255, 28), 3.0f);
@@ -844,23 +882,23 @@ void ofxOceanodeTimelineController::drawAudioDropPreview(ofxOceanodeTimelineMana
 
 void ofxOceanodeTimelineController::queueAudioDrop(const std::vector<std::string>& files, float x, float y) {
     audioDropPreviewActive = false;
-    if(container == nullptr || ImGui::GetCurrentContext() == nullptr ||
-       lastTimelineDrawFrame < ImGui::GetFrameCount() - 1 || !fileDropBounds.inside(x, y)) return;
+    if(container == nullptr || ImGui::GetCurrentContext() == nullptr) return;
+    // What was outlined is what is dropped: the position the system reports
+    // with the drop need not be the one the last outline was drawn for. With
+    // no outline just before (no hover feedback on this platform), the drop's own.
+    const bool outlined = audioDropTarget.frame >= ImGui::GetFrameCount() - 1;
+    if(lastTimelineDrawFrame < ImGui::GetFrameCount() - 1 || (!outlined && !fileDropBounds.inside(x, y))) return;
     AudioFileDrop drop;
     for(const auto& path : files) {
         if(ofToLower(ofFilePath::getFileExt(path)) == "wav") drop.files.push_back(path);
     }
     if(drop.files.empty()) return;
     auto& timeline = container->getTimelineManager();
-    drop.beat = std::max(0.0, snapBeat(pixelsToBeat(timeline,
-        x - fileDropOriginX, fileDropBpm, fileDropEndBeat)));
-    for(const auto& row : clipDropRows) {
-        const auto* track = timeline.getTrack(scope(timeline), row.trackId);
-        if(y >= row.top && y < row.bottom && track != nullptr && track->isWaveTrack) {
-            drop.trackId = row.trackId;
-            break;
-        }
-    }
+    const AudioDropTarget target = outlined ? audioDropTarget : audioDropTargetAt(timeline, x, y);
+    audioDropTarget.frame = -1;
+    drop.beat = target.beat;
+    drop.trackId = target.trackId;
+    drop.afterTrackId = target.afterTrackId;
     // Import on the next draw, outside all track/clip iteration.
     pendingAudioDrops.push_back(std::move(drop));
 }
@@ -873,6 +911,17 @@ void ofxOceanodeTimelineController::importDroppedAudio(ofxOceanodeTimelineManage
     if(timeline.isEditLocked()) return;  // locked: files dropped on it are ignored
     timeline.beginTimelineEdit(*shownSequence);
     for(const auto& drop : drops) {
+        // Where the next new track goes: under the track the outline was drawn
+        // under (among its folder's tracks), or first; each file under the last.
+        std::string parentId;
+        size_t index = 0;
+        if(const auto* after = scope(timeline).findTrack(drop.afterTrackId)) {
+            parentId = after->parentId;
+            for(const auto& sibling : scope(timeline).tracks) {
+                if(sibling.parentId == parentId) ++index;
+                if(sibling.id == drop.afterTrackId) break;
+            }
+        }
         for(const auto& path : drop.files) {
             auto trackId = drop.trackId;
             const bool newTrack = trackId.empty();
@@ -881,6 +930,7 @@ void ofxOceanodeTimelineController::importDroppedAudio(ofxOceanodeTimelineManage
                 if(newTrack) timeline.removeTrack(scope(timeline), trackId);
                 continue;
             }
+            if(newTrack) timeline.moveTrack(scope(timeline), trackId, parentId, index++);
             auto* track = timeline.getTrack(scope(timeline), trackId);
             const auto& clip = track->clips.back();
             timeline.renameClip(scope(timeline), trackId, clip.id, ofFilePath::getBaseName(path));
@@ -8704,10 +8754,13 @@ void ofxOceanodeTimelineController::draw() {
         // A duplicate can be dropped straight up or down onto another row,
         // so vertical movement starts that drag too.
         const float dragThreshold = std::max(3.0f, ImGui::GetIO().MouseDragThreshold);
+        // (So does a Wave clip's move: it goes to the Wave track it is dragged onto.)
+        const auto* pressedTrack = timeline.getTrack(scope(timeline), draggingTrackId);
+        const bool verticalDrag = clipDragMode == ClipDragMode::Duplicate ||
+            (clipDragMode == ClipDragMode::Move && pressedTrack != nullptr && pressedTrack->isWaveTrack);
         if(ImGui::IsMouseDown(ImGuiMouseButton_Left) && !clipDragCommitted &&
            (std::abs(ImGui::GetIO().MousePos.x - clipDragStartMouseX) >= dragThreshold ||
-            (clipDragMode == ClipDragMode::Duplicate &&
-             std::abs(ImGui::GetIO().MousePos.y - clipDragStartMouseY) >= dragThreshold))) {
+            (verticalDrag && std::abs(ImGui::GetIO().MousePos.y - clipDragStartMouseY) >= dragThreshold))) {
             clipDragCommitted = true;
         }
         if(clipDragMode == ClipDragMode::Duplicate) {
@@ -8856,8 +8909,42 @@ void ofxOceanodeTimelineController::draw() {
                         return entry.trackId == draggingTrackId && entry.clipId == draggingClipId;
                     });
                 if(clipDragMode == ClipDragMode::Move) {
+                    // A Wave clip also goes to the Wave track under the mouse,
+                    // with the clips dragged along when they all sit on its track
+                    // (clips spread over several tracks only move in time).
+                    const auto* fromTrack = timeline.getTrack(scope(timeline), draggingTrackId);
+                    const ClipDropRow* overRow = nullptr;
+                    for(const auto& row : clipDropRows)
+                        if(ImGui::GetIO().MousePos.y >= row.top && ImGui::GetIO().MousePos.y < row.bottom) { overRow = &row; break; }
+                    const auto* toTrack = overRow != nullptr ? timeline.getTrack(scope(timeline), overRow->trackId) : nullptr;
+                    if(fromTrack != nullptr && fromTrack->isWaveTrack && toTrack != nullptr && toTrack != fromTrack && toTrack->isWaveTrack &&
+                       std::all_of(groupDragSnapshot.begin(), groupDragSnapshot.end(),
+                                   [&](const auto& entry) { return entry.trackId == draggingTrackId; })) {
+                        const std::string from = draggingTrackId, to = overRow->trackId;
+                        std::vector<std::string> moving;
+                        for(const auto& entry : groupDragSnapshot) moving.push_back(entry.clipId);
+                        if(moving.empty()) moving.push_back(draggingClipId);
+                        for(const auto& id : moving) {
+                            if(!timeline.moveClipToTrack(scope(timeline), from, id, to)) continue;
+                            if(selectedClips.erase({from, id}) > 0) selectedClips.insert({to, id});
+                            if(editorState.editorTrackId == from && editorState.editorClipId == id) editorState.editorTrackId = to;
+                        }
+                        for(auto& entry : groupDragSnapshot) entry.trackId = to;
+                        draggingTrackId = to;
+                        dragRowTop = overRow->top;
+                        dragRowBottom = overRow->bottom;
+                        clip = timeline.getClip(scope(timeline), draggingTrackId, draggingClipId); // it moved
+                        // Its name as it was pressed, where that is free: crossing
+                        // a track with a clip of that name leaves no number behind.
+                        if(clip != nullptr && moving.size() == 1) {
+                            clip->name.clear();
+                            clip->name = ofxOceanodeTimelineSequence::makeUniqueClipName(*toTrack, dragInitialClip.name);
+                        }
+                    }
                     const double newStart = snapBeat(mouseBeat - dragOffsetBeats);
-                    if(!groupDragSnapshot.empty() && anchorSnapshot != groupDragSnapshot.end()) {
+                    if(clip == nullptr) {
+                        // (Not on the track it was sent to: nothing to move.)
+                    } else if(!groupDragSnapshot.empty() && anchorSnapshot != groupDragSnapshot.end()) {
                         // Clamp the shared offset once, so the earliest member
                         // stops at beat 0 and the spacing between members holds.
                         double earliest = anchorSnapshot->startBeat;

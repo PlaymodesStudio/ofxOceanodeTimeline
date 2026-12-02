@@ -2776,6 +2776,12 @@ public:
     // repeating content by whole cycles). Moving it later is a plain trim.
     bool extendClipStart(const std::string& trackId, const std::string& clipId, double newStartBeat);
     bool extendClipStart(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId, double newStartBeat);
+    // Moves a Wave clip to another Wave track, as it is: its id, timing,
+    // slice, fades and group stay. Refused between other kinds of track (their
+    // clips' lanes drive their own track's parameters: see duplicateClip).
+    bool moveClipToTrack(const std::string& srcTrackId, const std::string& clipId, const std::string& dstTrackId);
+    bool moveClipToTrack(ofxOceanodeTimelineSequence& sequence, const std::string& srcTrackId, const std::string& clipId,
+                         const std::string& dstTrackId);
     bool removeClip(const std::string& trackId, const std::string& clipId);
     bool removeClip(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId);
     ofxOceanodeTimelineClip* getClip(const std::string& trackId, const std::string& clipId);

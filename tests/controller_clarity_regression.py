@@ -1130,7 +1130,13 @@ int main() {
     const float normalY=(normalRow->top+normalRow->bottom)*0.5f;
     dropAt(dx,normalY,samplePath.string()); frame();
     assert(model.editSequence().tracks.size()==trackCount+1);
-    assert(model.editSequence().tracks.back().isWaveTrack && model.editSequence().tracks.back().clips.size()==1);
+    {
+        // The new Wave track opens right under the track the file was dropped on.
+        const auto& tracks=model.editSequence().tracks;
+        const auto under=std::find_if(tracks.begin(),tracks.end(),[&](const auto& track){return track.id==t;});
+        assert(under!=tracks.end() && under+1!=tracks.end());
+        assert((under+1)->isWaveTrack && (under+1)->clips.size()==1 && (under+1)->parentId==under->parentId);
+    }
     assert(model.undoTimelineEdit()); assert(model.editSequence().tracks.size()==trackCount);
     // Unsupported files, unreadable WAVs, and drops outside the canvas leave
     // no empty tracks or placeholder clips behind.
@@ -1174,6 +1180,60 @@ int main() {
         previewBeat+ui.fileDropBpm/60.0,ui.fileDropBpm);
     assert(std::abs(previewLeft-expectedLeft)<2 && std::abs(previewRight-expectedRight)<2);
     assert(model.toJson()==hoverModel && ui.pendingAudioDrops.empty());
+    // The drop lands where its outline was, whatever position comes with it.
+    ui.queueAudioDrop({samplePath.string()},px+37,ui.fileDropBounds.y+2);
+    assert(ui.pendingAudioDrops.size()==1 && ui.pendingAudioDrops.front().trackId==wt);
+    assert(ui.pendingAudioDrops.front().beat==previewBeat);
+    ui.pendingAudioDrops.clear();
+    {
+        // A Wave clip moves to another Wave track as it is, and to no other kind.
+        const auto wt2=model.createWaveTrack("Other");
+        const auto movedId=model.getTrack(wt)->clips.back().id;
+        const auto count=model.getTrack(wt)->clips.size();
+        assert(model.moveClipToTrack(wt,movedId,wt2));
+        assert(model.getTrack(wt)->clips.size()==count-1 && model.getClip(wt2,movedId)!=nullptr);
+        assert(!model.moveClipToTrack(wt2,movedId,t) && !model.moveClipToTrack(wt2,movedId,wt2));
+        assert(model.moveClipToTrack(wt2,movedId,wt) && model.getTrack(wt)->clips.size()==count);
+        assert(model.removeTrack(wt2));
+        assert(model.toJson()==hoverModel);
+    }
+    {
+        // Dragged onto another Wave track's row, the clip goes there, still
+        // selected, at the beat it is dragged to; one undo brings it back.
+        const auto wt2=model.createWaveTrack("Other");
+        frame();
+        const auto movedId=model.getTrack(wt)->clips.back().id;
+        const double startBefore=model.getClip(wt,movedId)->startBeat;
+        const auto from=std::find_if(ui.clipScreenRects.begin(),ui.clipScreenRects.end(),[&](const auto& r){return r.clipId==movedId;});
+        const auto to=std::find_if(ui.clipDropRows.begin(),ui.clipDropRows.end(),[&](const auto& r){return r.trackId==wt2;});
+        assert(from!=ui.clipScreenRects.end() && to!=ui.clipDropRows.end());
+        const ImVec2 a((from->x1+from->x2)*0.5f,from->y2-6.0f), b(a.x,(to->top+to->bottom)*0.5f);
+        frame(1250,a,false); frame(1250,a,true);
+        for(int i=1;i<=5;++i) frame(1250,ImVec2(a.x,a.y+(b.y-a.y)*i/5.0f),true);
+        assert(ui.draggingTrackId==wt2);
+        frame(1250,b,false); frame();
+        assert(model.getClip(wt,movedId)==nullptr && model.getClip(wt2,movedId)!=nullptr);
+        assert(std::abs(model.getClip(wt2,movedId)->startBeat-startBefore)<1e-9);
+        assert(ui.selectedClips.count({wt2,movedId})==1);
+        assert(model.undoTimelineEdit());
+        assert(model.getClip(wt,movedId)!=nullptr && model.getClip(wt2,movedId)==nullptr);
+        assert(model.redoTimelineEdit());
+        assert(model.getClip(wt,movedId)==nullptr && model.getClip(wt2,movedId)!=nullptr);
+        // Not onto a track of another kind: it stays on a Wave track (the last one crossed).
+        frame();
+        const auto back=std::find_if(ui.clipScreenRects.begin(),ui.clipScreenRects.end(),[&](const auto& r){return r.clipId==movedId;});
+        const auto other=std::find_if(ui.clipDropRows.begin(),ui.clipDropRows.end(),[&](const auto& r){return r.trackId==t;});
+        assert(back!=ui.clipScreenRects.end() && other!=ui.clipDropRows.end());
+        const ImVec2 c((back->x1+back->x2)*0.5f,back->y2-6.0f), d(c.x,(other->top+other->bottom)*0.5f);
+        frame(1250,c,false); frame(1250,c,true);
+        for(int i=1;i<=5;++i) frame(1250,ImVec2(c.x,c.y+(d.y-c.y)*i/5.0f),true);
+        frame(1250,d,false); frame();
+        assert(model.getClip(t,movedId)==nullptr);
+        assert((model.getClip(wt,movedId)!=nullptr)!=(model.getClip(wt2,movedId)!=nullptr));
+        if(model.getClip(wt2,movedId)!=nullptr) assert(model.moveClipToTrack(wt2,movedId,wt));
+        assert(model.removeTrack(wt2));
+        frame();
+    }
     ui.updateAudioDropPreview({"/tmp/missing-timeline-preview.wav"},px,py);
     assert(!ui.audioDropPreviewActive && ui.audioDropPreviewFiles.empty());
     ui.updateAudioDropPreview({samplePath.string()},px,py);
