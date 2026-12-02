@@ -137,6 +137,11 @@ int main() {
     near(clip->contentDurationBeats, 4); near(clip->contentStretch, 2); assert(clip->repeatContent);
     assert(model.undoTimelineEdit()); clip = model.getClip(t, c); near(clip->durationBeats, 8);
     assert(model.redoTimelineEdit()); clip = model.getClip(t, c); near(clip->durationBeats, 16);
+    // Trim keeps a repeating clip's repeats: fewer of them.
+    assert(model.resizeClipEnd(t, c, 6, ofxOceanodeTimelineEndEdit::Trim));
+    near(clip->durationBeats, 6); near(clip->contentDurationBeats, 4); near(clip->contentStretch, 2); assert(clip->repeatContent);
+    // On a one-shot it hides content, at the same speed.
+    clip->durationBeats = 8; clip->repeatContent = false;
     assert(model.resizeClipEnd(t, c, 6, ofxOceanodeTimelineEndEdit::Trim));
     near(clip->contentDurationBeats, 3); near(clip->contentStretch, 2); assert(!clip->repeatContent);
     assert(model.resizeClipEnd(t, c, 12, ofxOceanodeTimelineEndEdit::Stretch));
@@ -168,10 +173,15 @@ int main() {
     const auto wc = model.createClip(wt, "Sample", 0, 4);
     auto* wave = model.getClip(wt, wc);
     wave->contentDurationBeats = 4; wave->waveFileDurationBeats = 4;
-    for(auto operation : {ofxOceanodeTimelineEndEdit::Repeat, ofxOceanodeTimelineEndEdit::Trim, ofxOceanodeTimelineEndEdit::Stretch}) {
-        assert(model.resizeClipEnd(wt, wc, 8, operation));
-        near(wave->contentDurationBeats, 4); near(wave->contentStretch, 2); assert(!wave->repeatContent);
-    }
+    // Audio: Repeat loops the slice, Trim shows no more than the file has,
+    // Stretch changes the speed.
+    assert(model.resizeClipEnd(wt, wc, 8, ofxOceanodeTimelineEndEdit::Repeat));
+    near(wave->durationBeats, 8); near(wave->contentDurationBeats, 4); near(wave->contentStretch, 1); assert(wave->repeatContent);
+    wave->durationBeats = 4; wave->repeatContent = false;
+    assert(model.resizeClipEnd(wt, wc, 8, ofxOceanodeTimelineEndEdit::Trim));
+    near(wave->durationBeats, 4); near(wave->contentDurationBeats, 4); near(wave->contentStretch, 1); assert(!wave->repeatContent);
+    assert(model.resizeClipEnd(wt, wc, 8, ofxOceanodeTimelineEndEdit::Stretch));
+    near(wave->durationBeats, 8); near(wave->contentDurationBeats, 4); near(wave->contentStretch, 2); assert(!wave->repeatContent);
     std::cout << "Clarity regression passed: exact read-only contributions, overlap/ties, blending, clamp, overrides, bypass, missing targets, LFO, repeat/trim/stretch, history and persistence.\n";
 }
 '''

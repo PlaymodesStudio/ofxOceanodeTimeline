@@ -316,12 +316,14 @@ inline std::string combineAutomationValues(const std::vector<std::pair<ofxOceano
     return combined;
 }
 
-// Wave clips are complete, independent audio slices: their whole source range
-// [waveSourceStartBeat, waveSourceStartBeat + contentDurationBeats] is always
-// mapped linearly over the visible clip. The generic repeat/crop model does not
-// apply to them, and contentStretch is only a cached copy of that ratio.
+// Wave clips are independent audio slices of their file: the source range
+// [waveSourceStartBeat, waveSourceStartBeat + contentDurationBeats]. A clip
+// that does not repeat maps that whole range linearly over the visible clip
+// (contentStretch is then only a cached copy of that ratio). One that repeats
+// loops the slice at contentStretch timeline beats per source beat, the first
+// pass starting contentOffsetBeats into it: its length only says how long it
+// loops for.
 inline void normalizeWaveClipMapping(ofxOceanodeTimelineClip& clip) {
-    clip.repeatContent = false;
     clip.durationBeats = std::max(1.0 / 24.0, clip.durationBeats);
     clip.waveSourceStartBeat = std::max(0.0, clip.waveSourceStartBeat);
     if(clip.waveFileDurationBeats > 0.0) {
@@ -333,7 +335,17 @@ inline void normalizeWaveClipMapping(ofxOceanodeTimelineClip& clip) {
         if(clip.contentDurationBeats > available + 1e-6) clip.contentDurationBeats = available;
     }
     clip.contentDurationBeats = std::max(1.0 / 24.0, clip.contentDurationBeats);
-    clip.contentStretch = std::max(1.0 / 1024.0, clip.durationBeats / clip.contentDurationBeats);
+    if(clip.repeatContent) {
+        clip.contentStretch = std::max(1.0 / 1024.0, clip.contentStretch);
+        if(!(clip.contentOffsetBeats > 0.0) || !std::isfinite(clip.contentOffsetBeats)) clip.contentOffsetBeats = 0.0;
+        else {
+            clip.contentOffsetBeats = positiveModulo(clip.contentOffsetBeats, clip.contentDurationBeats);
+            if(clip.contentOffsetBeats >= clip.contentDurationBeats - 1e-9) clip.contentOffsetBeats = 0.0;
+        }
+    } else {
+        clip.contentOffsetBeats = 0.0;
+        clip.contentStretch = std::max(1.0 / 1024.0, clip.durationBeats / clip.contentDurationBeats);
+    }
 }
 
 // Lane solos are scoped to their clip; track solos are scoped to the timeline.

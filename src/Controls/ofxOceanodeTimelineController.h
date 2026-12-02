@@ -184,9 +184,6 @@ private:
                                  const std::string& trackId,
                                  const std::string& clipId,
                                  const std::string& filePath);
-    // Shortens a Wave clip from the left (cuts there and drops the left part).
-    bool trimWaveClipStart(ofxOceanodeTimelineManager& timeline, const std::string& trackId,
-                           const std::string& clipId, double newStartBeat);
     bool splitWaveClipAtPlayhead(ofxOceanodeTimelineManager& timeline,
                                  const std::string& trackId,
                                  const std::string& clipId,
@@ -248,22 +245,26 @@ private:
     // mouse is over (same row, another parameter row, another track). With
     // several clips selected, every one is copied, each onto its own track,
     // all moved by the same beats.
-    enum class ClipDragMode { None, Move, Resize, Stretch, Repeat, TrimStart, StretchStart, Duplicate };
+    // Resize, Repeat and Stretch drag a clip's right edge (Resize is Trim);
+    // TrimStart, RepeatStart and StretchStart are the same three at its left.
+    enum class ClipDragMode { None, Move, Resize, Stretch, Repeat, TrimStart, RepeatStart, StretchStart, Duplicate };
     ClipDragMode clipDragMode = ClipDragMode::None;
-    // The Right edge tool (0 Repeat, 1 Trim, 2 Stretch, as endEditTool) a
-    // drag uses with these keys held: the selected one with neither. Shift
-    // holds Trim and Cmd Stretch, except that the key of the selected tool
-    // holds Repeat instead, so all three are always in reach.
+    // The Edge tool (0 Repeat, 1 Trim, 2 Stretch, as endEditTool) a drag of
+    // either edge uses with these keys held: the selected one with neither.
+    // Shift holds Trim and Cmd Stretch, except that the key of the selected
+    // tool holds Repeat instead, so all three are always in reach.
     int rightEdgeToolWith(bool shift, bool command) const;
     // What dragging a clip's right edge does now (rightEdgeToolWith the keys
-    // held); Wave clips stretch.
-    ClipDragMode rightEdgeDragMode(bool waveTrack) const;
-    // What dragging a clip's left edge does now: StretchStart (the end stays,
-    // the content scales) where the tool and keys held select Stretch,
-    // TrimStart otherwise.
+    // held), on every kind of track.
+    ClipDragMode rightEdgeDragMode() const;
+    // What dragging a clip's left edge does now: the same tool, mirrored
+    // (the end stays where it is).
     ClipDragMode leftEdgeDragMode() const;
     // Shows the cursor of an edge drag (trim, stretch or repeat) at the mouse.
     void showEdgeCursor(ClipDragMode mode) const;
+    // What an edge drag in `mode` does to this clip, for its cursor and hint:
+    // Trim keeps a repeating clip's repeats, so on one it reads as Repeat.
+    static ClipDragMode edgeDragShownFor(ClipDragMode mode, const ofxOceanodeTimelineClip* clip);
     std::string draggingTrackId;
     std::string draggingClipId;
     // Chance knob at a clip's top-right: a vertical drag sets the clip chance.
@@ -313,7 +314,6 @@ private:
     std::vector<ClipDropRow> clipDropRows;
     // Left-edge trim: previewed while dragging, applied on release.
     double trimPreviewBeat = 0.0;
-    bool trimExtends = false; // Shift on the left edge: extendClipStart instead of trimClipStart
     float dragRowTop = 0.0f, dragRowBottom = 0.0f;
     // Screen rows of the clip editor drawn this frame (a click there is not a
     // click on empty timeline space).
@@ -347,6 +347,9 @@ private:
         // Each lane's in and out points: a stretch scales them, so every
         // frame of the drag starts from these.
         std::vector<std::pair<double, double>> laneWindows;
+        // A Wave clip's slice start and loop offset (a Trim moves them).
+        double waveSourceStartBeat = 0.0;
+        double contentOffsetBeats = 0.0;
     };
     std::vector<GroupDragSnapshotEntry> groupDragSnapshot;
     double groupDragAnchorBeat = 0.0;
@@ -677,7 +680,6 @@ private:
         float pressX = 0.0f;
         float rowTop = 0.0f, rowBottom = 0.0f;
         bool committed = false;
-        bool extend = false;          // Shift on the left edge
     };
     InnerClipDrag innerDrag;
     // Right-clicked clip of an unfolded row (its menu is drawn with the row).
@@ -769,10 +771,11 @@ private:
     // ---- View ----
     // Session-only alternate projections of the same clips and routing.
     bool targetsView = false;
-    // Repeat, Trim, Stretch; modifiers override it. Not session-only: a
-    // window's editor takes it from its window's entry before drawing and
-    // gives it back after (TimelineWindow::rightEdgeTool, saved with it).
-    int endEditTool = 0;
+    // The Edge tool: 0 Repeat, 1 Trim, 2 Stretch; modifiers override it. Not
+    // session-only: a window's editor takes it from its window's entry
+    // before drawing and gives it back after (TimelineWindow::rightEdgeTool,
+    // saved with it).
+    int endEditTool = 1;
     bool targetInspectorOpen = false;
     std::string inspectedTargetPath;
     void drawTargetInspector(ofxOceanodeTimelineManager& timeline);

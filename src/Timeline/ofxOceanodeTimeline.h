@@ -157,7 +157,8 @@ enum class ofxOceanodeTimelineTimebase {
     Time
 };
 
-// Explicit right-edge operations, shared by numeric editing and mouse drags.
+// What an edit of a clip's edge does (the Edge tool): resizeClipEnd and
+// resizeClipStart, shared by numeric editing and mouse drags.
 enum class ofxOceanodeTimelineEndEdit { Repeat, Trim, Stretch };
 enum class ofxOceanodeTimelineTargetRole { Lane, Pitch, Gate, Velocity, Duration, Filter, Stutter };
 
@@ -873,8 +874,16 @@ struct ofxOceanodeTimelineClip {
     // Where in its content the clip starts playing, in source beats
     // (0 <= offset < contentDurationBeats): the content plays rotated, from
     // there to its end and on from its start. Automation clips only; Wave
-    // clips keep their file position in waveSourceStartBeat.
+    // clips keep their file position in waveSourceStartBeat, and use this
+    // only while they repeat: where in the slice the first pass starts.
     double contentOffsetBeats = 0.0;
+    // What a Trim of the clip's start hides (resizeClipStart): the content
+    // that was before the clip's start, as a clip of its own -- its lanes
+    // (by id) hold what was cut from this clip's, over [0, its
+    // contentDurationBeats). Never played or drawn; trimming the start back
+    // out joins it to the clip again. Replaced, never edited in place.
+    // (A Wave clip hides nothing here: its file is always whole.)
+    std::shared_ptr<const ofxOceanodeTimelineClip> hiddenStart;
     // A macro clip (on a macro track) plays its macro's timeline through its
     // own timing: content length = one pass of that timeline, stretch = its
     // tempo ratio, offset = which section plays. The macro snapshot recalled
@@ -917,6 +926,10 @@ struct ofxOceanodeTimelineClip {
     // Offset into the full source file, expressed in source beats. A newly
     // loaded clip starts at zero; splitting a clip advances this for the
     // right-hand slice while keeping both clips pointed at the same file.
+    // Trimming an edge moves this and contentDurationBeats (the slice's
+    // length): the file itself is never cut, so a trim can always be undone
+    // by trimming back out. With repeatContent the slice loops, each pass
+    // contentStretch timeline beats per source beat.
     double waveSourceStartBeat = 0.0;
     // Full-file duration in the same source-beat domain as
     // waveSourceStartBeat. Keeping this fixed when BPM changes makes slice
@@ -1525,6 +1538,16 @@ public:
     // ofxOceanodeTimelineClip::waveTimestretch). A backend that cannot
     // ignores it and plays the clip at tape speed.
     virtual void setWaveClipTimestretch(const std::string& trackId, const std::string& clipId, bool timestretch) {}
+    // Called before each updateWaveClip: how a looping clip plays its slice.
+    // playedSourceBeats is the source beats the whole clip plays, every
+    // repeat counted (0: the slice once, as a clip that does not repeat);
+    // loopOffsetBeats is where in the slice the first pass starts. For such
+    // a clip updateWaveClip's clipContentStartBeat runs on through the
+    // repeats, from 0 to playedSourceBeats: the slice position is
+    // (loopOffsetBeats + clipContentStartBeat) modulo contentDurationBeats.
+    // A backend that ignores this plays the slice once.
+    virtual void setWaveClipRepeat(const std::string& trackId, const std::string& clipId,
+                                   double playedSourceBeats, double loopOffsetBeats) {}
     // Called once per frame for every clip on every Wave track. inactive is
     // sent too, which lets a backend stop voices as the playhead leaves a
     // clip without needing a separate begin/end-frame callback.
@@ -1560,6 +1583,10 @@ public:
     }
     void setWaveClipTimestretch(const std::string& trackId, const std::string& clipId, bool timestretch) override {
         for(auto* provider : providers) provider->setWaveClipTimestretch(trackId, clipId, timestretch);
+    }
+    void setWaveClipRepeat(const std::string& trackId, const std::string& clipId,
+                           double playedSourceBeats, double loopOffsetBeats) override {
+        for(auto* provider : providers) provider->setWaveClipRepeat(trackId, clipId, playedSourceBeats, loopOffsetBeats);
     }
     void updateWaveClip(const std::string& trackId, const std::string& clipId,
                         const std::string& filePath, float gain, float trackVolume,
@@ -2476,7 +2503,7 @@ public:
     // edge tool (all saved with it).
     struct TimelineWindow {
         int id = 0; TimelineRef ref; std::string hostLabel; ofxOceanodeTimelineViewState view;
-        ofxOceanodeTimelineEndEdit rightEdgeTool = ofxOceanodeTimelineEndEdit::Repeat;
+        ofxOceanodeTimelineEndEdit rightEdgeTool = ofxOceanodeTimelineEndEdit::Trim;
     };
     const std::vector<TimelineWindow>& getTimelineWindows() const { return timelineWindows; }
     TimelineWindow* findTimelineWindow(int id) {
@@ -2849,6 +2876,21 @@ public:
                        double durationBeats, ofxOceanodeTimelineEndEdit operation);
     bool resizeClipEnd(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                        double durationBeats, ofxOceanodeTimelineEndEdit operation);
+    // The mirror of resizeClipEnd for the clip's start: it moves to
+    // newStartBeat and the end stays, by the same three tools.
+    //  Trim: what the clip plays stays where it is on the timeline. Moving
+    //   the start in hides content (kept: hiddenStart, or a Wave clip's
+    //   file); moving it out shows it again, then adds empty time (a Wave
+    //   clip stops at the start of its file). A repeating clip keeps its
+    //   repeats, at either edge: Trim then acts as Repeat does.
+    //  Repeat: turns repeats on and adds or removes them at the start (the
+    //   content already playing stays where it is: contentOffsetBeats).
+    //  Stretch: stretchClipStart.
+    // Every one of them is undone by moving the start back.
+    bool resizeClipStart(const std::string& trackId, const std::string& clipId,
+                         double newStartBeat, ofxOceanodeTimelineEndEdit operation);
+    bool resizeClipStart(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
+                         double newStartBeat, ofxOceanodeTimelineEndEdit operation);
     // Stretch from the left edge: the clip starts at newStartBeat and keeps
     // its end, its content scaled over the new length (as resizeClipEnd's
     // Stretch does from the right edge).
@@ -2873,7 +2915,7 @@ public:
         return played;
     }
     // Rotates where the clip's content starts (see contentOffsetBeats);
-    // refused for Wave clips.
+    // refused for a Wave clip that does not repeat.
     bool setClipContentOffset(const std::string& trackId, const std::string& clipId, double offsetBeats);
     bool setClipContentOffset(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
                               const std::string& clipId, double offsetBeats);
@@ -3978,6 +4020,13 @@ private:
     // Rewrites the lanes so the content starts where it plays from, and
     // clears contentOffsetBeats: before edits that cut or re-lay content.
     void bakeContentOffset(ofxOceanodeTimelineClip& clip) const;
+    // The first sourceBeats of a one-shot clip's content leave its lanes
+    // for hiddenStart (the clip's content and length shrink by as much; its
+    // start is the caller's), and come back: joinHiddenStart is the exact
+    // inverse while the content at the seam has not been edited, and keeps
+    // both sides when it has.
+    void hideClipStart(ofxOceanodeTimelineClip& clip, double sourceBeats) const;
+    void joinHiddenStart(ofxOceanodeTimelineClip& clip) const;
     // Rewrites a clip's lanes as their time-mirror, so the clip plays what it
     // played backwards (same start, length, repeat and tempo).
     void mirrorClipContent(ofxOceanodeTimelineClip& clip) const;

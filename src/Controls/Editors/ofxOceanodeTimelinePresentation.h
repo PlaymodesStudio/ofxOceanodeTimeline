@@ -57,14 +57,16 @@ inline bool drawClipTiming(ofxOceanodeTimelineManager& timeline, ofxOceanodeTime
     if(ImGui::Checkbox("Mute", &muted))
         changed = timeline.setClipMuted(sequence, track.id, clip.id, muted);
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Mute clip: keeps its content, removes it from playback.");
-    if(!track.isWaveTrack) {
+    {
         ImGui::SameLine();
         bool repeat = clip.repeatContent;
         if(ImGui::Checkbox("Repeat", &repeat)) {
             if(repeat) clip.contentStretch = ofxOceanodeTimelineClipTime::effectiveStretch(clip);
             changed = timeline.setClipContentDuration(sequence, track.id, clip.id, clip.contentDurationBeats, repeat) || changed;
         }
-        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Repeat source: a longer clip loops its source cycle instead of stretching it.");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip(track.isWaveTrack
+            ? "Repeat: a longer clip loops its slice of the file instead of playing it slower."
+            : "Repeat source: a longer clip loops its source cycle instead of stretching it.");
     }
     const float width = ImGui::GetContentRegionAvail().x;
     const int columns = width < 400.0f ? 1 : (tableLayout && width >= 650.0f ? 4 : 2);
@@ -100,8 +102,9 @@ inline bool drawClipTiming(ofxOceanodeTimelineManager& timeline, ofxOceanodeTime
     double length = clip.durationBeats;
     if(ImGui::InputDouble("##length", &length, rows ? 0.0 : view.editIncrement(), 1, "%.3f"))
         changed = timeline.resizeClipEnd(sequence, track.id, clip.id, view.snapBeat(length), operation) || changed;
-    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Timeline length (beats). Uses the right-edge tool: %s. Applies to every lane in this clip.",
-        track.isWaveTrack ? "Stretch (audio playback speed changes)" : endEditName(operation));
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip(track.isWaveTrack
+        ? "Timeline length (beats). Uses the Edge tool: %s. Trim shows more or less of the file, Repeat loops it, Stretch changes its speed."
+        : "Timeline length (beats). Uses the Edge tool: %s. Applies to every lane in this clip.", endEditName(operation));
     field("Source length (beats)", "Source");
     double source = ofxOceanodeTimelineClipTime::sourceDuration(clip);
     ImGui::BeginDisabled(track.isWaveTrack);
@@ -110,7 +113,9 @@ inline bool drawClipTiming(ofxOceanodeTimelineManager& timeline, ofxOceanodeTime
             std::max(1.0 / 24.0, view.snapBeat(source)), clip.repeatContent) || changed;
     ImGui::EndDisabled();
     if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Source length (beats): one source cycle. Notes and points stay in source beats. Hidden data is retained.");
+        ImGui::SetTooltip(track.isWaveTrack
+            ? "Source length (beats): the slice of the file the clip plays. Trim an edge to change it."
+            : "Source length (beats): one source cycle. Notes and points stay in source beats. Hidden data is retained.");
     // Stretch and Tempo are one setting: timeline beats per source beat, or
     // its inverse read as speed. Either keeps the number of repeats.
     auto setStretch = [&](double stretch) {
@@ -119,7 +124,7 @@ inline bool drawClipTiming(ofxOceanodeTimelineManager& timeline, ofxOceanodeTime
         const double duration = clip.durationBeats * stretch / ofxOceanodeTimelineClipTime::effectiveStretch(clip);
         changed = timeline.setClipTiming(sequence, track.id, clip.id, clip.startBeat, duration) || changed;
         clip.contentStretch = stretch;
-        clip.repeatContent = track.isWaveTrack ? false : repeat;
+        clip.repeatContent = repeat;
     };
     field("Stretch (%)", "Stretch");
     double ratio = ofxOceanodeTimelineClipTime::effectiveStretch(clip) * 100.0;
@@ -154,7 +159,9 @@ inline bool drawClipTiming(ofxOceanodeTimelineManager& timeline, ofxOceanodeTime
     if(table) ImGui::EndTable();
     if(!track.isWaveTrack)
         ImGui::TextDisabled("Cycle %.3f beats", ofxOceanodeTimelineClipTime::sourceDuration(clip) * ofxOceanodeTimelineClipTime::effectiveStretch(clip));
-    else ImGui::TextDisabled("Audio: length and stretch change playback speed.");
+    else if(clip.repeatContent)
+        ImGui::TextDisabled("Audio: loops every %.3f beats.", ofxOceanodeTimelineClipTime::sourceDuration(clip) * ofxOceanodeTimelineClipTime::effectiveStretch(clip));
+    else ImGui::TextDisabled("Audio: stretch changes playback speed; trim an edge to change what plays.");
     if(changed) timeline.invalidateSchedule();
     ImGui::PopID();
     return changed;

@@ -3067,6 +3067,8 @@ bool ofxOceanodeTimelineManager::computeClipSplit(const ofxOceanodeTimelineClip&
 
     left = original;
     right = original;
+    // What a Trim hid before the clip's start stays with the part that starts there.
+    right.hiddenStart.reset();
     left.durationBeats = timelineBeat - original.startBeat;
     right.startBeat = timelineBeat;
     right.durationBeats = clipEnd - timelineBeat;
@@ -4330,6 +4332,9 @@ bool ofxOceanodeTimelineManager::reloadWaveform(ofxOceanodeTimelineSequence& seq
             if(std::abs(ratio - 1.0) > 1e-9) {
                 clip->waveSourceStartBeat *= ratio;
                 clip->contentDurationBeats *= ratio;
+                // (A looping clip: each pass stays as long on the timeline.)
+                clip->contentOffsetBeats *= ratio;
+                clip->contentStretch /= ratio;
             }
         }
         clip->waveFileDurationBeats = refreshedBeats;
@@ -5072,6 +5077,452 @@ void stretchClipContent(ofxOceanodeTimelineManager& manager, ofxOceanodeTimeline
 }
 } // namespace
 
+namespace {
+// ---- Hiding and showing a clip's start --------------------------------------
+// A Trim of a clip's start takes the content before the new start out of the
+// clip's lanes and keeps it (ofxOceanodeTimelineClip::hiddenStart). Each
+// helper comes as a pair: hide...Start cuts at source beat `cut` (the lane
+// keeps what follows, moved to start at 0; `head` what was before), and
+// join...Start puts a head `length` beats long back in front. A join undoes
+// its hide exactly while the content at the cut is still as the hide left it.
+
+// A curve: the points before the cut go to the head, with one tension per
+// point (the last is the tension of the segment the cut went through). When
+// the curve had no point on the cut, the lane gets one there (the value the
+// curve had); when it had, the head ends on a copy of it.
+void hideCurveStart(ofxOceanodeTimelineLane& curve, ofxOceanodeTimelineLane& head, double cut) {
+    head.curvePoints.clear();
+    head.curveTensions.clear();
+    auto& points = curve.curvePoints;
+    auto& tensions = curve.curveTensions;
+    if(points.empty() || curve.curveInterpolation == "Value") return;
+    const size_t count = points.size();
+    tensions.resize(count - 1); // one per segment (a missing one is neutral)
+    size_t k = 0;
+    while(k < count && points[k].beat < cut - kEpsilon) ++k;
+    if(k == 0) {
+        for(auto& point : points) point.beat -= cut;
+        return;
+    }
+    const bool pointOnCut = k < count && points[k].beat <= cut + kEpsilon;
+    head.curvePoints.assign(points.begin(), points.begin() + static_cast<std::ptrdiff_t>(k));
+    const size_t headTensions = std::min(k, tensions.size());
+    head.curveTensions.assign(tensions.begin(), tensions.begin() + static_cast<std::ptrdiff_t>(headTensions));
+    head.curveTensions.resize(k);
+    std::vector<ofxOceanodeTimelineCurvePoint> rest;
+    std::vector<ofxOceanodeTimelineCurveTension> restTensions;
+    if(pointOnCut) {
+        head.curvePoints.push_back(points[k]);
+    } else {
+        const float value = ofxOceanodeTimelineCurve::valueAtBeat(points, tensions, curve.curveInterpolation, cut, points.front().value);
+        rest.push_back({cut, value});
+        if(k < count)
+            restTensions.push_back(ofxOceanodeTimelineCurve::fitSegmentShape(points, tensions, curve.curveInterpolation, cut, points[k].beat));
+    }
+    rest.insert(rest.end(), points.begin() + static_cast<std::ptrdiff_t>(k), points.end());
+    restTensions.insert(restTensions.end(), tensions.begin() + static_cast<std::ptrdiff_t>(headTensions), tensions.end());
+    for(auto& point : rest) point.beat -= cut;
+    points = std::move(rest);
+    tensions = std::move(restTensions);
+    tensions.resize(points.empty() ? 0 : points.size() - 1);
+}
+
+void joinCurveStart(ofxOceanodeTimelineLane& curve, const ofxOceanodeTimelineLane& head, double length) {
+    auto& points = curve.curvePoints;
+    auto& tensions = curve.curveTensions;
+    for(auto& point : points) point.beat += length;
+    if(head.curvePoints.empty() || curve.curveInterpolation == "Value") return;
+    tensions.resize(points.empty() ? 0 : points.size() - 1);
+    auto headPoints = head.curvePoints;
+    auto headTensions = head.curveTensions;
+    const bool startsOnCut = !points.empty() && points.front().beat <= length + kEpsilon;
+    if(headPoints.back().beat >= length - kEpsilon) {
+        // The curve had a point on the cut: the head ends on its copy.
+        headTensions.resize(headPoints.size() - 1);
+        if(startsOnCut) headPoints.pop_back();              // the lane still has the point itself
+        else if(!points.empty()) headTensions.push_back({}); // it was moved away: the copy stands in
+    } else {
+        headTensions.resize(headPoints.size());
+        if(startsOnCut) {
+            // The point the cut added goes, when the curve from the head's
+            // last point to the next one still passes through it.
+            std::vector<ofxOceanodeTimelineCurvePoint> span{headPoints.back()};
+            std::vector<ofxOceanodeTimelineCurveTension> spanTension;
+            if(points.size() > 1) {
+                span.push_back(points[1]);
+                spanTension.push_back(headTensions.back());
+            }
+            const float expected = ofxOceanodeTimelineCurve::valueAtBeat(span, spanTension, curve.curveInterpolation, length, span.front().value);
+            if(std::abs(points.front().value - expected) <= 1e-4f) {
+                points.erase(points.begin());
+                if(!tensions.empty()) tensions.erase(tensions.begin());
+            }
+        }
+    }
+    headPoints.insert(headPoints.end(), points.begin(), points.end());
+    headTensions.insert(headTensions.end(), tensions.begin(), tensions.end());
+    points = std::move(headPoints);
+    tensions = std::move(headTensions);
+    tensions.resize(points.empty() ? 0 : points.size() - 1);
+}
+
+// Whether a part left in the lane can be the rest of an event of the head.
+inline bool sameEventKey(const ofxOceanodeTimelinePianoNote& a, const ofxOceanodeTimelinePianoNote& b) { return a.pitch == b.pitch; }
+template<typename Event> bool sameEventKey(const Event&, const Event&) { return true; }
+
+// Events (notes, blocks): the head keeps, as written, those that start
+// before the cut; one that goes on past it leaves that part in the lane.
+template<typename Event>
+void hideEventsStart(std::vector<Event>& events, std::vector<Event>& head, double cut) {
+    head.clear();
+    std::vector<Event> rest;
+    for(const auto& event : events) {
+        if(event.startBeat >= cut - 1e-6) {
+            rest.push_back(event);
+            rest.back().startBeat = std::max(0.0, event.startBeat - cut);
+            continue;
+        }
+        head.push_back(event);
+        const double end = event.startBeat + event.durationBeats;
+        if(end <= cut + 1e-6) continue;
+        Event piece = event;
+        piece.startBeat = 0.0;
+        piece.durationBeats = end - cut;
+        rest.push_back(piece);
+    }
+    events = std::move(rest);
+}
+
+template<typename Event>
+void joinEventsStart(std::vector<Event>& events, const std::vector<Event>& head, double length) {
+    std::vector<Event> joined;
+    std::vector<uint8_t> used(events.size(), 0);
+    for(const auto& original : head) {
+        const double end = original.startBeat + original.durationBeats;
+        if(end <= length + 1e-6) {
+            joined.push_back(original);
+            continue;
+        }
+        // It went on past the cut: with the part left in the lane, when that
+        // is still as the cut left it, it is one event again (the part's own
+        // other values kept); else only its part in the head comes back.
+        size_t match = events.size();
+        for(size_t i = 0; i < events.size() && match == events.size(); ++i)
+            if(!used[i] && std::abs(events[i].startBeat) <= 1e-6 &&
+               std::abs(events[i].durationBeats - (end - length)) <= 1e-6 && sameEventKey(events[i], original)) match = i;
+        if(match < events.size()) {
+            used[match] = 1;
+            Event whole = events[match];
+            whole.startBeat = original.startBeat;
+            whole.durationBeats = original.durationBeats;
+            joined.push_back(whole);
+        } else {
+            Event piece = original;
+            piece.durationBeats = length - original.startBeat;
+            joined.push_back(piece);
+        }
+    }
+    for(size_t i = 0; i < events.size(); ++i) {
+        if(used[i]) continue;
+        joined.push_back(events[i]);
+        joined.back().startBeat += length;
+    }
+    std::stable_sort(joined.begin(), joined.end(), [](const auto& a, const auto& b) { return a.startBeat < b.startBeat; });
+    events = std::move(joined);
+}
+
+// Pattern lanes (Step, Multi Slider, Drum Grid) repeat their pattern inside
+// the content: the pattern turns to start that far into it, as at a cut
+// (cutClipContent), and turns back. A step the turn splits in two is kept
+// whole in the head's steps, to be one step again.
+void hideGridStart(ofxOceanodeTimelineLane& lane, ofxOceanodeTimelineLane& head, double cut) {
+    const double cell = std::max(1.0 / 24.0, lane.beatsPerStep);
+    const double pattern = std::max(cell, lane.stepCount * cell);
+    const double shift = positiveModulo(cut, pattern);
+    head.step.steps.clear();
+    if(!lane.step.steps.empty() && shift > kEpsilon) {
+        const auto steps = lane.step.steps;
+        lane.step.steps.clear();
+        for(const auto& step : steps) {
+            const double duration = step.durationBeats > kEpsilon ? step.durationBeats : cell;
+            const double start = step.startBeat;
+            const double end = start + duration;
+            auto addStep = [&](double s, double d, bool whole) {
+                if(d <= 1e-6) return;
+                auto piece = step;
+                piece.startBeat = s;
+                if(!whole) piece.durationBeats = d; // a whole step keeps "one cell" (0) as is
+                lane.step.steps.push_back(piece);
+            };
+            if(start >= shift - kEpsilon) addStep(start - shift, duration, true);
+            else if(end > shift + kEpsilon) {
+                addStep(0.0, end - shift, false);
+                addStep(start - shift + pattern, shift - start, false);
+                head.step.steps.push_back(step);
+            } else addStep(start - shift + pattern, duration, true);
+        }
+        lane.step.sortSteps();
+    }
+    if(lane.type == ofxOceanodeTimelineLaneType::DrumGrid && cut > kEpsilon) {
+        for(auto& row : lane.drumRows) {
+            const double rowShift = positiveModulo(cut, row.length);
+            for(auto& step : row.steps)
+                if(!ofxOceanodeTimelineDrumGrid::stepHidden(row, step)) step.beat = positiveModulo(step.beat - rowShift, row.length);
+            ofxOceanodeTimelineDrumGrid::normalizeRow(row);
+        }
+    }
+    if(lane.type == ofxOceanodeTimelineLaneType::MultiSlider && !lane.multiSliderValues.empty()) {
+        const int count = static_cast<int>(lane.multiSliderValues.size());
+        const int shiftCells = static_cast<int>(std::llround(shift / cell)) % std::max(1, count);
+        std::rotate(lane.multiSliderValues.begin(), lane.multiSliderValues.begin() + shiftCells, lane.multiSliderValues.end());
+    }
+}
+
+void joinGridStart(ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineLane& head, double length) {
+    const double cell = std::max(1.0 / 24.0, lane.beatsPerStep);
+    const double pattern = std::max(cell, lane.stepCount * cell);
+    const double shift = positiveModulo(length, pattern);
+    auto& steps = lane.step.steps;
+    if(!steps.empty() && shift > kEpsilon) {
+        for(auto& step : steps) {
+            // (The steps the turn had moved to the pattern's end come back to its start.)
+            const bool wrapped = step.startBeat >= pattern - shift - kEpsilon && step.startBeat < pattern - kEpsilon;
+            step.startBeat = std::max(0.0, step.startBeat + shift - (wrapped ? pattern : 0.0));
+        }
+        for(const auto& original : head.step.steps) {
+            const double duration = original.durationBeats > kEpsilon ? original.durationBeats : cell;
+            const double end = original.startBeat + duration;
+            size_t first = steps.size(), second = steps.size();
+            for(size_t i = 0; i < steps.size(); ++i) {
+                if(first == steps.size() && std::abs(steps[i].startBeat - original.startBeat) <= 1e-6 &&
+                   std::abs(steps[i].durationBeats - (shift - original.startBeat)) <= 1e-6) first = i;
+                else if(second == steps.size() && std::abs(steps[i].startBeat - shift) <= 1e-6 &&
+                        std::abs(steps[i].durationBeats - (end - shift)) <= 1e-6) second = i;
+            }
+            if(first == steps.size() || second == steps.size()) continue;
+            steps[first].durationBeats = original.durationBeats;
+            steps.erase(steps.begin() + static_cast<std::ptrdiff_t>(second));
+        }
+        lane.step.sortSteps();
+    }
+    if(lane.type == ofxOceanodeTimelineLaneType::DrumGrid && length > kEpsilon) {
+        for(auto& row : lane.drumRows) {
+            const double rowShift = positiveModulo(length, row.length);
+            for(auto& step : row.steps)
+                if(!ofxOceanodeTimelineDrumGrid::stepHidden(row, step)) step.beat = positiveModulo(step.beat + rowShift, row.length);
+            ofxOceanodeTimelineDrumGrid::normalizeRow(row);
+        }
+    }
+    if(lane.type == ofxOceanodeTimelineLaneType::MultiSlider && !lane.multiSliderValues.empty()) {
+        const int count = static_cast<int>(lane.multiSliderValues.size());
+        const int shiftCells = static_cast<int>(std::llround(shift / cell)) % std::max(1, count);
+        std::rotate(lane.multiSliderValues.begin(), lane.multiSliderValues.end() - shiftCells, lane.multiSliderValues.end());
+    }
+}
+
+// An LFO restarts its phase at the start of its content: the cycles it ran
+// over the hidden part go into (and come back out of) its phase offset.
+void shiftLfoPhase(ofxOceanodeTimelineLane& lane, double cycles, bool forward) {
+    const float phase = static_cast<float>(cycles - std::floor(cycles));
+    auto wrap = [&](float value) { float v = forward ? value + phase : value - phase; return v - std::floor(v); };
+    for(auto& control : lane.lfoControls) {
+        if(control.lfoParameter != "phaseOffset") continue;
+        if(control.curveInterpolation == "Value") control.lfoValue = wrap(control.lfoValue);
+        else for(auto& point : control.curvePoints) point.value = wrap(point.value);
+    }
+}
+
+// ---- A Wave clip's slice ----------------------------------------------------
+// The slice is [waveSourceStartBeat, + contentDurationBeats) of the file. An
+// edge of the clip plays one end of it: the start plays the low end (the high
+// one when the clip is reversed). Moves that end by sourceDelta beats (more
+// than 0 hides sound, less shows it, as far as the file goes). Returns what
+// it moved by.
+double moveWaveSliceEnd(ofxOceanodeTimelineClip& clip, bool clipStart, double sourceDelta) {
+    const double minimum = 1.0 / 24.0;
+    double& sliceStart = clip.waveSourceStartBeat;
+    double& sliceLength = clip.contentDurationBeats;
+    sourceDelta = std::min(sourceDelta, sliceLength - minimum);
+    if(clipStart != clip.waveReverse) {
+        sourceDelta = std::max(sourceDelta, -std::max(0.0, sliceStart));
+        sliceStart += sourceDelta;
+    } else if(clip.waveFileDurationBeats > 0.0) {
+        sourceDelta = std::max(sourceDelta, -std::max(0.0, clip.waveFileDurationBeats - sliceStart - sliceLength));
+    }
+    sliceLength -= sourceDelta;
+    return sourceDelta;
+}
+
+// resizeClipEnd for a Wave clip. source and stretch are the clip's before the
+// edit (its slice length and its timeline beats per source beat). (Trim comes
+// here for a clip that does not loop: one that does keeps its repeats.)
+void resizeWaveClipEnd(ofxOceanodeTimelineClip& clip, double duration, ofxOceanodeTimelineEndEdit operation,
+                       double source, double stretch, double previousDuration) {
+    if(operation == ofxOceanodeTimelineEndEdit::Repeat) {
+        // The slice loops at the speed it plays at now.
+        if(!clip.repeatContent) {
+            clip.contentStretch = stretch;
+            clip.contentOffsetBeats = 0.0;
+            clip.repeatContent = true;
+        }
+        clip.durationBeats = duration;
+    } else if(operation == ofxOceanodeTimelineEndEdit::Trim) {
+        // The speed stays: the end shows more or less of the file.
+        const double moved = moveWaveSliceEnd(clip, false, source - duration / stretch);
+        clip.durationBeats = std::max(1.0 / 24.0, (source - moved) * stretch);
+    } else {
+        // The slice (every repeat of it) over the new length: its speed changes.
+        if(clip.repeatContent) clip.contentStretch = std::max(1.0 / 1024.0, stretch * duration / previousDuration);
+        clip.durationBeats = duration;
+    }
+    normalizeWaveClipMapping(clip);
+}
+} // namespace
+
+void ofxOceanodeTimelineManager::hideClipStart(ofxOceanodeTimelineClip& clip, double sourceBeats) const {
+    const double content = ofxOceanodeTimelineClipTime::sourceDuration(clip);
+    const double cut = std::min(sourceBeats, content - 1.0 / 24.0);
+    if(!(cut > 1e-9)) return;
+    const double stretch = ofxOceanodeTimelineClipTime::effectiveStretch(clip);
+    const double moved = cut * stretch;
+    // The head starts as a copy: each lane keeps its settings and, below,
+    // only the content before the cut.
+    auto head = std::make_shared<ofxOceanodeTimelineClip>(clip);
+    head->hiddenStart.reset();
+    head->startBeat = 0.0;
+    head->contentDurationBeats = cut;
+    head->durationBeats = moved;
+    head->repeatContent = false;
+    head->contentOffsetBeats = 0.0;
+    head->contentStretch = stretch;
+    for(size_t index = 0; index < clip.lanes.size() && index < head->lanes.size(); ++index) {
+        auto& lane = clip.lanes[index];
+        auto& headLane = head->lanes[index];
+        if(lane.type == ofxOceanodeTimelineLaneType::Curve || ofxOceanodeTimelineIsHeldValueLane(lane.type))
+            hideCurveStart(lane, headLane, cut);
+        for(size_t curve = 0; curve < lane.multiCurves.size() && curve < headLane.multiCurves.size(); ++curve)
+            hideCurveStart(lane.multiCurves[curve], headLane.multiCurves[curve], cut);
+        if(!lane.pianoChanceCurve.empty() && !headLane.pianoChanceCurve.empty())
+            hideCurveStart(lane.pianoChanceCurve.front(), headLane.pianoChanceCurve.front(), cut);
+        if(ofxOceanodeTimelineIsLfoLane(lane.type)) {
+            const double cycles = ofxOceanodeTimelineLfo::cyclesAt(lane, cut);
+            for(size_t control = 0; control < lane.lfoControls.size() && control < headLane.lfoControls.size(); ++control)
+                hideCurveStart(lane.lfoControls[control], headLane.lfoControls[control], cut);
+            shiftLfoPhase(lane, cycles, true);
+        }
+        hideEventsStart(lane.pianoNotes, headLane.pianoNotes, cut);
+        for(size_t row = 0; row < lane.multiValueRows.size() && row < headLane.multiValueRows.size(); ++row)
+            hideEventsStart(lane.multiValueRows[row], headLane.multiValueRows[row], cut);
+        for(size_t row = 0; row < lane.multiGateRows.size() && row < headLane.multiGateRows.size(); ++row)
+            hideEventsStart(lane.multiGateRows[row], headLane.multiGateRows[row], cut);
+        hideGridStart(lane, headLane, cut);
+        // In and out points stay where they are on the timeline (the head's
+        // lane keeps them as they were, counted from the old start).
+        if(ofxOceanodeTimelineLaneHasWindow(lane)) {
+            lane.windowInBeats = std::max(0.0, lane.windowInBeats - moved);
+            if(lane.windowOutBeats >= 0.0) lane.windowOutBeats = std::max(0.0, lane.windowOutBeats - moved);
+        }
+    }
+    // A Global Track's keyframes before the cut.
+    if(!clip.globalKeyframes.empty()) {
+        head->globalKeyframes.clear();
+        std::vector<ofxOceanodeTimelineGlobalKeyframe> rest;
+        for(const auto& keyframe : clip.globalKeyframes) {
+            if(keyframe.beat < cut - kEpsilon) {
+                head->globalKeyframes.push_back(keyframe);
+                continue;
+            }
+            rest.push_back(keyframe);
+            rest.back().beat = std::max(0.0, keyframe.beat - cut);
+        }
+        clip.globalKeyframes = std::move(rest);
+    }
+    clip.contentDurationBeats = content - cut;
+    clip.durationBeats = std::max(1.0 / 24.0, clip.durationBeats - moved);
+    clip.contentStretch = stretch;
+    clip.hiddenStart = std::move(head);
+}
+
+void ofxOceanodeTimelineManager::joinHiddenStart(ofxOceanodeTimelineClip& clip) const {
+    const std::shared_ptr<const ofxOceanodeTimelineClip> head = clip.hiddenStart;
+    clip.hiddenStart.reset();
+    if(head == nullptr) return;
+    const double length = head->contentDurationBeats;
+    if(!(length > 1e-9)) return;
+    const double stretch = ofxOceanodeTimelineClipTime::effectiveStretch(clip);
+    const double moved = length * stretch;
+    // A lane made since the hide has no part in the head: its content just
+    // moves on, as when a clip's start is extended with empty time.
+    const ofxOceanodeTimelineLane none{};
+    const std::vector<ofxOceanodeTimelineValueRegion> noValues;
+    const std::vector<ofxOceanodeTimelineGateRegion> noGates;
+    for(auto& lane : clip.lanes) {
+        const auto found = std::find_if(head->lanes.begin(), head->lanes.end(), [&](const auto& other) {
+            return other.id == lane.id && other.type == lane.type;
+        });
+        const bool known = found != head->lanes.end();
+        const ofxOceanodeTimelineLane& headLane = known ? *found : none;
+        auto headCurve = [&](const std::vector<ofxOceanodeTimelineLane>& curves, size_t index) -> const ofxOceanodeTimelineLane& {
+            return index < curves.size() ? curves[index] : none;
+        };
+        if(lane.type == ofxOceanodeTimelineLaneType::Curve || ofxOceanodeTimelineIsHeldValueLane(lane.type))
+            joinCurveStart(lane, headLane, length);
+        for(size_t curve = 0; curve < lane.multiCurves.size(); ++curve)
+            joinCurveStart(lane.multiCurves[curve], headCurve(headLane.multiCurves, curve), length);
+        if(!lane.pianoChanceCurve.empty())
+            joinCurveStart(lane.pianoChanceCurve.front(), headCurve(headLane.pianoChanceCurve, 0), length);
+        if(ofxOceanodeTimelineIsLfoLane(lane.type)) {
+            // Every control but the phase offset first: the cycles run over
+            // the head are read from them.
+            auto headControl = [&](size_t index) -> const ofxOceanodeTimelineLane& {
+                const auto& control = headCurve(headLane.lfoControls, index);
+                return control.lfoParameter == lane.lfoControls[index].lfoParameter ? control : none;
+            };
+            for(size_t control = 0; control < lane.lfoControls.size(); ++control)
+                if(lane.lfoControls[control].lfoParameter != "phaseOffset")
+                    joinCurveStart(lane.lfoControls[control], headControl(control), length);
+            shiftLfoPhase(lane, ofxOceanodeTimelineLfo::cyclesAt(lane, length), false);
+            for(size_t control = 0; control < lane.lfoControls.size(); ++control)
+                if(lane.lfoControls[control].lfoParameter == "phaseOffset")
+                    joinCurveStart(lane.lfoControls[control], headControl(control), length);
+        }
+        joinEventsStart(lane.pianoNotes, headLane.pianoNotes, length);
+        for(size_t row = 0; row < lane.multiValueRows.size(); ++row)
+            joinEventsStart(lane.multiValueRows[row],
+                            row < headLane.multiValueRows.size() ? headLane.multiValueRows[row] : noValues, length);
+        for(size_t row = 0; row < lane.multiGateRows.size(); ++row)
+            joinEventsStart(lane.multiGateRows[row],
+                            row < headLane.multiGateRows.size() ? headLane.multiGateRows[row] : noGates, length);
+        if(known) joinGridStart(lane, headLane, length);
+        // In and out points: as they were before the hide when it is what
+        // set them; else they stay where they are on the timeline.
+        if(known && ofxOceanodeTimelineLaneHasWindow(headLane)) {
+            const double hiddenIn = std::max(0.0, headLane.windowInBeats - moved);
+            lane.windowInBeats = std::abs(lane.windowInBeats - hiddenIn) <= 1e-9 ? headLane.windowInBeats
+                : lane.windowInBeats > 1e-9 ? lane.windowInBeats + moved : lane.windowInBeats;
+            if(lane.windowOutBeats >= 0.0) {
+                const double hiddenOut = headLane.windowOutBeats >= 0.0 ? std::max(0.0, headLane.windowOutBeats - moved) : -1.0;
+                lane.windowOutBeats = std::abs(lane.windowOutBeats - hiddenOut) <= 1e-9 ? headLane.windowOutBeats
+                    : lane.windowOutBeats + moved;
+            }
+        } else if(ofxOceanodeTimelineLaneHasWindow(lane)) {
+            if(lane.windowInBeats > 1e-9) lane.windowInBeats += moved;
+            if(lane.windowOutBeats >= 0.0) lane.windowOutBeats += moved;
+        }
+    }
+    if(!clip.globalKeyframes.empty() || !head->globalKeyframes.empty()) {
+        auto keyframes = head->globalKeyframes;
+        for(const auto& keyframe : clip.globalKeyframes) {
+            keyframes.push_back(keyframe);
+            keyframes.back().beat += length;
+        }
+        clip.globalKeyframes = std::move(keyframes);
+    }
+    clip.contentDurationBeats = ofxOceanodeTimelineClipTime::sourceDuration(clip) + length;
+    clip.durationBeats += moved;
+    clip.contentStretch = stretch;
+}
+
 bool ofxOceanodeTimelineManager::stretchClipStart(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                                                   double newStartBeat) {
     auto* clip = getClip(sequence, trackId, clipId);
@@ -5086,8 +5537,10 @@ bool ofxOceanodeTimelineManager::stretchClipStart(ofxOceanodeTimelineSequence& s
     // (A Macro Morphing Track may hold the clip back for its neighbours.)
     if(!setClipTiming(sequence, trackId, clipId, newStartBeat, end - newStartBeat)) return false;
     const auto* track = getTrack(sequence, trackId);
-    // Audio always stretches its full slice: setClipTiming has done it.
+    // Audio stretches its whole slice (setClipTiming has done it), or every
+    // repeat of a looping one.
     if(track == nullptr || !track->isWaveTrack) stretchClipContent(*this, sequence, trackId, *clip, source, ratio, previousDuration);
+    else if(clip->repeatContent) clip->contentStretch = std::max(1.0 / 1024.0, ratio * clip->durationBeats / previousDuration);
     invalidateEvaluationIndexes();
     invalidateSchedule();
     return true;
@@ -5095,6 +5548,80 @@ bool ofxOceanodeTimelineManager::stretchClipStart(ofxOceanodeTimelineSequence& s
 
 bool ofxOceanodeTimelineManager::stretchClipStart(const std::string& trackId, const std::string& clipId, double newStartBeat) {
     return stretchClipStart(editSequence(), trackId, clipId, newStartBeat);
+}
+
+bool ofxOceanodeTimelineManager::resizeClipStart(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
+                                                 double newStartBeat, ofxOceanodeTimelineEndEdit operation) {
+    if(operation == ofxOceanodeTimelineEndEdit::Stretch) return stretchClipStart(sequence, trackId, clipId, newStartBeat);
+    auto* track = getTrack(sequence, trackId);
+    auto* clip = getClip(sequence, trackId, clipId);
+    if(track == nullptr || clip == nullptr || !std::isfinite(newStartBeat)) return false;
+    // A Macro Morphing Track holds its clips to its overlap rules, and they
+    // have no content of their own: they grow and shrink by repeats.
+    if(track->isMorphTrack) return trimClipStart(sequence, trackId, clipId, newStartBeat);
+    // A macro clip's content is its macro's timeline, which a trim cannot
+    // take out of it: its start moves through that timeline, as with Repeat.
+    // And a repeating clip keeps its repeats: Trim shows more or fewer of them.
+    if(track->isMacroTrack() || clip->repeatContent) operation = ofxOceanodeTimelineEndEdit::Repeat;
+    const double minimum = 1.0 / 24.0;
+    const double end = clip->startBeat + clip->durationBeats;
+    newStartBeat = std::max(0.0, std::min(newStartBeat, end - minimum));
+    if(std::abs(newStartBeat - clip->startBeat) <= 1e-9) return false;
+    const double ratio = ofxOceanodeTimelineClipTime::effectiveStretch(*clip);
+
+    if(operation == ofxOceanodeTimelineEndEdit::Repeat) {
+        // The content keeps playing where it is: the clip starts earlier or
+        // later in its cycle.
+        if(!clip->repeatContent) {
+            clip->contentStretch = ratio;
+            clip->repeatContent = true;
+        }
+        const double source = ofxOceanodeTimelineClipTime::sourceDuration(*clip);
+        double offset = positiveModulo(ofxOceanodeTimelineClipTime::contentOffset(*clip) + (newStartBeat - clip->startBeat) / ratio, source);
+        if(offset >= source - 1e-9) offset = 0.0;
+        clip->contentOffsetBeats = offset;
+        clip->startBeat = newStartBeat;
+        clip->durationBeats = end - newStartBeat;
+        if(track->isWaveTrack) normalizeWaveClipMapping(*clip);
+    } else if(track->isWaveTrack) {
+        // The speed stays: the start shows more or less of the file.
+        const double moved = moveWaveSliceEnd(*clip, true, (newStartBeat - clip->startBeat) / ratio);
+        clip->startBeat = std::max(0.0, clip->startBeat + moved * ratio);
+        clip->durationBeats = std::max(minimum, end - clip->startBeat);
+        normalizeWaveClipMapping(*clip);
+    } else {
+        // (Content turned inside the clip is laid from where it plays first.)
+        bakeContentOffset(*clip);
+        clip->contentStretch = ratio;
+        const double hidden = clip->hiddenStart != nullptr ? std::max(0.0, clip->hiddenStart->contentDurationBeats) : 0.0;
+        // Source beats hidden once the start is where it is asked to be.
+        const double target = hidden + (newStartBeat - clip->startBeat) / ratio;
+        // From the whole content each time: what was hidden comes back, then
+        // what is to be hidden goes.
+        joinHiddenStart(*clip);
+        clip->startBeat = std::max(0.0, end - clip->durationBeats);
+        if(target > 1e-9) {
+            hideClipStart(*clip, target);
+            clip->startBeat = std::max(0.0, end - clip->durationBeats);
+        } else if(target < -1e-9) {
+            // Out past everything hidden: empty time (whole cells of a grid lane).
+            extendClipStart(sequence, trackId, clipId, newStartBeat);
+            clip = getClip(sequence, trackId, clipId);
+            if(clip == nullptr) return false;
+        }
+    }
+    std::sort(track->clips.begin(), track->clips.end(), [](const auto& a, const auto& b) {
+        if(std::abs(a.startBeat - b.startBeat) > 1e-9) return a.startBeat < b.startBeat;
+        return a.id < b.id;
+    });
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return true;
+}
+
+bool ofxOceanodeTimelineManager::resizeClipStart(const std::string& trackId, const std::string& clipId, double newStartBeat,
+                                                 ofxOceanodeTimelineEndEdit operation) {
+    return resizeClipStart(editSequence(), trackId, clipId, newStartBeat, operation);
 }
 
 bool ofxOceanodeTimelineManager::resizeClipEnd(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
@@ -5105,13 +5632,20 @@ bool ofxOceanodeTimelineManager::resizeClipEnd(ofxOceanodeTimelineSequence& sequ
     const double ratio = ofxOceanodeTimelineClipTime::effectiveStretch(*clip);
     const double previousDuration = std::max(1.0 / 24.0, clip->durationBeats);
     duration = std::max(1.0 / 24.0, duration);
-    if(!setClipTiming(sequence, trackId, clipId, clip->startBeat, duration)) return false;
+    // A repeating clip keeps its repeats: Trim shows more or fewer of them.
+    if(operation == ofxOceanodeTimelineEndEdit::Trim && clip->repeatContent) operation = ofxOceanodeTimelineEndEdit::Repeat;
     const auto* track = getTrack(sequence, trackId);
+    if(track != nullptr && track->isWaveTrack) {
+        // Audio: the slice of the file is what the three tools change.
+        resizeWaveClipEnd(*clip, duration, operation, source, ratio, previousDuration);
+        invalidateEvaluationIndexes();
+        invalidateSchedule();
+        return true;
+    }
+    if(!setClipTiming(sequence, trackId, clipId, clip->startBeat, duration)) return false;
     // (A Macro Morphing Track may have held the end back for the clip's neighbours.)
     if(track != nullptr && track->isMorphTrack) duration = clip->durationBeats;
-    if(track != nullptr && track->isWaveTrack) {
-        // Audio always stretches its full slice, independent of the global tool.
-    } else if(operation == ofxOceanodeTimelineEndEdit::Repeat) {
+    if(operation == ofxOceanodeTimelineEndEdit::Repeat) {
         clip->contentStretch = ratio;
         setClipContentDuration(sequence, trackId, clipId, source, true);
     } else if(operation == ofxOceanodeTimelineEndEdit::Trim) {
@@ -5136,8 +5670,7 @@ bool ofxOceanodeTimelineManager::setClipContentDuration(ofxOceanodeTimelineSeque
     clip->repeatContent = repeatContent;
     const auto* track = getTrack(sequence, trackId);
     if(track != nullptr && track->isWaveTrack) {
-        // Never allow a generic repeat/crop edit to turn a Wave slice back
-        // into a repeating pattern clip.
+        // A Wave clip's content is its slice of the file: kept inside it.
         normalizeWaveClipMapping(*clip);
         return true;
     }
@@ -5155,7 +5688,8 @@ bool ofxOceanodeTimelineManager::setClipContentOffset(ofxOceanodeTimelineSequenc
                                                       const std::string& clipId, double offsetBeats) {
     const auto* track = getTrack(sequence, trackId);
     auto* clip = getClip(sequence, trackId, clipId);
-    if(track == nullptr || clip == nullptr || track->isWaveTrack || !std::isfinite(offsetBeats)) return false;
+    // (A Wave clip has an offset only while it loops: where in its slice.)
+    if(track == nullptr || clip == nullptr || (track->isWaveTrack && !clip->repeatContent) || !std::isfinite(offsetBeats)) return false;
     double offset = positiveModulo(offsetBeats, ofxOceanodeTimelineClipTime::sourceDuration(*clip));
     if(offset >= ofxOceanodeTimelineClipTime::sourceDuration(*clip) - 1e-9) offset = 0.0;
     if(std::abs(offset - clip->contentOffsetBeats) <= 1e-9) return false;
@@ -6180,20 +6714,25 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
                 const std::string waveKey = waveKeyPrefix + track.id;
                 const bool trackAudible = isTrackAudible(track);
                 for(const auto& clip : track.clips) {
-                    // Wave clips always map their complete source linearly over
-                    // the visible clip, independent of repeatContent and of the
-                    // cached contentStretch. Position and rate are derived from
-                    // the same ratio so the synth's audio-rate read head reaches
-                    // the slice end exactly when the playhead reaches the clip end.
+                    // A Wave clip that does not repeat maps its complete slice
+                    // linearly over the visible clip, whatever the cached
+                    // contentStretch says; a looping one plays the slice again
+                    // and again at contentStretch. Position and rate are derived
+                    // from the same ratio so the synth's audio-rate read head
+                    // reaches the end exactly when the playhead reaches the clip end.
                     const double visibleDuration = std::max(1.0 / 24.0, clip.durationBeats);
                     const double sourceDuration = std::max(1.0 / 24.0, clip.contentDurationBeats);
-                    const double sourcePerBeat = sourceDuration / visibleDuration;
+                    const bool looping = clip.repeatContent;
+                    const double sourcePerBeat = looping ? 1.0 / ofxOceanodeTimelineClipTime::stretch(clip)
+                                                         : sourceDuration / visibleDuration;
+                    // Source beats the whole clip plays (every repeat counted).
+                    const double playedDuration = looping ? visibleDuration * sourcePerBeat : sourceDuration;
                     // Read faster where the sequence plays faster (its map's ratio).
                     const double sourcePerTimelineBeat = sourcePerBeat / placement.map.ratio;
                     const double localBeat = beat - clip.startBeat;
                     const bool active = trackAudible && !clip.muted && !isClipChanceSilenced(clip) && localBeat >= -kEpsilon && localBeat < visibleDuration - kEpsilon;
                     const double waveSourceBeat = active
-                        ? ofClamp(localBeat * sourcePerBeat, 0.0, sourceDuration) : 0.0;
+                        ? ofClamp(localBeat * sourcePerBeat, 0.0, playedDuration) : 0.0;
                     const float volume = ofClamp(evaluateWaveClipVolume(track, clip, beat), 0.0f, 4.0f);
                     // wavePlaybackRate is a user multiplier; the stretch ratio is
                     // applied here once and nowhere else.
@@ -6201,6 +6740,8 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
                         static_cast<float>(clip.wavePlaybackRate * sourcePerTimelineBeat),
                         0.01f, 16.0f);
                     waveAudioProvider->setWaveClipTimestretch(waveKey, clip.id, clip.waveTimestretch);
+                    waveAudioProvider->setWaveClipRepeat(waveKey, clip.id, looping ? playedDuration : 0.0,
+                                                         looping ? ofxOceanodeTimelineClipTime::contentOffset(clip) : 0.0);
                     waveAudioProvider->setWaveClipFilter(waveKey, clip.id, std::max(0, std::min(3, track.waveFilterType)),
                         ofxOceanodeTimelineWaveFilter::cutoffHz(ofxOceanodeTimelineWaveFilter::cutoffAt(track, beat)),
                         ofxOceanodeTimelineWaveFilter::resonanceAt(track, beat));

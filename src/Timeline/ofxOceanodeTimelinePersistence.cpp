@@ -67,7 +67,7 @@ void viewFromJson(const ofJson& json, ofxOceanodeTimelineViewState& view) {
     view.trackHeight = ofClamp(json.value("trackHeight", kMinTrackHeight), kMinTrackHeight, kMaxTrackHeight);
 }
 
-// A window's Right edge tool, by name (a file without one: Repeat).
+// A window's Edge tool, by name (a file without one keeps the default, Trim).
 const char* endEditToString(ofxOceanodeTimelineEndEdit tool) {
     switch(tool) {
         case ofxOceanodeTimelineEndEdit::Trim: return "Trim";
@@ -692,6 +692,21 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         clipJson["contentStretch"] = clip.contentStretch;
         clipJson["repeatContent"] = clip.repeatContent;
         if(clip.contentOffsetBeats != 0.0) clipJson["contentOffsetBeats"] = clip.contentOffsetBeats;
+        // A looping Wave clip says so under its own key: files from before
+        // Wave clips could loop may carry a stray repeatContent.
+        if(track.isWaveTrack && clip.repeatContent) clipJson["waveLoop"] = true;
+        // What a Trim of the start hides, through the preset codec itself (a
+        // track holding just that clip), so every lane type stays in sync.
+        if(clip.hiddenStart != nullptr && !track.isWaveTrack) {
+            ofxOceanodeTimelineTrack hidden;
+            hidden.id = "hidden_start";
+            hidden.name = "hidden_start";
+            hidden.isGlobalTrack = track.isGlobalTrack;
+            hidden.clips.push_back(*clip.hiddenStart);
+            hidden.clips.front().hiddenStart.reset();
+            clipJson["hiddenStart"] = trackToJson(hidden);
+            clipJson["hiddenStartBeats"] = clip.hiddenStart->contentDurationBeats;
+        }
         if(clip.macroSnapshot >= 0) clipJson["macroSnapshot"] = clip.macroSnapshot;
         if(clip.reversed) clipJson["reversed"] = true;
         if(track.isMorphTrack) {
@@ -1295,14 +1310,29 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 clip.durationBeats = std::max(1.0 / 24.0, clipJson.value("durationBeats", 4.0));
                 clip.contentDurationBeats = std::max(1.0 / 24.0, clipJson.value("contentDurationBeats", clip.durationBeats));
                 clip.repeatContent = clipJson.value("repeatContent", true);
+                // (A Wave clip loops only when the file says so itself.)
+                if(track.isWaveTrack) clip.repeatContent = clipJson.value("waveLoop", false);
                 clip.muted = clipJson.value("muted", false);
                 clip.chance = ofClamp(clipJson.value("chance", 1.0f), 0.0f, 1.0f);
                 clip.contentStretch = std::max(1.0 / 1024.0,
                     clipJson.value("contentStretch", clip.repeatContent
                         ? 1.0 : clip.durationBeats / clip.contentDurationBeats));
                 // Older files have no offset: their content starts at its start.
-                clip.contentOffsetBeats = track.isWaveTrack ? 0.0 : clipJson.value("contentOffsetBeats", 0.0);
+                clip.contentOffsetBeats = track.isWaveTrack && !clip.repeatContent ? 0.0 : clipJson.value("contentOffsetBeats", 0.0);
                 clip.contentOffsetBeats = ofxOceanodeTimelineClipTime::contentOffset(clip);
+                // What a Trim of the start hid: decoded like a clip file's clip.
+                if(!track.isWaveTrack && clipJson.contains("hiddenStart") && clipJson["hiddenStart"].is_object()) {
+                    ofxOceanodeTimelineSequence decoded;
+                    sequenceContentFromJson(decoded, withoutNulls({{"version", kPresetVersion},
+                                                                   {"tracks", ofJson::array({clipJson["hiddenStart"]})}}));
+                    if(decoded.tracks.size() == 1 && decoded.tracks.front().clips.size() == 1) {
+                        auto hidden = std::make_shared<ofxOceanodeTimelineClip>(std::move(decoded.tracks.front().clips.front()));
+                        // (Its exact length: a clip's own is never read shorter than 1/24.)
+                        hidden->contentDurationBeats = std::max(0.0, clipJson.value("hiddenStartBeats", hidden->contentDurationBeats));
+                        hidden->hiddenStart.reset();
+                        if(hidden->contentDurationBeats > 1e-9) clip.hiddenStart = std::move(hidden);
+                    }
+                }
                 clip.macroSnapshot = clipJson.value("macroSnapshot", -1);
                 clip.reversed = clipJson.value("reversed", false);
                 if(track.isMorphTrack) {
@@ -1694,11 +1724,12 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                       [](const auto& a, const auto& b) { return a.beat < b.beat; });
             track.waveVolumeTensions.resize(track.waveVolumePoints.size() - 1);
         }
-        // Wave clips are independent audio slices, not repeating pattern
-        // clips. Older presets could inherit the generic timeline's repeat
-        // flag after an edge drag, which cropped a slice when its visible
-        // duration was shorter than its source content. Preserve the visible
-        // duration but map the complete source over it instead.
+        // Wave clips are independent audio slices. Older presets could
+        // inherit the generic timeline's repeat flag after an edge drag,
+        // which cropped a slice when its visible duration was shorter than
+        // its source content: only a clip saved as looping ("waveLoop")
+        // repeats. The others keep their visible duration and map the
+        // complete source over it.
         // The stored contentStretch is also recomputed for clips that were
         // already non-repeating: a stale value (e.g. 1.0 saved next to a
         // shorter duration) made the audio rate disagree with the position.

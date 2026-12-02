@@ -784,7 +784,19 @@ int main() {
         clip=model.getClip(t,c);
         assert(clip->durationBeats>4.5);
         if(tool==0) { assert(clip->repeatContent); assert(clip->contentDurationBeats==4); }
-        if(tool==1) { assert(!clip->repeatContent); assert(clip->contentDurationBeats>4.5); }
+        // Trim keeps a repeating clip's repeats; a one-shot shows more content.
+        if(tool==1) {
+            assert(clip->repeatContent); assert(clip->contentDurationBeats==4);
+            clip->durationBeats=4; clip->contentDurationBeats=4; clip->contentStretch=1; clip->repeatContent=false;
+            for(int settle=0; settle<25; ++settle) frame();
+            const auto shot=ui.clipScreenRects.front();
+            const float sx=shot.x2-2, sy=(shot.y1+shot.y2)*0.5f;
+            frame(1250,ImVec2(sx,sy),false); frame(1250,ImVec2(sx,sy),true);
+            frame(1250,ImVec2(sx+70,sy),true); frame(1250,ImVec2(sx+70,sy),false);
+            clip=model.getClip(t,c);
+            assert(clip->durationBeats>4.5);
+            assert(!clip->repeatContent); assert(clip->contentDurationBeats>4.5);
+        }
         // Stretch scales the clip as it plays (its repeat setting kept): one cycle, slower.
         if(tool==2) { assert(clip->repeatContent); assert(clip->contentDurationBeats==4); assert(clip->contentStretch>1);
                       assert(std::abs(clip->contentStretch*4-clip->durationBeats)<1e-6); }
@@ -844,7 +856,7 @@ int main() {
     frame(1250,ImVec2(1100,900),false); frame();
     assert(ImGui::GetCurrentContext()->OpenPopupStack.empty());
     // Cross-track groups keep their source mappings on repeated drag frames;
-    // audio members still stretch their whole slice.
+    // audio members follow the tool like the rest: with Repeat their slice loops.
     auto* grouped=model.getClip(t,c); grouped->durationBeats=4; grouped->contentDurationBeats=4;
     grouped->contentStretch=1; grouped->repeatContent=true;
     auto* audio=model.getClip(wt,wc); audio->startBeat=4; audio->durationBeats=4;
@@ -858,8 +870,9 @@ int main() {
     frame(1250,ImVec2(gx+35,gy),true); frame(1250,ImVec2(gx+70,gy),true);
     frame(1250,ImVec2(gx+70,gy),false);
     assert(model.getClip(t,c)->repeatContent && model.getClip(t,c)->contentDurationBeats==4);
-    assert(model.getClip(wt,wc)->durationBeats>4.5 && !model.getClip(wt,wc)->repeatContent);
-    assert(model.getClip(wt,wc)->contentDurationBeats==4);
+    assert(model.getClip(wt,wc)->durationBeats>4.5 && model.getClip(wt,wc)->repeatContent);
+    assert(model.getClip(wt,wc)->contentDurationBeats==4 && std::abs(model.getClip(wt,wc)->contentStretch-1.0)<1e-9);
+    model.getClip(wt,wc)->repeatContent=false; // a one-shot again, for the tests below
     model.ungroupClip(t,c);
     // Structural edits stay deferred, retaining the selected target.
     ui.editorState.editorTrackId=t; ui.editorState.editorClipId=c; ui.editorState.clipEditorOpen=true;

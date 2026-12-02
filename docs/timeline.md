@@ -202,51 +202,72 @@ Right-click a handle to enter an exact value.
 
 ## Timing tools
 
-The **Right edge** tool also controls edits to **Timeline length** in the
-floating **Clip settings** window and clip context menu. Clip settings
-contains Mute, Repeat (source), Chance, Start, Length (timeline length), Source
-(source length) and Stretch; these settings apply to every lane in the clip.
-All durations are in beats:
+The **Edge tool** selector in the toolbar chooses what dragging either edge
+of a clip does: **Trim**, **Repeat** or **Stretch**. It works the same on
+every kind of track, audio (Wave) tracks included, and the same on both edges,
+mirrored: the edge you drag moves and the opposite edge stays where it is.
+The tool also controls edits to **Timeline length** in the floating **Clip
+settings** window and clip context menu. Clip settings contains Mute, Repeat
+(source), Chance, Start, Length (timeline length), Source (source length) and
+Stretch; these settings apply to every lane in the clip. All durations are in
+beats:
 
-| Tool | Effect |
-| --- | --- |
-| Repeat | Change the visible length, preserving one source cycle and its stretch; enable repeats |
-| Trim | Change the source window at the existing stretch; disable repeats; hidden notes/points remain stored |
-| Stretch | Fit the existing source into a new timeline length; disable repeats |
+| Tool | Dragging an edge in | Dragging it out |
+| --- | --- | --- |
+| Trim | Hides the content at that edge, at the same speed; nothing is lost | Shows the hidden content again, then adds empty time. A Wave clip shows more of its file, up to where the file starts or ends |
+| Repeat | Removes repeats (the last one can be partial) | Turns repeats on and adds them at that edge; what was already playing stays where it is |
+| Stretch | Fits the existing source into the shorter length | Fits it into the longer one (audio plays slower or faster) |
+
+Every edit is undone by dragging the edge back: none of them removes content.
+
+- **Trim** keeps what the clip plays where it is on the timeline. Content
+  hidden at the end stays in the clip's lanes beyond its source length;
+  content hidden at the start is kept with the clip (`hiddenStart` in the
+  preset) and is neither played nor shown until the start is trimmed back
+  out. A Wave clip's file is never cut: trimming moves the slice of it the
+  clip plays. A repeating clip keeps its repeats: on one, Trim does what
+  Repeat does and shows more or fewer of them, at either edge (a looping
+  Wave clip too). To trim its content, turn Repeat off in the clip's
+  settings first.
+- **Repeat** loops the clip's content at its current stretch. On a Wave clip
+  it loops the slice the clip plays, each pass drawn with a line where it
+  ends; the audio backend needs the Wave Track SynthDefs that loop (compile
+  them again if a looping clip plays only once).
+- **Stretch** disables nothing: a repeating clip keeps its repeats, each
+  scaled.
+
+On a Macro Morphing Track the start of a clip grows and shrinks by repeats
+within the track's overlap rules, whatever the tool. A macro clip's start
+moves through its macro's timeline with Trim as with Repeat.
 
 The tool is chosen per timeline window and saved with the window in the
 preset (`rightEdgeTool` in its `"windows"` entry); a new window, and a preset
-saved before, start on Repeat.
+saved before the tool was saved, start on Trim.
 
 Moving either loop handle preserves the red playhead's current position,
 both while playing and while paused. Playback continues towards the edited
 boundary. Moving the end behind the playhead leaves playback beyond that
 boundary until an explicit seek or restart enters the loop again.
 
-A plain drag of a right edge uses the selected tool; the other two stay on
-the modifier keys, so all three are always in reach. Shift-dragging selects
-Trim and Cmd/Ctrl-dragging Stretch, except that the key of the selected tool
-selects Repeat instead (Shift wins when both are held):
+A plain drag of an edge uses the selected tool; the other two stay on the
+modifier keys, so all three are always in reach on both edges. Shift-dragging
+selects Trim and Cmd/Ctrl-dragging Stretch, except that the key of the
+selected tool selects Repeat instead (Shift wins when both are held):
 
-| Right edge tool | Drag | Shift-drag | Cmd/Ctrl-drag |
+| Edge tool | Drag | Shift-drag | Cmd/Ctrl-drag |
 | --- | --- | --- | --- |
 | Repeat | Repeat | Trim | Stretch |
 | Trim | Trim | Repeat | Stretch |
 | Stretch | Stretch | Trim | Repeat |
 
-The selector's tooltip shows what each key does now. Audio always stretches
-the complete source slice, which
-changes playback speed. Cmd/Ctrl-drag on a clip body (copy) retains its
-shortcut.
+The selector's tooltip shows what each key does now. Cmd/Ctrl-drag on a clip
+body (copy) retains its shortcut.
 
-The left edge follows the same tool and keys: where they select Stretch (a
-plain drag with the Stretch tool, Cmd/Ctrl-drag with Repeat or Trim) dragging
-it stretches the clip from the left, its right edge staying where it is;
-dragging on past the right edge flips the clip, as stretching the right edge
-back past the start does. Otherwise the left edge trims, and Shift lets the
-trim extend the clip with empty time. A Wave clip's left edge stretches the
-same way, and trims otherwise. Drag feedback identifies the operation,
-source/timeline lengths and the number of affected clips.
+Stretching an edge on past the opposite one flips the clip: it plays
+backwards over what is left. Drag feedback identifies the operation,
+source/timeline lengths and the number of affected clips. The left edge's
+Trim and Repeat show a preview line while dragging and are applied on
+release.
 
 **Source length** is the length of one source cycle. **Stretch** is timeline
 beats per source beat, displayed as a percentage (200% takes twice as long).
@@ -459,7 +480,7 @@ A parameter can also be bound on several tracks; binding modes control how
 those contributions combine.
 
 Clip source duration and visible duration are independent. Clips can be moved,
-cropped, stretched or repeated without changing lane data. “Consolidate
+cropped, stretched or repeated without losing lane data. “Consolidate
 content” permanently removes source data hidden beyond a cropped right edge.
 
 Bindings persist in the preset's `timeline.json` file. Targets are referenced
@@ -557,9 +578,9 @@ state; the clip being edited or dragged has a light outline. A clip's name
 (here and on a track of the timeline shown) is drawn dark on a light title
 band and light on a dark one, so it reads on any track color.
 
-Clips on these rows are edited in place: drag one to move it, drag its right
-edge to repeat, trim or stretch it (the **Right edge** tool and its modifiers
-apply), drag its left edge to trim or stretch it, and double-click it to open its content
+Clips on these rows are edited in place: drag one to move it, drag either
+edge to repeat, trim or stretch it (the **Edge tool** and its modifiers
+apply), and double-click it to open its content
 editor under its row. The arrow on a track's row does the same, as on a
 track's own pad: it shows the track's lanes under the row (on its first clip
 with lanes) and folds them away again. Any number of rows can show their
@@ -625,7 +646,7 @@ tracks is still done in the timeline itself.
 
 A Wave track's clips show their waveform on its row (and as a thin trace in
 the previews of a folded timeline, a folder and the macro clip itself). They
-are moved, trimmed and stretched there like any clip; a Wave clip's file and
+are moved, trimmed, repeated and stretched there like any clip; a Wave clip's file and
 properties are edited in the macro's own timeline.
 
 A Global Track of the macro's timeline shows its keyframes on its row, with
@@ -951,8 +972,8 @@ keeps that length. A clip whose pass is longer than its timelines keeps it:
 **Fit to its longest timeline** in its right-click menu gives it the current
 pass. The
 placed timeline follows the host beat for beat: a 4-beat timeline fills 4
-host beats; stretch the clip (a Stretch drag of its right edge, Cmd+drag
-unless Stretch is the selected **Right edge** tool, or the Tempo field) to
+host beats; stretch the clip (a Stretch drag of an edge, Cmd+drag
+unless Stretch is the selected **Edge tool**, or the Tempo field) to
 play it slower or faster, and **Restore length** puts it back to
 its natural speed with as many repeats. Its data is shared, so an edit
 reaches every instance, while each instance has its own playhead and rolls
@@ -1014,8 +1035,8 @@ Timeline** finds the parameter in all of them. The **LFO Track** node picks
 a timeline, then one of its tracks.
 
 **Windows.** Each timeline opens in a window of its own, docked with the
-timeline windows already there, with its own zoom, scroll and **Right edge**
-tool (saved with the window). **Open in a new window** (or **Open its timeline in a new window**
+timeline windows already there, with its own zoom, scroll and **Edge
+tool** (saved with the window). **Open in a new window** (or **Open its timeline in a new window**
 from a macro node) opens one more on that timeline; **Edit Timeline** on a
 macro node and **Add to Timeline** bring the window showing the timeline
 forward, or open one. A window can show any other timeline from its own

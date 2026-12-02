@@ -400,9 +400,11 @@ number of clips by folding the pair merge in start order, after checking every
 clip first so a refusal changes nothing.
 
 `resizeClipEnd` is the canonical Repeat / Trim / Stretch operation for numeric
-length edits and edge drags. Drag snapshots restore the original source mapping
-before each application, including group edits, to avoid accumulating rounding
-or stretch changes between frames. Audio always normalizes its full slice.
+length edits and edge drags (`resizeClipStart` is its mirror for the start).
+Trim on a repeating clip acts as Repeat: the clip keeps its repeats. Drag
+snapshots restore the clip as it was before each application (its source
+mapping and whether it repeats), including group edits, to avoid accumulating
+rounding or stretch changes between frames.
 
 The evaluation indexes are rebuilt when `evaluationSignature()` changes: a
 hash of every played sequence (tracks, bindings, lanes, play settings), taken
@@ -634,7 +636,7 @@ each with its view). The main controller (`windowId` 0) reports
 and the Window menu lists none; instead it creates and draws one editor per
 window (`windowId` > 0) from `drawBeforeWindows`, swapping each window's
 `ofxOceanodeTimelineViewState` in while it draws, so zoom and scroll are per
-window and saved with it. The window's Right edge tool (`rightEdgeTool`) is
+window and saved with it. The window's Edge tool (`rightEdgeTool`) is
 kept the same way: copied into its editor's `endEditTool` before it draws and
 back after, and saved in its `"windows"` entry. A new timeline (the New Timeline dialog, drawn from
 `drawPopups`) opens in a new window, brought forward; a request naming a
