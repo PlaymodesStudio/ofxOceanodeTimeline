@@ -2518,34 +2518,13 @@ void ofxOceanodeTimelineController::draw() {
     }
 
     groupSeparator();
-    ImGui::BeginDisabled(editLocked); // the buttons that edit: + Wave, + Markers, Paste
-    // A Wave Track is created together with its first audio clip. Selecting
-    // the file here avoids leaving an empty track behind and makes the
-    // waveform visible immediately after the track is added.
-    if(ImGui::Button("+ Wave")) {
-        waveFileRequest = WaveFileRequest::NewTrack;
-        waveFileRequestBeat = std::max(0.0, transportState.beatPosition);
-    }
+    ImGui::BeginDisabled(editLocked); // the buttons that edit: + Track, Paste
+    // The one place a track is made from, whatever its type. Its menu is
+    // drawn after the toolbar's own style is popped (drawAddTrackMenu).
+    if(ImGui::Button("+ Track")) ImGui::OpenPopup("##addTrackMenu");
     if(ImGui::IsItemHovered())
-        ImGui::SetTooltip("New track with an audio file. Wave tracks play on the timeline's own transport\n"
-                          "(a relative timeline's only while it previews).");
-    {
-        // A Marker Track (one per timeline): the button adds it, or is off once there is one.
-        const bool canAddMarkers = shownSequence != nullptr && ofxOceanodeTimelineManager::markerTrackOf(
-            static_cast<const ofxOceanodeTimelineSequence&>(scope(timeline))) == nullptr;
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!canAddMarkers);
-        if(ImGui::Button("+ Markers")) {
-            const auto trackId = timeline.createMarkerTrack(scope(timeline));
-            if(!trackId.empty()) { selectedClips.clear(); selectedTracks = {trackId}; }
-        }
-        ImGui::EndDisabled();
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", canAddMarkers
-                ? "New Marker Track: markers with a title, a description and the colour of their section,\n"
-                  "numbered in time order from 0. A Timeline node on this timeline gets Go To Marker."
-                : "This timeline already has a Marker Track (one at most).");
-    }
+        ImGui::SetTooltip("New track: wave, timeline, macro morphing, markers, global or folder.\n"
+                          "It goes after the selected track, or last when none is selected.");
     {
         const auto& copiedNow = timeline.trackClipboard();
         if(copiedNow.kind != ofxOceanodeTimelineManager::TrackClipboard::Kind::None && shownSequence != nullptr) {
@@ -2573,6 +2552,8 @@ void ofxOceanodeTimelineController::draw() {
         toolbarDl->AddLine(ImVec2(left, bottom), ImVec2(right, bottom), IM_COL32(0, 0, 0, 200), 1.0f);
         toolbarDl->ChannelsMerge();
     }
+    // (After the toolbar's background, which is sized from its last button.)
+    drawAddTrackMenu(timeline, transportState.beatPosition);
 
     // Stale entries can accumulate in selectedClips if their clip was
     // removed some other way (e.g. loading a different preset) without
@@ -4796,7 +4777,7 @@ void ofxOceanodeTimelineController::draw() {
             }
             if(hoverRect(rowMin, folderPadMax) && !overPadSwatch(pad)) {
                 if(!ImGui::IsAnyItemActive())
-                    ImGui::SetTooltip("Folder: mute, solo and latency apply to everything inside.\nClick the arrow to fold. Drag tracks onto it to file them; drag it to move it.\nDouble-click to rename. Right-click for folder actions.");
+                    ImGui::SetTooltip("Folder: mute, solo and latency apply to everything inside.\nClick the arrow to fold. Drag tracks onto it to file them; drag it to move it.\nDouble-click to rename. Right-click for folder actions. New folders: + Track on the toolbar.");
                 if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     pendingTrackId = track.id;
                     pendingNewTrackDialog = false;
@@ -4884,11 +4865,6 @@ void ofxOceanodeTimelineController::draw() {
                     requestRenamePopup = true;
                 }
                 contextMenuSection("Arrange");
-                if(ImGui::MenuItem("New folder inside")) {
-                    requestNewFolder = true;
-                    newFolderParentId = track.id;
-                    newFolderAroundTrackId.clear();
-                }
                 drawTrackArrangeMenu(timeline, track);
                 if(ImGui::MenuItem("Duplicate folder")) duplicateTrackId = track.id;
                 if(ImGui::MenuItem("Copy folder", "Cmd+C")) copyTracksAt(timeline, track.id);
@@ -5568,11 +5544,6 @@ void ofxOceanodeTimelineController::draw() {
                 ImGui::CloseCurrentPopup();
             }
             contextMenuSection("Arrange");
-            if(ImGui::MenuItem("New folder containing this track")) {
-                requestNewFolder = true;
-                newFolderParentId = track.parentId;
-                newFolderAroundTrackId = track.id;
-            }
             drawTrackArrangeMenu(timeline, track);
             // (A timeline has one Marker Track: it has no copy.)
             if(!track.isMarkerTrack && ImGui::MenuItem("Duplicate track")) {
@@ -8187,6 +8158,7 @@ void ofxOceanodeTimelineController::draw() {
     // Folders and track order (after the track iteration, like the others).
     for(const auto& move : trackMoveRequests) timeline.moveTrack(scope(timeline), move.trackId, move.parentId, move.index);
     trackMoveRequests.clear();
+    // "+ Track" > Folder around the selected track.
     if(requestNewFolder) {
         requestNewFolder = false;
         const auto folderId = timeline.createFolder(scope(timeline), "Folder", newFolderParentId);
@@ -8378,6 +8350,7 @@ void ofxOceanodeTimelineController::draw() {
                 // cancelling used to be the difference between an empty track
                 // and none at all.
                 const auto trackId = timeline.createWaveTrack(scope(timeline));
+                placeNewTrack(timeline, trackId); // after the selected track, as any track from "+ Track"
                 createWaveClipFromFile(timeline, trackId, result.filePath,
                                        requestBeat, timeline.getBeatsPerBar());
             } else if(request == WaveFileRequest::NewClip) {

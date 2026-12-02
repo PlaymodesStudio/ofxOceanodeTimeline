@@ -280,7 +280,6 @@ void ofxOceanodeTimelineController::drawNewTimelinePopup(ofxOceanodeTimelineMana
     if(duplicate) ImGui::TextDisabled("A copy of %s", timeline.timelineName(newTimelineRequest.duplicateOf).c_str());
     else if(newTimelineRequest.parameter != nullptr)
         ImGui::TextDisabled("For %s: its track, clip and lane are asked next", newTimelineRequest.parameter->getName().c_str());
-    else if(newTimelineRequest.globalTrack) ImGui::TextDisabled("With a Global Track");
     const float fieldWidth = 320.0f;
     if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(fieldWidth);
@@ -354,8 +353,6 @@ void ofxOceanodeTimelineController::drawNewTimelinePopup(ofxOceanodeTimelineMana
                         timeline.requestParameterClip({made, std::string(), path,
                                                        ofxOceanodeTimelineManager::ParameterClipRequest::Kind::Clip});
                 }
-            if(newTimelineRequest.globalTrack && !duplicate)
-                if(auto* sequence = timeline.timelineFor(made)) timeline.createGlobalTrack(*sequence);
             // In a window of its own, brought forward: the one it was asked
             // from while that shows no timeline (a canvas's empty state), else a new one.
             const auto* asking = timeline.findTimelineWindow(newTimelineRequest.window);
@@ -559,7 +556,7 @@ void ofxOceanodeTimelineController::drawTimelineActions(ofxOceanodeTimelineManag
             dl->AddLine(ImVec2(left, y), ImVec2(left + lineWidth, y), ink, 1.0f);
         }
     }
-    if(ImGui::IsItemHovered()) ImGui::SetTooltip("New, duplicate, rename, color, playback settings, timebase, sync, delete, place, load a clip, open in a window, render audio");
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("New, duplicate, rename, color, playback settings, timebase, sync, delete, load a clip, open in a window, render audio");
     if(ImGui::BeginPopup("##timelineActionsMenu")) {
         const std::string canvas = rootCanvas(shown.canvas) ? std::string() : shown.canvas;
         // Both through the New Timeline dialog (name, colour, owner), shown in this window.
@@ -707,67 +704,6 @@ void ofxOceanodeTimelineController::drawTimelineActions(ofxOceanodeTimelineManag
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Deletes it with its tracks and closes its windows. Clips placing it elsewhere then play nothing.");
         ImGui::Separator();
-        // Timelines of this canvas or of canvases inside it, never one that plays this one.
-        if(ImGui::BeginMenu("Add a timeline track...", timeline.timelineExists(shown))) {
-            bool any = false;
-            for(const auto& ref : timeline.allTimelines()) {
-                const bool inside = rootCanvas(canvas) || sameRef({ref.canvas, std::string()}, {canvas, std::string()}) ||
-                                    ref.canvas.rfind(canvas + " / ", 0) == 0;
-                if(!inside || sameRef(ref, shown) || timeline.timelineReaches(ref, shown)) continue;
-                any = true;
-                const std::string label = (rootCanvas(ref.canvas) ? std::string() : ref.canvas + " > ") +
-                                          timeline.timelineName(ref) + "##place" + ofxOceanodeTimelineManager::timeSourceId(ref);
-                if(ImGui::MenuItem(label.c_str())) {
-                    auto& host = scope(timeline);
-                    beginHistoryGesture(timeline);
-                    const auto trackId = timeline.createTimelineTrack(host, ref);
-                    if(!trackId.empty()) timeline.createMacroClip(host, trackId, 0.0);
-                    finishHistoryGesture(timeline);
-                }
-            }
-            if(!any) ImGui::TextDisabled("No other timeline can be placed here.");
-            ImGui::EndMenu();
-        }
-        if(ImGui::IsItemHovered())
-            ImGui::SetTooltip("A track whose clips play that timeline: place, repeat, stretch and offset them like any clip.");
-        {
-            // A Macro Morphing Track, empty: its sources are added from its
-            // own menu. A timeline has one at most.
-            const bool exists = timeline.timelineExists(shown);
-            const bool hasOne = exists && timeline.morphTrackOf(static_cast<const ofxOceanodeTimelineSequence&>(scope(timeline))) != nullptr;
-            if(ImGui::MenuItem("Add Macro Morphing Track", nullptr, false, exists && !hasOne)) {
-                auto& host = scope(timeline);
-                beginHistoryGesture(timeline);
-                const auto trackId = timeline.createMorphTrack(host);
-                if(!trackId.empty()) { selectedClips.clear(); selectedTracks = {trackId}; }
-                finishHistoryGesture(timeline);
-            }
-            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("%s", hasOne
-                    ? "This timeline already has a Macro Morphing Track: a timeline holds one at most."
-                    : "A track whose clips each play a macro folder (a source); where two clips overlap,\n"
-                      "one mixes or morphs into the other. Add its sources from the track's menu.");
-        }
-        {
-            // A Marker Track: moments of the timeline, numbered in time
-            // order, that a Timeline node's Go To Marker jumps to. One at most.
-            const bool exists = timeline.timelineExists(shown);
-            const bool hasOne = exists &&
-                ofxOceanodeTimelineManager::markerTrackOf(static_cast<const ofxOceanodeTimelineSequence&>(scope(timeline))) != nullptr;
-            if(ImGui::MenuItem("Add Marker Track", nullptr, false, exists && !hasOne)) {
-                auto& host = scope(timeline);
-                beginHistoryGesture(timeline);
-                const auto trackId = timeline.createMarkerTrack(host);
-                if(!trackId.empty()) { selectedClips.clear(); selectedTracks = {trackId}; }
-                finishHistoryGesture(timeline);
-            }
-            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("%s", hasOne
-                    ? "This timeline already has a Marker Track: a timeline holds one at most."
-                    : "A track of markers: moments with a title, a description and the colour of the\n"
-                      "section they start. Numbered in time order from 0; a Timeline node pointing at\n"
-                      "this timeline gets Go To Marker, which jumps to the marker of that number.");
-        }
         if(ImGui::MenuItem("Load clip...", nullptr, false, timeline.timelineExists(shown))) {
             // At the shown timeline's playhead, on the one selected track if any.
             const auto shownTransport = timeline.transportFor(shown);
@@ -814,6 +750,135 @@ void ofxOceanodeTimelineController::drawTimelineActions(ofxOceanodeTimelineManag
         }
         ImGui::EndPopup();
     }
+}
+
+// The menu of the toolbar's "+ Track": every type of track a timeline holds,
+// and the only place one is made from. The exception is a track that needs a
+// parameter or a node of the patch (automation, piano roll, instrument): the
+// timeline has no picker for those, so they are made from that parameter's
+// or node's menu on the canvas, and listed here greyed out to say so.
+void ofxOceanodeTimelineController::drawAddTrackMenu(ofxOceanodeTimelineManager& timeline, double playheadBeat) {
+    if(!ImGui::BeginPopup("##addTrackMenu")) return;
+    const auto shown = scopeRef();
+    if(shownSequence == nullptr || !timeline.timelineExists(shown)) {
+        ImGui::TextDisabled("No timeline shown.");
+        ImGui::EndPopup();
+        return;
+    }
+    using ofxOceanodeTimelineEditorUi::contextMenuSection;
+    auto& host = scope(timeline);
+    const auto& constHost = static_cast<const ofxOceanodeTimelineSequence&>(host);
+    // A track just made: after the selected one, then the selection itself.
+    auto made = [&](const std::string& trackId) {
+        if(trackId.empty()) return;
+        placeNewTrack(timeline, trackId);
+        selectedClips.clear();
+        selectedTracks = {trackId};
+    };
+    auto tip = [](const char* text) {
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", text);
+    };
+
+    contextMenuSection("New track", false);
+    // A Wave Track is made together with its first audio clip: the file is
+    // chosen first (after the track loop), so cancelling leaves no empty track.
+    if(ImGui::MenuItem("Wave track...")) {
+        waveFileRequest = WaveFileRequest::NewTrack;
+        waveFileRequestBeat = std::max(0.0, playheadBeat);
+    }
+    tip("A track of audio clips, made with a first audio file at the playhead.\n"
+        "Wave tracks play on the timeline's own transport (a relative timeline's only while it previews).");
+    // A track whose clips play another timeline: one of this canvas or of a
+    // canvas inside it, never one that plays this one.
+    if(ImGui::BeginMenu("Timeline track")) {
+        const std::string canvas = rootCanvas(shown.canvas) ? std::string() : shown.canvas;
+        bool any = false;
+        for(const auto& ref : timeline.allTimelines()) {
+            const bool inside = rootCanvas(canvas) || sameRef({ref.canvas, std::string()}, {canvas, std::string()}) ||
+                                ref.canvas.rfind(canvas + " / ", 0) == 0;
+            if(!inside || sameRef(ref, shown) || timeline.timelineReaches(ref, shown)) continue;
+            any = true;
+            const std::string label = (rootCanvas(ref.canvas) ? std::string() : ref.canvas + " > ") +
+                                      timeline.timelineName(ref) + "##place" + ofxOceanodeTimelineManager::timeSourceId(ref);
+            if(ImGui::MenuItem(label.c_str())) {
+                const auto trackId = timeline.createTimelineTrack(host, ref);
+                if(!trackId.empty()) timeline.createMacroClip(host, trackId, 0.0);
+                made(trackId);
+            }
+        }
+        if(!any) ImGui::TextDisabled("No other timeline can be placed here.");
+        ImGui::EndMenu();
+    } else tip("A track whose clips play another timeline (of this canvas, or of a macro in it):\n"
+               "place, repeat, stretch and offset them like any clip. It starts with one clip.");
+    {
+        // Empty: its sources are added from its own menu. One at most.
+        const bool hasOne = timeline.morphTrackOf(constHost) != nullptr;
+        if(ImGui::MenuItem("Macro Morphing track", nullptr, false, !hasOne)) made(timeline.createMorphTrack(host));
+        tip(hasOne ? "This timeline already has a Macro Morphing Track: a timeline holds one at most."
+                   : "A track whose clips each play a macro folder (a source); where two clips overlap,\n"
+                     "one mixes or morphs into the other. Add its sources from the track's menu.");
+    }
+    {
+        // Moments of the timeline, numbered in time order, that a Timeline
+        // node's Go To Marker jumps to. One at most.
+        const bool hasOne = ofxOceanodeTimelineManager::markerTrackOf(constHost) != nullptr;
+        if(ImGui::MenuItem("Marker track", nullptr, false, !hasOne)) made(timeline.createMarkerTrack(host));
+        tip(hasOne ? "This timeline already has a Marker Track: a timeline holds one at most."
+                   : "A track of markers: moments with a title, a description and the colour of the\n"
+                     "section they start. Numbered in time order from 0; a Timeline node pointing at\n"
+                     "this timeline gets Go To Marker, which jumps to the marker of that number.");
+    }
+    {
+        // Keyframes of the whole patch of this timeline's canvas. One at most.
+        const bool hasOne = ofxOceanodeTimelineManager::globalTrackOf(constHost) != nullptr;
+        if(ImGui::MenuItem("Global track", nullptr, false, !hasOne)) made(timeline.createGlobalTrack(host));
+        tip(hasOne ? "This timeline already has a Global Track: a timeline holds one at most."
+                   : "A track holding keyframes of every parameter of this timeline's canvas\n"
+                     "(and the macros in it). Playback interpolates between them.");
+    }
+
+    contextMenuSection("Folder");
+    if(ImGui::MenuItem("Folder")) made(timeline.createFolder(host));
+    tip("An empty folder: drag tracks onto it to file them (or a track's Arrange > Move to folder).\n"
+        "Its mute, solo and latency apply to everything inside.");
+    {
+        // In the one selected track's place, holding it (applied after the track loop).
+        const auto* around = selectedTracks.size() == 1 ? constHost.findTrack(*selectedTracks.begin()) : nullptr;
+        if(ImGui::MenuItem("Folder around the selected track", nullptr, false, around != nullptr)) {
+            requestNewFolder = true;
+            newFolderParentId = around->parentId;
+            newFolderAroundTrackId = around->id;
+        }
+        tip(around != nullptr ? "A folder in the selected track's place, with that track inside it."
+                              : "Select one track first: the folder takes its place, with the track inside it.");
+    }
+
+    contextMenuSection("Made from the canvas");
+    ImGui::MenuItem("Parameter track", nullptr, false, false);
+    tip("A track that drives a parameter is made from that parameter:\n"
+        "right-click it on the canvas and choose Add to Timeline > New Track...");
+    ImGui::MenuItem("Piano Roll or instrument track", nullptr, false, false);
+    tip("Right-click a parameter on the canvas and choose Add to Timeline as Piano Roll...,\n"
+        "or open an instrument node's menu and choose Add to Timeline as Instrument...");
+    ImGui::EndPopup();
+}
+
+void ofxOceanodeTimelineController::placeNewTrack(ofxOceanodeTimelineManager& timeline, const std::string& trackId) {
+    auto& sequence = scope(timeline);
+    // The last selected track, in the rows' order (where Paste puts tracks too).
+    std::string afterId, parentId;
+    for(const auto& track : sequence.tracks)
+        if(track.id != trackId && selectedTracks.count(track.id) > 0) { afterId = track.id; parentId = track.parentId; }
+    if(afterId.empty()) return;
+    // Its place among that track's siblings: after it (after everything
+    // inside it, when it is a folder).
+    size_t index = 0;
+    for(const auto& sibling : sequence.tracks) {
+        if(sibling.id == trackId) continue;
+        if(sibling.parentId == parentId) ++index;
+        if(sibling.id == afterId) break;
+    }
+    timeline.moveTrack(sequence, trackId, parentId, index);
 }
 
 // The shown timeline's clock source as one dropdown, the first control of

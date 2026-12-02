@@ -31,6 +31,29 @@ is not saved in a preset. Higher-level track grouping is reserved for a
 future **Create group** action on selected tracks; existing **Group clips**
 links clip timing and does not create a track hierarchy.
 
+**+ Track** on the toolbar is the one place a track is made from. Its menu
+lists every type:
+
+- **Wave track...** asks for an audio file and makes the track with that
+  first clip at the playhead.
+- **Timeline track** lists the timelines that can be placed here; the track
+  starts with one clip playing the one chosen.
+- **Macro Morphing track**, **Marker track** and **Global track**: a timeline
+  holds one of each at most, so each is greyed out once it has one.
+- **Folder** makes an empty folder; **Folder around the selected track** puts
+  it in the one selected track's place, with that track inside.
+
+The new track goes after the selected track (the last one, when several are
+selected), at the same folder level, and last when none is selected. It is
+then the selection.
+
+A track that drives a parameter or plays an instrument needs that parameter
+or node, so it is still made from the canvas: a parameter's **Add to
+Timeline** menu, or an instrument node's menu. The **+ Track** menu lists
+them greyed out, with where to go. Tracks also appear without the menu when
+audio files are dropped on empty timeline space, and from **Duplicate
+track**, pasting, and loading a clip onto a new track.
+
 In a parameter's **Add to Timeline Track** menu, choosing an existing track
 adds a lane to the selected clip on that track and opens its editor. An open
 clip editor is the next choice, followed by the clip at the playhead or the
@@ -696,8 +719,8 @@ is the MacroMixer node laid out in time: the same engine, routers, sources and
 policies, driven by the playhead in either direction. A timeline holds one at
 most.
 
-**Creating it.** The timeline's actions menu has **Add Macro Morphing Track**.
-The track starts empty.
+**Creating it.** Use **+ Track** on the toolbar and choose **Macro Morphing
+track**. The track starts empty.
 
 **Routers.** **Macro Morphing Routers** in the track's menu opens the routers
 window (the MacroMixer inspector's Routers and default policies). The routers
@@ -831,8 +854,7 @@ time order from 0. The number is not stored: moving a marker past another
 renumbers both. A Marker Track plays nothing and has no clips, targets, M or
 S. A timeline has one at most, so it is never duplicated.
 
-**Creating it.** Use **+ Markers** on the toolbar, or **Add Marker Track** in
-the timeline's actions menu.
+**Creating it.** Use **+ Track** on the toolbar and choose **Marker track**.
 
 **Markers.** The track pad's **+** adds a marker at the playhead. **<** and
 **>** move the playhead to the previous or next marker. On the track:
@@ -958,12 +980,9 @@ is also what the macro's canvas plays to: nodes inside it whose Time Source
 is Auto follow it. Its Wave tracks play too (a dependent timeline's only
 while it previews).
 
-**Placing a timeline as clips.** A macro node's **Add to Timeline as Macro
-Track** asks which of the macro's timelines to place (when it has several)
-and which timeline it goes on (the main canvas's, or one of a macro around
-it). **Add a timeline track...** (in the
-same **...** menu) adds a track to the timeline shown whose clips play another
-timeline, exactly like a macro track: move, repeat, stretch, offset and
+**Placing a timeline as clips.** **+ Track** on the toolbar, then **Timeline
+track**, adds a track to the timeline shown whose clips play another
+timeline (a macro's timeline included): move, repeat, stretch, offset and
 reverse the clips. Any timeline of the same canvas, or of a canvas inside it,
 can be placed; one that would end up playing itself (directly or through the
 timelines it places) is not offered. A new clip lasts one pass of what it

@@ -2295,7 +2295,6 @@ public:
         std::string canvas;                  // the owner preselected ("" the root)
         std::vector<std::string> canvases;   // the owners offered; empty: every canvas
         ofxOceanodeAbstractParameter* parameter = nullptr; // put on its first track
-        bool globalTrack = false;           // made with a Global Track
         TimelineRef duplicateOf;             // a copy of this one (its canvas only)
         bool duplicate = false;
         int window = 0;                      // the Timeline window to show it in

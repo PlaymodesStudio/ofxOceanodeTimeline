@@ -273,43 +273,6 @@ public:
         if(ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", root ? "A new timeline, on the main canvas or a macro's, in a window of its own."
                                          : "A new timeline, on this macro's canvas or another, in a window of its own.");
-        // A Global Track: keyframes of the whole patch, on one of this
-        // canvas's timelines or a new one.
-        const char* globalTip = "A track holding keyframes of every parameter of this canvas\n"
-                                 "(and the macros in it). Playback interpolates between them.";
-        const auto refs = manager.timelinesOfCanvas(canvasId);
-        auto onNewTimeline = [&]() {
-            ofxOceanodeTimelineManager::NewTimelineRequest request;
-            request.canvas = canvasId;
-            request.globalTrack = true;
-            manager.requestNewTimeline(request);
-            ImGui::CloseCurrentPopup();
-        };
-        auto hasOne = [&](const ofxOceanodeTimelineManager::TimelineRef& ref) {
-            const auto* sequence = manager.timelineFor(ref);
-            return sequence == nullptr || ofxOceanodeTimelineManager::globalTrackOf(*sequence) != nullptr;
-        };
-        auto createOn = [&](const ofxOceanodeTimelineManager::TimelineRef& ref) {
-            if(auto* sequence = manager.timelineFor(ref)) manager.createGlobalTrack(*sequence);
-            ImGui::CloseCurrentPopup();
-        };
-        if(refs.empty()) {
-            if(ImGui::Selectable("Create Global Track: New Timeline...")) onNewTimeline();
-            if(ImGui::IsItemHovered()) ImGui::SetTooltip("This canvas has no timeline: make one, with a Global Track.\n%s", globalTip);
-        } else if(refs.size() == 1 && !hasOne(refs.front())) {
-            if(ImGui::Selectable("Create Global Track")) createOn(refs.front());
-            if(ImGui::IsItemHovered()) ImGui::SetTooltip("On %s.\n%s", manager.timelineName(refs.front()).c_str(), globalTip);
-        } else if(ImGui::BeginMenu("Create Global Track")) {
-            for(const auto& ref : refs) {
-                const bool taken = hasOne(ref);
-                const std::string label = manager.timelineName(ref) + (taken ? "  (has one)" : "") +
-                                          "##global" + ofxOceanodeTimelineManager::timeSourceId(ref);
-                if(ImGui::MenuItem(label.c_str(), nullptr, false, !taken)) createOn(ref);
-            }
-            ImGui::Separator();
-            if(ImGui::MenuItem("New Timeline...")) onNewTimeline();
-            ImGui::EndMenu();
-        } else if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", globalTip);
     }
     void drawNodeMenu(ofxOceanodeNodeModel& model) override {
         using TimelineRef = ofxOceanodeTimelineManager::TimelineRef;
@@ -375,49 +338,6 @@ public:
                         "Open this macro's timeline in its window (a new one when none shows it).\nIt is saved with the macro (copies of a library macro share it).",
                         always, never, [&](const TimelineRef& ref) { manager.requestTimelineScope(ref); });
             {
-                // A track whose clips play this macro's timelines (all of them:
-                // the track is placed through the first, and holds the others
-                // with it), with a first clip at the start, on a timeline of the
-                // canvas the macro is in or one around it. Only that timeline
-                // is asked for.
-                const char* tip = "A track whose clips play this macro's timelines:\n"
-                                  "place, repeat, stretch and offset them like any clip.";
-                auto hostsFor = [&](const TimelineRef&) {
-                    std::vector<TimelineRef> hosts;
-                    for(const auto& canvas : canvasesAround(model.getParents())) {
-                        if(manager.canvasContainer(canvas) == nullptr) continue;
-                        for(const auto& ref : manager.timelinesOfCanvas(canvas))
-                            // (Never one that a timeline of the macro already plays.)
-                            if(std::none_of(own.begin(), own.end(), [&](const TimelineRef& inside) {
-                                return manager.timelineReaches(inside, ref); })) hosts.push_back(ref);
-                    }
-                    return hosts;
-                };
-                auto addTo = [&](const TimelineRef& placed, const TimelineRef& host) {
-                    auto* sequence = manager.timelineFor(host);
-                    if(sequence == nullptr) return;
-                    const auto trackId = manager.createTimelineTrack(*sequence, placed);
-                    if(!trackId.empty()) manager.createMacroClip(*sequence, trackId, 0.0);
-                    manager.requestTimelineScope(host);
-                    ImGui::CloseCurrentPopup();
-                };
-                auto hostItems = [&](const TimelineRef& placed) {
-                    const auto hosts = hostsFor(placed);
-                    if(hosts.empty()) ImGui::TextDisabled("No timeline around it to place it on.");
-                    for(const auto& host : hosts) {
-                        const std::string label = timelineLabel(host) + "##host" + ofxOceanodeTimelineManager::timeSourceId(host);
-                        if(ImGui::MenuItem(label.c_str())) addTo(placed, host);
-                    }
-                };
-                if(own.empty()) {
-                    if(ImGui::MenuItem("Add to Timeline as Macro Track: New Timeline...")) newTimelineOn(macroCanvas, nullptr);
-                    if(ImGui::IsItemHovered()) ImGui::SetTooltip("This macro has no timeline: make one first.\n%s", tip);
-                } else if(ImGui::BeginMenu("Add to Timeline as Macro Track")) {
-                    hostItems(own.front());
-                    ImGui::EndMenu();
-                } else if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
-            }
-            {
                 // A clip of a timeline's Macro Morphing Track playing this
                 // macro as a source: its saved folder (the one holding its
                 // modules.json), loaded there as a graph of its own. Any
@@ -463,7 +383,7 @@ public:
                 } else if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                     if(!why.empty()) ImGui::SetTooltip("%s", why.c_str());
                     else if(morphHosts.empty())
-                        ImGui::SetTooltip("No timeline has a Macro Morphing Track: add one from a timeline's menu first.\n%s", tip);
+                        ImGui::SetTooltip("No timeline has a Macro Morphing Track: add one with + Track on a timeline's toolbar first.\n%s", tip);
                     else ImGui::SetTooltip("%s", tip);
                 }
             }

@@ -492,6 +492,14 @@ private:
     float beginScopeBar(ofxOceanodeTimelineManager& timeline);
     void endScopeBar(ofxOceanodeTimelineManager& timeline, float top);
     void drawTimelineActions(ofxOceanodeTimelineManager& timeline);
+    // The menu of the toolbar's "+ Track": every type of track, and the only
+    // place one is made from. (A track that drives a parameter or plays an
+    // instrument is the exception: it is made from that parameter's or
+    // node's menu on the canvas, which the menu says.)
+    void drawAddTrackMenu(ofxOceanodeTimelineManager& timeline, double playheadBeat);
+    // Moves a track just made to after the last selected track, among that
+    // track's siblings. Left last when no track is selected.
+    void placeNewTrack(ofxOceanodeTimelineManager& timeline, const std::string& trackId);
     // The navigator: every timeline under its canvas, the canvases nested as
     // they are, with how each plays, its tempo, meter and sync.
     void drawTimelinesTree(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineManager::TimelineRef& shown);

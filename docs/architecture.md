@@ -81,7 +81,7 @@ a `.before-global-track` backup of each changed file. Custom names and
 captured parameter values are preserved; the runtime reads the new schema.
 
 A Global Track (`ofxOceanodeTimelineTrack::isGlobalTrack`, one per
-timeline, made from the canvas menu's Create Global Track) has no bindings
+timeline, made from the toolbar's + Track menu) has no bindings
 and its clips no lanes: a clip holds keyframes of the whole patch
 (`globalKeyframes`, in the clip's source beats, so clip timing applies to
 them as to any content). `addGlobalKeyframe` stores the automation text of
@@ -209,6 +209,14 @@ latency through the folders (`isTrackMutedWithFolders`,
 folder as one row with a summary of its contents, hides what is inside a
 folded folder, and applies header drags and the Arrange menu through
 deferred `moveTrack` requests after the track loop.
+
+Tracks are made from one menu, the toolbar's **+ Track**
+(`drawAddTrackMenu`): wave, timeline, Macro Morphing, marker and global
+tracks, and folders. `placeNewTrack` then moves the new track to after the
+last selected one, among its siblings. Tracks that need a parameter or a
+node (automation, piano roll, instrument, chords) are the exception: they
+are made from the canvas menus in `ofxOceanodeTimelineAddon.cpp`, since the
+editor has no parameter picker.
 
 Macro timelines: every macro canvas can own any number of timelines
 (`ofxOceanodeTimelineMacroSequences.cpp`), none of them special. The
