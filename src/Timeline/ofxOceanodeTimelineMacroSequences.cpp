@@ -19,6 +19,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <unordered_map>
 
 namespace {
 constexpr const char* kSequenceFile = "sequence.json";
@@ -36,6 +37,46 @@ ofxOceanodeNodeMacro* owningMacro(ofxOceanodeContainer& from, const ofxOceanodeC
     for(const auto& guest : from.getTimelineGuests())
         if(auto* inner = owningMacro(*guest, target)) return inner;
     return nullptr;
+}
+
+// Every macro's container with its macro node, in owningMacro's order.
+void listMacroOwners(ofxOceanodeContainer& from, std::unordered_map<const ofxOceanodeContainer*, ofxOceanodeNodeMacro*>& owners) {
+    for(auto* node : from.getAllModules()) {
+        auto* macro = dynamic_cast<ofxOceanodeNodeMacro*>(&node->getNodeModel());
+        if(macro == nullptr || !macro->getContainer()) continue;
+        owners.emplace(macro->getContainer().get(), macro);
+        listMacroOwners(*macro->getContainer(), owners);
+    }
+    for(const auto& guest : from.getTimelineGuests()) listMacroOwners(*guest, owners);
+}
+
+// owningMacro for a load that asks about many containers in a row (a morph
+// starting in place loads the timelines of each Macro of its source, with no
+// node made in between): the second question while no node was made or
+// removed walks the graph once, for all of them. A preset load makes nodes
+// between its questions, so each of those is searched as before.
+ofxOceanodeNodeMacro* owningMacroListed(ofxOceanodeContainer& from, const ofxOceanodeContainer& target) {
+    struct Listed {
+        const ofxOceanodeContainer* root = nullptr;
+        uint64_t generation = 0;
+        int asked = 0;
+        bool listed = false;
+        std::unordered_map<const ofxOceanodeContainer*, ofxOceanodeNodeMacro*> owners;
+    };
+    static Listed cache;
+    const uint64_t generation = ofxOceanodeNode::graphGeneration() + ofxOceanodeContainer::canvasIdGeneration();
+    if(cache.root != &from || cache.generation != generation) {
+        cache = Listed();
+        cache.root = &from;
+        cache.generation = generation;
+    }
+    if(!cache.listed) {
+        if(++cache.asked < 2) return owningMacro(from, target);
+        listMacroOwners(from, cache.owners);
+        cache.listed = true;
+    }
+    const auto found = cache.owners.find(&target);
+    return found == cache.owners.end() ? nullptr : found->second;
 }
 
 // One spelling per library folder, however the core wrote the path.
@@ -293,9 +334,10 @@ void ofxOceanodeTimelineManager::loadMacroSequence(ofxOceanodeContainer& macroCo
     if(container == nullptr) return;
     // (Timed for the MacroMixer's profile when a source loads or morphs.)
     std::optional<MacroMixerProfile::Scope> part;
-    part.emplace("timelines: find the Macro, let go of its previous ones");
-    auto* macro = owningMacro(*container, macroContainer);
+    part.emplace("timelines: find the Macro");
+    auto* macro = owningMacroListed(*container, macroContainer);
     if(macro == nullptr) return; // not a macro's container
+    part.emplace("timelines: let go of the Macro's previous ones");
     pruneMacroSequences();
     const std::string canvas = macroContainer.getCanvasID();
     const std::string library = macro->isLocal() ? std::string() : libraryKey(folder);
