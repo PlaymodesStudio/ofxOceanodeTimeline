@@ -770,7 +770,10 @@ is drawn as a box labelled **Mix** or **Morph**.
 **Transition settings.** Double-click an overlap (or **Transition...** in the
 later clip's menu): Mix or Morph, Bi Pow (the shape of the progress), Log
 Blend, and this transition's own morph policies and router mix policies over
-the track's defaults. They are stored on the later clip.
+the track's defaults. They are stored on the later clip. **Transition...** is
+in every clip's menu: a clip that overlaps none (it starts with a hard switch,
+or is the first one after the loop's wrap) has the same settings, of which
+Morph + In place is the one that acts there (below).
 
 - **Mix:** both sources run; router outputs are mixed by each router's policy.
 - **Morph:** the incoming source also starts from the outgoing source's
@@ -780,7 +783,11 @@ the track's defaults. They are stored on the later clip.
   two and nothing loads at the overlap. The outgoing source's own automation
   stops when the overlap starts. When the sources do not allow it, or the
   overlap is entered from the incoming source (scrubbing backwards), the morph
-  runs on two graphs; the window says which is running and why.
+  runs on two graphs; the window says which is running and why. On a clip
+  with no overlap, the running graph becomes this clip's source at the switch
+  (or at the loop's wrap): it is prepared during the last seconds of the clip
+  before, so no source loads when the playhead gets there. When the sources
+  do not allow it the source loads as usual, and the console says why.
 
 **Source window.** Double-click a clip outside an overlap (or **Source...**
 in the clip's menu): the source's folder, problems, checks, kept-out nodes,

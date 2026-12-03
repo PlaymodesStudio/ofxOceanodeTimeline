@@ -4618,9 +4618,8 @@ void ofxOceanodeTimelineController::draw() {
                         if(innerTrack.isMorphTrack) {
                             const RowScopeGuard at(*this, &innerMenuAt);
                             if(ImGui::MenuItem("Source...")) openMorphSource(timeline, clip->id);
-                            ofxOceanodeTimelineMorphOverlap into;
-                            if(morphOverlapInto(innerTrack, clip->id, into) && ImGui::MenuItem("Transition..."))
-                                openMorphTransition(timeline, clip->id);
+                            // (On every clip: see the track's own clip menu.)
+                            if(ImGui::MenuItem("Transition...")) openMorphTransition(timeline, clip->id);
                         }
                         if(!innerTrack.isWaveTrack && !innerTrack.isMacroTrack() && !innerTrack.isGlobalTrack && !innerTrack.isMorphTrack &&
                            ImGui::MenuItem("Edit content")) {
@@ -6505,12 +6504,18 @@ void ofxOceanodeTimelineController::draw() {
                 if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip("Write this source's timelines, as edited here, into its folder;\n"
                                       "its patch too, once Open Source has opened it.");
-                // Where it overlaps the clip before it: how the two are joined.
-                ofxOceanodeTimelineMorphOverlap into;
-                if(morphOverlapInto(track, clip.id, into) && ImGui::MenuItem("Transition...")) {
+                // How it is joined to what plays before it: the clip it
+                // overlaps, or, with no overlap, the clip a hard switch or
+                // the loop's wrap comes from (Morph + In place then makes
+                // the switch on the running graph). So on every clip.
+                if(ImGui::MenuItem("Transition...")) {
                     openMorphTransition(timeline, clip.id);
                     ImGui::CloseCurrentPopup();
                 }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("How this clip starts: Mix or Morph over its overlap with the clip before it.\n"
+                                      "With no overlap (a hard switch, or the first clip after the loop's wrap),\n"
+                                      "Morph + In place switches the running graph instead of loading this source.");
             }
             if(ImGui::MenuItem("Mute clip", nullptr, clip.muted))
                 timeline.setClipMuted(scope(timeline), track.id, clip.id, !clip.muted);

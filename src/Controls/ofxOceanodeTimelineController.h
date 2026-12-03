@@ -834,7 +834,7 @@ private:
     bool morphSourceOpen = false, morphSourceFocus = false;
     bool morphTransitionOpen = false, morphTransitionFocus = false;
     std::string morphSourceClipId;       // the clip whose source the source window shows
-    std::string morphTransitionClipId;   // the later clip of the overlap the transition window edits
+    std::string morphTransitionClipId;   // the clip whose transition the window edits (the later one of an overlap, or one that starts alone)
     // The timeline a morph gesture is on: the shown one, or the one of the
     // unfolded row being drawn or acted on.
     ofxOceanodeTimelineManager::TimelineRef morphRefHere(const ofxOceanodeTimelineManager& timeline) const;
