@@ -429,7 +429,9 @@ void ofxOceanodeTimelineController::drawMorphWindows(ofxOceanodeTimelineManager&
                 upperCorners();
                 if(overlapping) ImGui::TextDisabled("Over the overlap: %.2f beats", overlap.toBeat - overlap.fromBeat);
                 else wrapped(&kMorphWarning, "This clip does not overlap the clip before it: it starts with a hard switch. "
-                                              "These settings are kept for when it does.");
+                                              "Set to Morph and In place, the switch is made on the running graph, prepared "
+                                              "while the timeline plays, instead of loading this source when the playhead gets "
+                                              "here (after the loop's wrap too). The other settings are kept for when it overlaps.");
                 ofxOceanodeTimelineMorphTransition transition = clip->morphIn;
                 bool changed = false;
                 if(ImGui::RadioButton("Mix", !transition.morph)) { changed = changed || transition.morph; transition.morph = false; }
@@ -450,7 +452,10 @@ void ofxOceanodeTimelineController::drawMorphWindows(ofxOceanodeTimelineManager&
                                           "have matching nodes: one graph runs instead of two, and nothing loads at the overlap.\n"
                                           "The outgoing source's own automation stops when the overlap starts.\n"
                                           "When the sources do not allow it, or the overlap is entered from the incoming\n"
-                                          "source, the morph runs on two graphs.");
+                                          "source, the morph runs on two graphs.\n"
+                                          "With no overlap (a hard switch, or the first clip after the loop's wrap) the\n"
+                                          "running graph becomes this source at once: its kept nodes run on instead of\n"
+                                          "starting afresh, and no source loads at the switch.");
                     // What is running now, when this is the transition at the playhead.
                     if(engine != nullptr && engine->transitioning() && engine->destinationID() == clip->morphSource) {
                         if(engine->morphingInPlace()) ImGui::TextDisabled("Now: morphing in place, on one graph.");

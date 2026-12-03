@@ -745,7 +745,16 @@ Frame order, inside the host's `evaluateAutomation`:
 1. `presentMorphScenes()` tells each engine its scene (`MacroMixerScene`):
    nothing, one source, or two with the overlap position as progress, the
    later clip's transition saying how. A source within the pre-load lead is
-   presented as the target of a Mix held at 0.
+   presented as the target of a Mix held at 0. A Morph in place loads no
+   second source: within its lead (the pre-load time, 2 s when that is 0)
+   the scene names it as `upcoming` and the engine prepares it on the
+   origin's graph, a few milliseconds a frame. Only while the playhead
+   advances (15 frames without advance end it) and the origin's patch is not
+   open; otherwise the morph is prepared when its overlap starts. A clip set
+   to Morph, In place that starts with no overlap is named the same way, and
+   so is the clip the loop's start plays, before a timeline's own loop wraps
+   (`sequence.play`): the engine then makes the whole morph in the call
+   that names that source as origin, instead of building its graph.
 2. `updatePlayers()` runs the timelines, the sources' included.
 3. `updateMorphEngines()` updates the engines no Timeline node publishes, then
    clears the parameter cache: the sources' nodes updated in there and may

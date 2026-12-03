@@ -5428,7 +5428,10 @@ void ofxOceanodeTimelineController::draw() {
                         ImGui::SetTooltip("Load the next clip's source this long before the clip starts, so the frame it starts on\n"
                                           "does not stall. Loaded ahead, the source runs silent: its portals publish, it takes\n"
                                           "GPU memory and its synths may start. Off: it loads when the playhead reaches it.\n"
-                                          "Not used for a Morph set to run in place.");
+                                          "A Morph set to run in place loads no second source: it is prepared on the running\n"
+                                          "graph this long before its overlap (2 s when off), while the timeline plays. The nodes\n"
+                                          "it adds start then, unconnected. Not on a source whose patch was opened.\n"
+                                          "Both also apply to the clip the loop's start plays, before the loop wraps.");
                 }
                 {
                     // The clips whose source was made at another tempo than they play it at.

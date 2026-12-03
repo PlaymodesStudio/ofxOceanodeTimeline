@@ -164,6 +164,12 @@ struct ofxOceanodeTimelineManager::MorphEngine {
     uint64_t transitionStamp = 0;
     MacroMixerMorphPolicies transitionPolicies;
     std::map<std::string, MacroMixerContract::Router> transitionOverrides;
+    // Where the scene's playhead last was, and for how many frames it has
+    // not moved forward: a Morph in place is prepared ahead only while it
+    // does (stopped, or scrubbed back, the origin's graph is left as it is).
+    bool sceneBeatKnown = false;
+    double sceneBeat = 0.0;
+    int sceneStill = 0;
     // Nothing plays and the timeline is stopped: a requested source check may run.
     bool idle = false;
     bool checksWanted = false;
@@ -979,7 +985,18 @@ void ofxOceanodeTimelineManager::presentMorphScene(const TimelineRef& ref, const
     MacroMixerScene scene;
     double beat = 0.0;
     engine.progress = 0.0f;
+    // How long a Morph in place is prepared ahead when the track sets no
+    // pre-load time, and how many frames a playhead may stand before it
+    // counts as stopped (a frame or two without advance happen while playing).
+    constexpr float kMorphAheadSeconds = 2.0f;
+    constexpr int kStillFrames = 15;
     if(engine.problem.empty() && isTrackAudible(track) && morphPlayheadBeat(ref, beat)) {
+        if(!engine.sceneBeatKnown || beat < engine.sceneBeat) engine.sceneStill = kStillFrames;
+        else if(beat > engine.sceneBeat) engine.sceneStill = 0;
+        else engine.sceneStill = std::min(engine.sceneStill + 1, kStillFrames);
+        engine.sceneBeatKnown = true;
+        engine.sceneBeat = beat;
+        const bool advancing = engine.sceneStill < kStillFrames;
         const auto at = morphSceneAt(track, beat);
         const auto* origin = at.originClipId.empty() ? nullptr : sequence.findClip(track.id, at.originClipId);
         const auto* target = at.targetClipId.empty() ? nullptr : sequence.findClip(track.id, at.targetClipId);
@@ -1008,21 +1025,71 @@ void ofxOceanodeTimelineManager::presentMorphScene(const TimelineRef& ref, const
                 }
                 scene.morphPolicies = engine.transitionPolicies;
                 scene.routerOverrides = engine.transitionOverrides;
-            } else if(track.morphPreloadSeconds > 0.0f) {
-                // Alone, and another source's clip starts soon: that source
-                // loads now, silent (the target of a Mix held at 0), so the
-                // frame its clip starts on does not wait for it. Not for a
-                // Morph in place, which needs the target not to be loaded.
+            } else {
+                // Alone: the next clip of another source, when it starts soon.
                 const auto clock = transportFor(ref);
                 const double bpm = clock != nullptr ? std::max(1.0, static_cast<double>(clock->getState().bpm)) : 120.0;
-                const double lead = track.morphPreloadSeconds * bpm / 60.0;
+                const double preloadLead = track.morphPreloadSeconds * bpm / 60.0;
+                const double aheadLead = (track.morphPreloadSeconds > 0.0f ? track.morphPreloadSeconds : kMorphAheadSeconds) * bpm / 60.0;
+                const double lead = std::max(preloadLead, aheadLead);
+                // A timeline playing its own loop never reaches what starts
+                // at or after the loop's end: its next clip is the one the
+                // loop's start plays.
+                const auto& play = sequence.play;
+                const bool loops = play.loopEnabled && play.loopEndBeat > play.loopStartBeat &&
+                                   beat >= play.loopStartBeat && beat < play.loopEndBeat &&
+                                   clockSourceOf(ref) != ClockSource::Dependent;
                 const ofxOceanodeTimelineClip* upcoming = nullptr;
                 for(const auto& clip : track.clips) {
                     if(clip.startBeat <= beat || clip.startBeat - beat > lead || silent(&clip) ||
                        clip.morphSource == origin->morphSource) continue;
+                    if(loops && clip.startBeat >= play.loopEndBeat) continue;
                     if(upcoming == nullptr || clip.startBeat < upcoming->startBeat) upcoming = &clip;
                 }
-                if(upcoming != nullptr && !(upcoming->morphIn.morph && upcoming->morphIn.inPlace)) {
+                double until = upcoming != nullptr ? upcoming->startBeat - beat : 0.0;
+                bool wraps = false;
+                if(upcoming == nullptr && loops && play.loopEndBeat - beat <= lead) {
+                    // (Two clips in transition at the loop's start: left as it is.)
+                    const auto first = morphSceneAt(track, play.loopStartBeat);
+                    const auto* clip = first.originClipId.empty() || !first.targetClipId.empty()
+                        ? nullptr : sequence.findClip(track.id, first.originClipId);
+                    if(!silent(clip) && clip->morphSource != origin->morphSource) {
+                        upcoming = clip;
+                        until = play.loopEndBeat - beat;
+                        wraps = true;
+                    }
+                }
+                // The origin's clip plays until then (no gap in between).
+                const bool reached = upcoming != nullptr &&
+                    origin->startBeat + origin->durationBeats >= (wraps ? play.loopEndBeat : upcoming->startBeat) - 1e-9;
+                if(upcoming != nullptr && upcoming->morphIn.morph && upcoming->morphIn.inPlace) {
+                    // A Morph in place needs the target not to be loaded: it
+                    // is prepared ahead on the origin's graph instead (its
+                    // added nodes are created there, a few each frame), so
+                    // the frame the overlap starts on does not wait for it.
+                    // A clip that starts with a hard switch, or after the
+                    // loop's wrap, is prepared the same way: when the
+                    // playhead gets there the engine makes the whole morph
+                    // at once, and no graph is built.
+                    // Only while the playhead moves on, and never on a graph
+                    // whose patch was opened: that one is the user's to edit.
+                    const bool patchOpened = engine.patchGraph != nullptr && engine.patchGraph == engine.runtime->origin();
+                    if(reached && until <= aheadLead && advancing && !patchOpened) {
+                        const auto& transition = upcoming->morphIn;
+                        if(!engine.transitionKnown || engine.transitionClip != upcoming->id || engine.transitionStamp != transition.stamp) {
+                            readTransition(transition, engine.transitionPolicies, engine.transitionOverrides);
+                            engine.transitionKnown = true;
+                            engine.transitionClip = upcoming->id;
+                            engine.transitionStamp = transition.stamp;
+                        }
+                        scene.upcoming = upcoming->morphSource;
+                        scene.logBlend = transition.logBlend;
+                        scene.morphPolicies = engine.transitionPolicies;
+                    }
+                } else if(upcoming != nullptr && track.morphPreloadSeconds > 0.0f && until <= preloadLead) {
+                    // That source loads now, silent (the target of a Mix held
+                    // at 0), so the frame its clip starts on does not wait
+                    // for it.
                     scene.target = upcoming->morphSource;
                     scene.progress = 0.0f;
                     scene.morph = false;
