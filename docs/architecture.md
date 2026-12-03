@@ -753,8 +753,9 @@ Frame order, inside the host's `evaluateAutomation`:
    open; otherwise the morph is prepared when its overlap starts. A clip set
    to Morph, In place that starts with no overlap is named the same way, and
    so is the clip the loop's start plays, before a timeline's own loop wraps
-   (`sequence.play`): the engine then makes the whole morph in the call
-   that names that source as origin, instead of building its graph.
+   (`sequence.play`): the engine then starts the morph at its end in the
+   call that names that source as origin and commits it in the next one,
+   instead of building its graph.
 2. `updatePlayers()` runs the timelines, the sources' included.
 3. `updateMorphEngines()` updates the engines no Timeline node publishes, then
    clears the parameter cache: the sources' nodes updated in there and may

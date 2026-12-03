@@ -170,6 +170,8 @@ struct ofxOceanodeTimelineManager::MorphEngine {
     bool sceneBeatKnown = false;
     double sceneBeat = 0.0;
     int sceneStill = 0;
+    // The clip coming up that the console was told is not prepared.
+    std::string unpreparedNoted;
     // Nothing plays and the timeline is stopped: a requested source check may run.
     bool idle = false;
     bool checksWanted = false;
@@ -1034,9 +1036,10 @@ void ofxOceanodeTimelineManager::presentMorphScene(const TimelineRef& ref, const
                 const double lead = std::max(preloadLead, aheadLead);
                 // A timeline playing its own loop never reaches what starts
                 // at or after the loop's end: its next clip is the one the
-                // loop's start plays.
+                // loop's start plays. (Not while rendering: loops are off
+                // then, and the playhead goes straight past the loop's end.)
                 const auto& play = sequence.play;
-                const bool loops = play.loopEnabled && play.loopEndBeat > play.loopStartBeat &&
+                const bool loops = !loopsSuspended() && play.loopEnabled && play.loopEndBeat > play.loopStartBeat &&
                                    beat >= play.loopStartBeat && beat < play.loopEndBeat &&
                                    clockSourceOf(ref) != ClockSource::Dependent;
                 const ofxOceanodeTimelineClip* upcoming = nullptr;
@@ -1062,7 +1065,27 @@ void ofxOceanodeTimelineManager::presentMorphScene(const TimelineRef& ref, const
                 // The origin's clip plays until then (no gap in between).
                 const bool reached = upcoming != nullptr &&
                     origin->startBeat + origin->durationBeats >= (wraps ? play.loopEndBeat : upcoming->startBeat) - 1e-9;
-                if(upcoming != nullptr && upcoming->morphIn.morph && upcoming->morphIn.inPlace) {
+                const bool patchOpened = engine.patchGraph != nullptr && engine.patchGraph == engine.runtime->origin();
+                const bool inPlace = upcoming != nullptr && upcoming->morphIn.morph && upcoming->morphIn.inPlace;
+                // A source that starts soon and is neither prepared nor
+                // loaded ahead loads when the playhead gets there, and that
+                // frame waits for it: the console says why, once each time
+                // it comes up.
+                if(upcoming == nullptr) engine.unpreparedNoted.clear();
+                else if(advancing && until <= aheadLead && engine.unpreparedNoted != upcoming->id) {
+                    const char* why = nullptr;
+                    if(!inPlace) {
+                        if(track.morphPreloadSeconds <= 0.0f)
+                            why = "its Transition is not Morph, In place, and the track pre-loads nothing";
+                    } else if(!reached) why = "the clip before it ends earlier, so nothing plays in between";
+                    else if(patchOpened) why = "the patch of the source playing now is open";
+                    if(why != nullptr) {
+                        engine.unpreparedNoted = upcoming->id;
+                        ofLogNotice("ofxOceanodeTimeline") << "Macro Morphing Track: " << upcoming->name
+                            << (wraps ? " (after the loop's wrap)" : "") << " is not prepared ahead and will load when it starts: " << why;
+                    }
+                }
+                if(inPlace) {
                     // A Morph in place needs the target not to be loaded: it
                     // is prepared ahead on the origin's graph instead (its
                     // added nodes are created there, a few each frame), so
@@ -1073,7 +1096,6 @@ void ofxOceanodeTimelineManager::presentMorphScene(const TimelineRef& ref, const
                     // at once, and no graph is built.
                     // Only while the playhead moves on, and never on a graph
                     // whose patch was opened: that one is the user's to edit.
-                    const bool patchOpened = engine.patchGraph != nullptr && engine.patchGraph == engine.runtime->origin();
                     if(reached && until <= aheadLead && advancing && !patchOpened) {
                         const auto& transition = upcoming->morphIn;
                         if(!engine.transitionKnown || engine.transitionClip != upcoming->id || engine.transitionStamp != transition.stamp) {
