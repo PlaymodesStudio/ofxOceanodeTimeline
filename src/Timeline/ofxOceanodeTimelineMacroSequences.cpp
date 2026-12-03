@@ -9,6 +9,7 @@
 #include "Nodes/ofxOceanodeNode.h"
 #include "Nodes/ofxOceanodeNodeMacro.h"
 #include "Nodes/ofxOceanodeMorph.h"
+#include "Nodes/MacroMixerProfile.h"
 #include "Timeline/ofxOceanodeTimelineInternal.h"
 
 #include <algorithm>
@@ -269,8 +270,30 @@ bool ofxOceanodeTimelineManager::saveGlobalMacro(ofxOceanodeContainer& macroCont
     return macro != nullptr && !macro->isLocal() && macro->saveGlobalDefinition();
 }
 
+void ofxOceanodeTimelineManager::prepareMacroSequence(const std::string& folder) {
+    if(container == nullptr || folder.empty()) return;
+    // A track's source: the document loadMacroSequence would make on its
+    // first load, made now (every later graph of that source plays it).
+    const std::string key = libraryKey(folder);
+    for(const auto& sourceFolder : morphSourceFolders())
+        if(libraryKey(sourceFolder) == key) {
+            MacroMixerProfile::Scope profile("timelines: read and parse a source's document");
+            ensureMorphDocument(folder);
+            return;
+        }
+    // Any other folder (a Macro inside the source) is read by each load:
+    // only the disk is asked now.
+    MacroMixerProfile::Scope profile("timelines: read a nested Macro's file");
+    std::string file = ofFilePath::join(folder, kSequenceFile);
+    if(!ofFile::doesFileExist(file)) file = ofFilePath::join(folder, "timeline.json");
+    if(ofFile::doesFileExist(file)) ofBufferFromFile(file);
+}
+
 void ofxOceanodeTimelineManager::loadMacroSequence(ofxOceanodeContainer& macroContainer, const std::string& folder) {
     if(container == nullptr) return;
+    // (Timed for the MacroMixer's profile when a source loads or morphs.)
+    std::optional<MacroMixerProfile::Scope> part;
+    part.emplace("timelines: find the Macro, let go of its previous ones");
     auto* macro = owningMacro(*container, macroContainer);
     if(macro == nullptr) return; // not a macro's container
     pruneMacroSequences();
@@ -350,6 +373,7 @@ void ofxOceanodeTimelineManager::loadMacroSequence(ofxOceanodeContainer& macroCo
         }
     }
     if(!entry.timelines) {
+        part.emplace("timelines: read and parse the file");
         entry.timelines = std::make_shared<ofxOceanodeTimelineCanvas>();
         entry.timelines->base = &macroContainer;
         // A macro's own timelines (sequence.json), or, for a preset folder
@@ -372,6 +396,7 @@ void ofxOceanodeTimelineManager::loadMacroSequence(ofxOceanodeContainer& macroCo
             document->seenAt = -1.0f;
         }
     }
+    part.emplace("timelines: what they drive outside the Macro, play on load");
     macroSequences.push_back(entry);
     // What these timelines drive outside the macro, from the canvases above
     // it. (While a whole project loads those still hold the one before:

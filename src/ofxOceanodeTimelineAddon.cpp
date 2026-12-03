@@ -62,6 +62,9 @@ public:
     void loadMacroPreset(ofxOceanodeContainer& macroContainer, const std::string& folder) override {
         manager.loadMacroSequence(macroContainer, folder);
     }
+    void prepareMacroPreset(const std::string& folder) override {
+        manager.prepareMacroSequence(folder);
+    }
     std::vector<CanvasTimeline> canvasTimelines(const ofxOceanodeContainer& canvas) override {
         std::vector<CanvasTimeline> result;
         const auto& windows = manager.getTimelineWindows();

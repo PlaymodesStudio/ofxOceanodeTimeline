@@ -772,7 +772,11 @@ the destination as its source.
 Source documents (`ofxOceanodeTimelineMacroSequences.cpp`). `morphDocuments`
 keeps each source's timeline list by folder. `loadMacroSequence` gives every
 graph built from that folder the same list instead of reading the folder
-again, so edits outlive the graph. `morphSourceDirty` compares signatures,
+again, so edits outlive the graph. `prepareMacroSequence` (the core's
+`prepareMacroPreset`, asked while a Morph in place is prepared ahead) makes a
+source's document before its first load and reads a nested Macro's file once,
+so the load at the overlap's start does not wait for the disk.
+`morphSourceDirty` compares signatures,
 `saveMorphSource` writes the folder's `sequence.json` or `timeline.json`, and
 The project holds no copy of them: `fromJson` clears the documents, so a
 source is always read from its folder and edits not written with Save Source

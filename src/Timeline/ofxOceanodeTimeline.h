@@ -2262,6 +2262,11 @@ public:
     bool saveGlobalMacro(ofxOceanodeContainer& macroContainer);
     // Called with the macro's own preset or library folder (sequence.json).
     void loadMacroSequence(ofxOceanodeContainer& macroContainer, const std::string& folder);
+    // Before a loadMacroSequence of that folder that should not wait for the
+    // disk (a Macro Morphing Track's morph prepared ahead): a track's source
+    // gets its document now, read and parsed; any other folder has its file
+    // read once, so the load finds it in the system's cache.
+    void prepareMacroSequence(const std::string& folder);
     bool saveMacroSequence(const ofxOceanodeContainer& macroContainer, const std::string& folder) const;
     // False once the timeline is gone, or its macro (an editor scope then closes).
     bool isLiveSequence(const ofxOceanodeTimelineSequence& sequence) const;
