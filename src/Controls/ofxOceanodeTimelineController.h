@@ -959,6 +959,13 @@ private:
     std::string waveFileRequestTrackId;
     std::string waveFileRequestClipId;
     double waveFileRequestBeat = 0.0;
+    // A piano roll's Import MIDI... / Export MIDI... (its Lane tab), served
+    // after the frame's editors like the wave file requests: the lane, in
+    // the timeline it was asked in.
+    ofxOceanodeTimelineLaneEditorContext::MidiFile midiFileRequest = ofxOceanodeTimelineLaneEditorContext::MidiFile::None;
+    std::string midiFileTrackId, midiFileClipId, midiFileLaneId;
+    ofxOceanodeTimelineSequence* midiFileSequence = nullptr;
+    void serviceMidiFileRequest(ofxOceanodeTimelineManager& timeline);
     std::vector<std::pair<std::string, std::string>> keyboardClipDeletionRequests;
     // "Remove from Timeline" (on a binding's row, or on a collapsed track's
     // header menu) unbinds a parameter entirely. Deferred for the same

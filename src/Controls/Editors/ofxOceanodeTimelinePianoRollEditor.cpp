@@ -184,6 +184,22 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
         if(ImGui::SmallButton("Clear##pianoChanceCurve")) lane->pianoChanceCurve.clear();
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove the chance curve: every note keeps its own probability.");
     }
+    // MIDI files: asked of the shell, which opens the file dialog.
+    ImGui::Separator();
+    if(ImGui::Button("Import MIDI...##pianoMidi"))
+        context.midiFileRequest = ofxOceanodeTimelineLaneEditorContext::MidiFile::Import;
+    if(ImGui::IsItemHovered())
+        ImGui::SetTooltip("Replace this lane's notes with a MIDI file's (.mid): the notes of all its tracks\n"
+                          "and channels, where the file has them (a beat is a quarter note).\n"
+                          "A file longer than the clip's content makes the clip longer.");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(lane->pianoNotes.empty());
+    if(ImGui::Button("Export MIDI...##pianoMidi"))
+        context.midiFileRequest = ofxOceanodeTimelineLaneEditorContext::MidiFile::Export;
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Save this lane's notes as a MIDI file (.mid): one pass of the clip's content,\n"
+                          "as written. Probability, mutation and random deviation are not in the file.");
+    ImGui::EndDisabled();
 }
 
 const char* ofxOceanodeTimelinePianoRollEditor::extraTabLabel() const {

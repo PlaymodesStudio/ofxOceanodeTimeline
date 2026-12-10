@@ -5728,6 +5728,61 @@ bool ofxOceanodeTimelineManager::setClipContentDuration(ofxOceanodeTimelineSeque
     return true;
 }
 
+bool ofxOceanodeTimelineManager::setPianoLaneNotes(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                  const std::string& clipId, const std::string& laneId,
+                                                  std::vector<ofxOceanodeTimelinePianoNote> notes, double lengthBeats) {
+    auto* lane = getLane(sequence, trackId, clipId, laneId);
+    if(lane == nullptr || lane->type != ofxOceanodeTimelineLaneType::PianoRoll) return false;
+    double end = std::isfinite(lengthBeats) ? std::max(0.0, lengthBeats) : 0.0;
+    int low = 127, high = 0;
+    for(auto& note : notes) {
+        note.startBeat = std::isfinite(note.startBeat) ? std::max(0.0, note.startBeat) : 0.0;
+        note.durationBeats = std::isfinite(note.durationBeats) ? std::max(1.0 / 960.0, note.durationBeats) : 0.25;
+        note.pitch = std::clamp(note.pitch, 0, 127);
+        note.velocity = std::clamp(note.velocity, 0.0f, 1.0f);
+        end = std::max(end, note.startBeat + note.durationBeats);
+        low = std::min(low, note.pitch);
+        high = std::max(high, note.pitch);
+    }
+    std::stable_sort(notes.begin(), notes.end(), [](const auto& a, const auto& b) {
+        if(a.startBeat != b.startBeat) return a.startBeat < b.startBeat;
+        return a.pitch < b.pitch;
+    });
+    // The clip first: a new length re-lays its content, which the notes then go into as written.
+    const double source = ofxOceanodeTimelineClipTime::sourceDuration(*getClip(sequence, trackId, clipId));
+    if(end > source + 1e-6) {
+        const double bar = std::max(1.0 / 24.0, getBeatsPerBar());
+        const double needed = std::ceil(end / bar - 1e-6) * bar;
+        const auto* clip = getClip(sequence, trackId, clipId);
+        const double ratio = ofxOceanodeTimelineClipTime::effectiveStretch(*clip);
+        // The clip's end goes no further than the track's next clip.
+        double room = std::numeric_limits<double>::infinity();
+        if(const auto* track = getTrack(sequence, trackId))
+            for(const auto& other : track->clips)
+                if(other.id != clipId && other.startBeat > clip->startBeat + 1e-9)
+                    room = std::min(room, other.startBeat - clip->startBeat);
+        const double visible = std::min(needed * ratio, room);
+        if(clip->repeatContent) {
+            setClipContentDuration(sequence, trackId, clipId, needed, true);
+            clip = getClip(sequence, trackId, clipId);
+            if(clip != nullptr && clip->durationBeats < visible - 1e-6)
+                resizeClipEnd(sequence, trackId, clipId, visible, ofxOceanodeTimelineEndEdit::Repeat);
+        } else if(clip->durationBeats < visible - 1e-6) {
+            resizeClipEnd(sequence, trackId, clipId, visible, ofxOceanodeTimelineEndEdit::Trim);
+        }
+        lane = getLane(sequence, trackId, clipId, laneId);
+        if(lane == nullptr) return false;
+    }
+    if(!notes.empty()) {
+        lane->pianoLowPitch = std::min(lane->pianoLowPitch, low);
+        lane->pianoHighPitch = std::max(lane->pianoHighPitch, high);
+    }
+    lane->pianoNotes = std::move(notes);
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return true;
+}
+
 bool ofxOceanodeTimelineManager::setClipContentOffset(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
                                                       const std::string& clipId, double offsetBeats) {
     const auto* track = getTrack(sequence, trackId);

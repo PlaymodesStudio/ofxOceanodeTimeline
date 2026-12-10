@@ -29,6 +29,10 @@ struct ofxOceanodeTimelineLaneEditorContext {
     std::vector<std::pair<size_t, std::string>> targetGroups;
     std::string requestedTargetPath;
     ofxOceanodeTimelineTargetRole requestedTargetRole = ofxOceanodeTimelineTargetRole::Lane;
+    // Output request (piano roll): a MIDI file into this lane, or its notes
+    // out to one. The shell asks for the file after the frame's editors.
+    enum class MidiFile { None, Import, Export };
+    MidiFile midiFileRequest = MidiFile::None;
 };
 
 // The parameters of a target picker, inside its open combo. A macro's

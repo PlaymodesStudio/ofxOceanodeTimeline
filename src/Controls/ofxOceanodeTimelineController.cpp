@@ -9,6 +9,7 @@
 #include "ofxOceanodeNodeModel.h"
 #include "ofxOceanodeNodeMacro.h"
 #include "Timeline/ofxOceanodeTimeline.h"
+#include "Timeline/ofxOceanodeTimelineMidiFile.h"
 #ifdef OFXOCEANODE_USE_MIDI
 #include "Managers/ofxOceanodeMidiClock.h"
 #endif
@@ -8478,6 +8479,7 @@ void ofxOceanodeTimelineController::draw() {
     }
 
     serviceMorphRequests(timeline);
+    serviceMidiFileRequest(timeline);
 
     if(waveFileRequest != WaveFileRequest::None) {
         const auto request = waveFileRequest;
@@ -9500,6 +9502,63 @@ void ofxOceanodeTimelineController::serviceClipFileRequest(ofxOceanodeTimelineMa
         const auto* track = timeline.getTrack(scope(timeline), clipFileTrackId);
         if(track == nullptr || track->isWaveTrack != wave) clipFileTrackId.clear();
         requestClipImportPopup = true;
+    }
+}
+
+void ofxOceanodeTimelineController::serviceMidiFileRequest(ofxOceanodeTimelineManager& timeline) {
+    using Request = ofxOceanodeTimelineLaneEditorContext::MidiFile;
+    if(midiFileRequest == Request::None) return;
+    const auto request = midiFileRequest;
+    auto* sequence = midiFileSequence;
+    midiFileRequest = Request::None;
+    midiFileSequence = nullptr;
+    // (The timeline it was asked in may be gone by now: a macro's, deleted.)
+    if(sequence == nullptr || !timeline.isLiveSequence(*sequence)) return;
+    const auto* clip = timeline.getClip(*sequence, midiFileTrackId, midiFileClipId);
+    const auto* lane = timeline.getLane(*sequence, midiFileTrackId, midiFileClipId, midiFileLaneId);
+    if(clip == nullptr || lane == nullptr || lane->type != ofxOceanodeTimelineLaneType::PianoRoll) return;
+    clipFileErrorMessage.clear();
+    if(request == Request::Export) {
+        std::string name = clip->name + (clip->lanes.size() > 1 ? " " + lane->name : std::string());
+        for(auto& c : name) if(c == '/' || c == '\\' || c == ':') c = '_';
+        const auto result = ofSystemSaveDialog(name + ".mid", "Export MIDI file");
+        if(!result.bSuccess) return;
+        std::string path = result.filePath;
+        if(ofFilePath::getFileExt(path).empty()) path += ".mid";
+        // (The dialog ran its own event loop: look the lane up again.)
+        clip = timeline.isLiveSequence(*sequence) ? timeline.getClip(*sequence, midiFileTrackId, midiFileClipId) : nullptr;
+        lane = clip != nullptr ? timeline.getLane(*sequence, midiFileTrackId, midiFileClipId, midiFileLaneId) : nullptr;
+        if(lane == nullptr) return;
+        // (No tempo in the file: a timeline may run on a clock of its own, and
+        // the notes are on the beat grid whatever plays them.)
+        if(!ofxOceanodeTimelineMidiFile::save(path, lane->pianoNotes, ofxOceanodeTimelineClipTime::sourceDuration(*clip),
+                                              0.0, timeline.getTimeSignatureNumerator(),
+                                              timeline.getTimeSignatureDenominator(), &clipFileErrorMessage))
+            requestClipFileErrorPopup = true;
+        return;
+    }
+    if(timeline.isEditLocked()) return;
+    const auto result = ofSystemLoadDialog("Import MIDI file", false);
+    if(!result.bSuccess) return;
+    ofxOceanodeTimelineMidiFile::Contents file;
+    if(!ofxOceanodeTimelineMidiFile::load(result.filePath, file, &clipFileErrorMessage)) {
+        requestClipFileErrorPopup = true;
+        return;
+    }
+    if(file.notes.empty()) {
+        clipFileErrorMessage = "The MIDI file has no notes.";
+        requestClipFileErrorPopup = true;
+        return;
+    }
+    if(!timeline.isLiveSequence(*sequence)) return;
+    // One undo step of its own (the click's gesture ended before the dialog).
+    timeline.beginTimelineEdit(*sequence);
+    // The notes' indices change: nothing selected or dragged outlives them.
+    laneEditors.clearSelection();
+    timeline.setPianoLaneNotes(*sequence, midiFileTrackId, midiFileClipId, midiFileLaneId, std::move(file.notes), file.lengthBeats);
+    if(timeline.endTimelineEdit(*sequence)) {
+        undoOrder.push_back(sequence);
+        redoOrder.clear();
     }
 }
 
@@ -11199,6 +11258,13 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
             laneEditors.forType(lane->type).drawProperties(context);
             if(!context.noteGroupToEdit.empty())
                 openNoteGroupSetup(timeline, nullptr, track.id, context.noteGroupToEdit);
+            if(context.midiFileRequest != ofxOceanodeTimelineLaneEditorContext::MidiFile::None) {
+                midiFileRequest = context.midiFileRequest;
+                midiFileTrackId = track.id;
+                midiFileClipId = clip->id;
+                midiFileLaneId = lane->id;
+                midiFileSequence = &scope(timeline);
+            }
 
             ImGui::EndTabItem();
         }

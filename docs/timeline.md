@@ -1379,6 +1379,34 @@ builds on mutated notes, never on deviated ones. Voices, the scheduler and the
 roll's ghosts follow the deviated notes. Saved with the lane; older presets
 load with no deviation.
 
+## MIDI files
+
+A piano roll's Lane tab has **Import MIDI...** and **Export MIDI...**.
+
+**Import** replaces the lane's notes with a Standard MIDI File's (`.mid`,
+formats 0 and 1): the notes of all its tracks and channels together, each
+where the file has it -- a beat is a quarter note, whatever tempo the file was
+written at, and nothing is quantized. Velocity becomes the note's VEL;
+probability starts at 100% and mutation at 0. Controllers, pitch bend, program
+and tempo changes are skipped; a note the file never releases ends with its
+track. The roll's Low / High keys widen to show every note. A file longer than
+the clip's content makes the clip longer, up to the next whole bar: a
+repeating clip's loop grows (and the clip, when it showed less than one pass),
+a one-shot's end moves -- never past the track's next clip, and never shorter.
+The lane's other settings (targets, scale, mutation rules, chance curve) stay.
+One undo step. Files timed in SMPTE frames are refused.
+
+**Export** writes the lane's notes as written -- one pass of the clip's
+content, in its own beats, not stretched or repeated -- to a format 0 file on
+channel 1, 480 ticks to the beat, as long as the clip's content, with the
+meter and no tempo (the notes are on the beat grid). Probability, mutation, the chance curve and random
+deviation are not in the file. Velocity 0 is written as 1 (0 would be a
+note-off).
+
+The reader and writer are `ofxOceanodeTimelineMidiFile` (header only);
+`ofxOceanodeTimelineManager::setPianoLaneNotes` is what an import does to the
+lane and its clip.
+
 ## Piano chance curve
 
 Besides each note's own probability (the PROB strip's handles), a piano roll

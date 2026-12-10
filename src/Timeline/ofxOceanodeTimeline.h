@@ -2941,6 +2941,16 @@ public:
                                  double contentDurationBeats, bool repeatContent);
     bool setClipContentDuration(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                                  double contentDurationBeats, bool repeatContent);
+    // A Piano Roll lane's notes replaced by these (an imported MIDI file's):
+    // sorted by start, the roll's keys widened to show them all. Notes that
+    // go past the clip's content make it longer, to the next whole bar: a
+    // repeating clip's loop grows (and the clip, when it showed less than
+    // one pass), a one-shot's end moves -- up to the track's next clip.
+    // Never shorter. lengthBeats: the
+    // content the notes belong to (a file's length; 0 = up to the last note).
+    // False when the lane is not a Piano Roll.
+    bool setPianoLaneNotes(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
+                           const std::string& laneId, std::vector<ofxOceanodeTimelinePianoNote> notes, double lengthBeats = 0.0);
     bool consolidateClipContent(const std::string& trackId, const std::string& clipId);
     bool consolidateClipContent(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId);
     bool setClipStep(const std::string& trackId, const std::string& clipId, const std::string& laneId,
