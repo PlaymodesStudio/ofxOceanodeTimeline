@@ -78,6 +78,9 @@ private:
     struct AudioDropPreviewFile {
         std::string path;
         double durationSeconds = 0.0;
+        // A MIDI file (.mid): the length of the clip it makes, in beats.
+        bool midi = false;
+        double midiBeats = 0.0;
     };
     std::vector<std::string> audioDropPreviewPaths;
     std::vector<AudioDropPreviewFile> audioDropPreviewFiles;
@@ -102,6 +105,11 @@ private:
         std::string afterTrackId;  // new tracks go under this one (and what is inside it); empty: first
         float top = 0.0f, height = 0.0f; // the first outline's row
         int frame = -1;            // the frame it was outlined in
+        // MIDI files: the instrument row under the mouse (the track and its
+        // note routing group), where they become piano roll clips. Empty: a
+        // new track per file, placed like the new Wave tracks.
+        std::string noteTrackId, noteGroupId;
+        float noteTop = 0.0f, noteHeight = 0.0f;
     };
     AudioDropTarget audioDropTarget;
     AudioDropTarget audioDropTargetAt(ofxOceanodeTimelineManager& timeline, float x, float y);
@@ -109,6 +117,7 @@ private:
         std::vector<std::string> files;
         std::string trackId;
         std::string afterTrackId;
+        std::string noteTrackId, noteGroupId; // MIDI files (see AudioDropTarget)
         double beat = 0.0;
     };
     std::vector<AudioFileDrop> pendingAudioDrops;

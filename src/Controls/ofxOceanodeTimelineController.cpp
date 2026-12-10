@@ -770,12 +770,40 @@ double droppedWaveDurationSeconds(const std::string& path) {
 }
 }
 
+namespace {
+// A Standard MIDI File by its name (.mid / .midi, any case).
+bool isDroppedMidiFile(const std::string& path) {
+    const std::string extension = ofToLower(ofFilePath::getFileExt(path));
+    return extension == "mid" || extension == "midi";
+}
+// The length of the piano roll clip a dropped MIDI file makes: whole bars,
+// one at least (what setPianoLaneNotes grows a one-bar clip to).
+double droppedMidiClipBeats(const ofxOceanodeTimelineMidiFile::Contents& file, double beatsPerBar) {
+    const double bar = std::max(1.0 / 24.0, beatsPerBar);
+    double end = file.lengthBeats;
+    for(const auto& note : file.notes) end = std::max(end, note.startBeat + note.durationBeats);
+    return std::max(1.0, std::ceil(end / bar - 1e-6)) * bar;
+}
+}
+
 void ofxOceanodeTimelineController::updateAudioDropPreview(
     const std::vector<std::string>& files, float x, float y) {
     if(files != audioDropPreviewPaths) {
         audioDropPreviewPaths = files;
         audioDropPreviewFiles.clear();
         for(const auto& path : files) {
+            if(isDroppedMidiFile(path)) {
+                // (Read once per drag: these files are small.)
+                ofxOceanodeTimelineMidiFile::Contents file;
+                if(container != nullptr && ofxOceanodeTimelineMidiFile::load(path, file) && !file.notes.empty()) {
+                    AudioDropPreviewFile preview;
+                    preview.path = path;
+                    preview.midi = true;
+                    preview.midiBeats = droppedMidiClipBeats(file, container->getTimelineManager().getBeatsPerBar());
+                    audioDropPreviewFiles.push_back(preview);
+                }
+                continue;
+            }
             if(ofToLower(ofFilePath::getFileExt(path)) != "wav") continue;
             const double seconds = droppedWaveDurationSeconds(path);
             if(seconds > 0.0) audioDropPreviewFiles.push_back({path, seconds});
@@ -819,9 +847,22 @@ ofxOceanodeTimelineController::AudioDropTarget ofxOceanodeTimelineController::au
         if(track == nullptr) continue;
         if(track->isWaveTrack && y >= row.top && y < row.bottom) {
             target.trackId = row.trackId;
+            target.afterTrackId = row.trackId; // (MIDI files: their new tracks go under it)
             target.top = row.top;
             target.height = row.bottom - row.top;
             return target;
+        }
+        // An instrument's row: MIDI files become clips of its note routing
+        // group (the row's own; a folded track's first).
+        if(y >= row.top && y < row.bottom && !track->noteGroups.empty()) {
+            const auto* group = row.bindingId.empty() ? &track->noteGroups.front()
+                : ofxOceanodeTimelineManager::findNoteGroupForBinding(*track, row.bindingId);
+            if(group != nullptr) {
+                target.noteTrackId = row.trackId;
+                target.noteGroupId = group->id;
+                target.noteTop = row.top;
+                target.noteHeight = row.bottom - row.top;
+            }
         }
         if(row.top <= y && (above == nullptr || row.top >= above->top)) above = &row;
     }
@@ -850,9 +891,16 @@ void ofxOceanodeTimelineController::drawAudioDropPreview(ofxOceanodeTimelineMana
     audioDropTarget = audioDropTargetAt(timeline, audioDropPreviewX, audioDropPreviewY);
     audioDropTarget.frame = ImGui::GetFrameCount();
     const double beat = audioDropTarget.beat;
-    const bool newTrack = audioDropTarget.trackId.empty();
-    const float height = audioDropTarget.height;
-    float top = audioDropTarget.top;
+    // Where each file goes: a Wave file onto the Wave track under the mouse,
+    // a MIDI file onto the instrument row under it, else a new track each.
+    auto onRow = [&](const AudioDropPreviewFile& file) {
+        return file.midi ? !audioDropTarget.noteTrackId.empty() : !audioDropTarget.trackId.empty();
+    };
+    const bool newTrack = std::any_of(audioDropPreviewFiles.begin(), audioDropPreviewFiles.end(),
+                                      [&](const auto& file) { return !onRow(file); });
+    const float height = kWaveTrackMinHeight;
+    // (New tracks of MIDI files dragged over a Wave track open under it.)
+    float top = audioDropTarget.trackId.empty() ? audioDropTarget.top : audioDropTarget.top + audioDropTarget.height;
     auto* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(ImVec2(fileDropBounds.x, fileDropBounds.y),
                     ImVec2(fileDropBounds.getRight(), fileDropBounds.getBottom()), true);
@@ -864,19 +912,23 @@ void ofxOceanodeTimelineController::drawAudioDropPreview(ofxOceanodeTimelineMana
     }
     const float left = fileDropOriginX + beatToPixels(timeline, beat, fileDropBpm);
     for(const auto& file : audioDropPreviewFiles) {
-        // The exact content duration createWaveClipFromFile gives the clip (at the patch's tempo).
-        const double durationBeats = std::max(1.0 / kPPQ, file.durationSeconds *
+        // The exact content duration createWaveClipFromFile gives the clip (at
+        // the patch's tempo); a MIDI file's own beats, in whole bars.
+        const double durationBeats = file.midi ? file.midiBeats : std::max(1.0 / kPPQ, file.durationSeconds *
             std::max(1.0f, container != nullptr ? container->getTransportState().bpm : fileDropBpm) / 60.0);
+        const bool row = onRow(file);
+        const float rowTop = !row ? top : file.midi ? audioDropTarget.noteTop : audioDropTarget.top;
+        const float rowHeight = !row ? height : file.midi ? audioDropTarget.noteHeight : audioDropTarget.height;
         const float right = fileDropOriginX + beatToPixels(timeline, beat + durationBeats, fileDropBpm);
-        const ImVec2 min(left, top + 2), max(right, top + height - 2);
+        const ImVec2 min(left, rowTop + 2), max(right, rowTop + rowHeight - 2);
         dl->AddRectFilled(min, max, IM_COL32(100, 210, 255, 28), 3.0f);
         dl->AddRect(min, max, IM_COL32(100, 210, 255, 240), 3.0f, 0, 2.0f);
-        const auto label = (newTrack ? "+ Wave Track: " : "") + ofFilePath::getFileName(file.path) +
-            "  (" + ofToString(file.durationSeconds, 2) + " s)";
+        const auto label = (row ? "" : file.midi ? "+ Track: " : "+ Wave Track: ") + ofFilePath::getFileName(file.path) +
+            (file.midi ? "  (" + ofToString(file.midiBeats, 2) + " beats)" : "  (" + ofToString(file.durationSeconds, 2) + " s)");
         dl->PushClipRect(min, max, true);
-        dl->AddText(ImVec2(left + 6, top + 7), IM_COL32(190, 235, 255, 255), label.c_str());
+        dl->AddText(ImVec2(left + 6, rowTop + 7), IM_COL32(190, 235, 255, 255), label.c_str());
         dl->PopClipRect();
-        if(newTrack) top += height;
+        if(!row) top += height;
     }
     dl->PopClipRect();
 }
@@ -891,7 +943,7 @@ void ofxOceanodeTimelineController::queueAudioDrop(const std::vector<std::string
     if(lastTimelineDrawFrame < ImGui::GetFrameCount() - 1 || (!outlined && !fileDropBounds.inside(x, y))) return;
     AudioFileDrop drop;
     for(const auto& path : files) {
-        if(ofToLower(ofFilePath::getFileExt(path)) == "wav") drop.files.push_back(path);
+        if(ofToLower(ofFilePath::getFileExt(path)) == "wav" || isDroppedMidiFile(path)) drop.files.push_back(path);
     }
     if(drop.files.empty()) return;
     auto& timeline = container->getTimelineManager();
@@ -900,6 +952,8 @@ void ofxOceanodeTimelineController::queueAudioDrop(const std::vector<std::string
     drop.beat = target.beat;
     drop.trackId = target.trackId;
     drop.afterTrackId = target.afterTrackId;
+    drop.noteTrackId = target.noteTrackId;
+    drop.noteGroupId = target.noteGroupId;
     // Import on the next draw, outside all track/clip iteration.
     pendingAudioDrops.push_back(std::move(drop));
 }
@@ -924,6 +978,37 @@ void ofxOceanodeTimelineController::importDroppedAudio(ofxOceanodeTimelineManage
             }
         }
         for(const auto& path : drop.files) {
+            if(isDroppedMidiFile(path)) {
+                // A piano roll clip with the file's notes: on the instrument
+                // row it was dropped on, else on a new track named after it
+                // (its Targets tab gives it something to play). Read first:
+                // a file with no notes leaves nothing behind.
+                ofxOceanodeTimelineMidiFile::Contents file;
+                if(!ofxOceanodeTimelineMidiFile::load(path, file) || file.notes.empty()) continue;
+                const std::string name = ofFilePath::getBaseName(path);
+                auto& sequence = scope(timeline);
+                // One bar, which the notes then make as long as the file.
+                const double bar = timeline.getBeatsPerBar();
+                std::string trackId = drop.noteTrackId, clipId, laneId;
+                if(!trackId.empty())
+                    clipId = timeline.createNoteGroupClip(sequence, trackId, drop.noteGroupId, name, drop.beat, bar, &laneId);
+                const bool newTrack = clipId.empty();
+                if(newTrack) {
+                    trackId = timeline.createTrack(sequence, name);
+                    clipId = timeline.createClip(sequence, trackId, name, drop.beat, bar);
+                    if(!clipId.empty())
+                        laneId = timeline.createLane(sequence, trackId, clipId, "Notes", ofxOceanodeTimelineLaneType::PianoRoll);
+                }
+                if(laneId.empty() || !timeline.setPianoLaneNotes(sequence, trackId, clipId, laneId, std::move(file.notes), file.lengthBeats)) {
+                    if(newTrack) timeline.removeTrack(sequence, trackId);
+                    else if(!clipId.empty()) timeline.removeClip(sequence, trackId, clipId);
+                    continue;
+                }
+                if(newTrack) timeline.moveTrack(sequence, trackId, parentId, index++);
+                selectedClips.clear();
+                selectedClips.insert({trackId, clipId});
+                continue;
+            }
             auto trackId = drop.trackId;
             const bool newTrack = trackId.empty();
             if(newTrack) trackId = timeline.createWaveTrack(scope(timeline), ofFilePath::getBaseName(path));

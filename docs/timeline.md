@@ -62,8 +62,8 @@ A track that drives a parameter or plays an instrument needs that parameter
 or node, so it is still made from the canvas: a parameter's **Add to
 Timeline** menu, or an instrument node's menu. The **+ Track** menu lists
 them greyed out, with where to go. Tracks also appear without the menu when
-audio files are dropped on empty timeline space, and from **Duplicate
-track**, pasting, and loading a clip onto a new track.
+audio or MIDI files are dropped on empty timeline space (see **MIDI files**),
+and from **Duplicate track**, pasting, and loading a clip onto a new track.
 
 In a parameter's **Add to Timeline Track** menu, choosing an existing track
 adds a lane to the selected clip on that track and opens its editor. An open
@@ -1402,6 +1402,21 @@ channel 1, 480 ticks to the beat, as long as the clip's content, with the
 meter and no tempo (the notes are on the beat grid). Probability, mutation, the chance curve and random
 deviation are not in the file. Velocity 0 is written as 1 (0 would be a
 note-off).
+
+**Dragging a MIDI file from the Finder** (`.mid` / `.midi`) onto the timeline
+makes a piano roll clip with its notes, starting where it is dropped (on the
+snap) and as long as the file in whole bars, one at least. The outline shown
+while dragging is that clip. Dropped on an instrument's row -- a track with a
+note routing group -- the clip is one of that group's, on that track, and
+plays the instrument (a folded track: its first group); its end stops at the
+track's next clip, the whole file still in its content. Dropped anywhere
+else, each file gets a new track named after it, under the track it was
+dropped on: its piano roll has no targets yet -- give it Pitch and Gate in
+the lane's Targets tab. Several files, Wave files among them, are one undo
+step. A file that is not MIDI inside, or has no notes, makes nothing. Like
+dropped Wave files, the clip starts where it is dropped whatever is there:
+several files on one instrument row start together, and a drop inside a clip
+overlaps it.
 
 The reader and writer are `ofxOceanodeTimelineMidiFile` (header only);
 `ofxOceanodeTimelineManager::setPianoLaneNotes` is what an import does to the

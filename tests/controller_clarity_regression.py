@@ -17,6 +17,7 @@ native.fixture.CASES = r'''
 #include "imgui_internal.h"
 #include "Controls/Editors/ofxOceanodeTimelineEditorUi.h"
 #include "Controls/Editors/ofxOceanodeTimelinePianoRollEditor.h"
+#include "Timeline/ofxOceanodeTimelineMidiFile.h"
 #include <cstdlib>
 class ClarityProbe : public ofxOceanodeNodeModel {
 public:
@@ -1138,6 +1139,121 @@ int main() {
         assert((under+1)->isWaveTrack && (under+1)->clips.size()==1 && (under+1)->parentId==under->parentId);
     }
     assert(model.undoTimelineEdit()); assert(model.editSequence().tracks.size()==trackCount);
+    {
+        // A MIDI file dropped where no instrument row is: a new track named
+        // after it, right under the track it was dropped on, with one piano
+        // roll clip holding its notes, as long as the file in whole bars.
+        namespace midi=ofxOceanodeTimelineMidiFile;
+        const auto stamp=ofToString(ofGetElapsedTimeMicros());
+        const auto midiPath=std::filesystem::temp_directory_path()/("timeline-drop-"+stamp+".MID");
+        const std::vector<ofxOceanodeTimelinePianoNote> phrase={{0,1,38,0.8f,1},{2,1.5,90,0.5f,1},{5,0.5,60,1.0f,1}};
+        assert(midi::save(midiPath.string(),phrase,6.0));
+        const double bar=model.getBeatsPerBar();
+        const double expectedLength=std::ceil(6.0/bar-1e-6)*bar;
+        const auto clipsOnT=model.getTrack(t)->clips.size();
+        dropAt(dx,normalY,midiPath.string());
+        assert(ui.pendingAudioDrops.size()==1 && ui.pendingAudioDrops.front().noteTrackId.empty());
+        const double midiBeat=ui.pendingAudioDrops.front().beat;
+        frame();
+        assert(model.editSequence().tracks.size()==trackCount+1 && model.getTrack(t)->clips.size()==clipsOnT);
+        {
+            const auto& tracks=model.editSequence().tracks;
+            const auto under=std::find_if(tracks.begin(),tracks.end(),[&](const auto& track){return track.id==t;});
+            assert(under!=tracks.end() && under+1!=tracks.end());
+            const auto& made=*(under+1);
+            assert(!made.isWaveTrack && made.parentId==under->parentId && made.clips.size()==1);
+            assert(made.name==ofFilePath::getBaseName(midiPath.string()));
+            const auto& clip=made.clips.front();
+            assert(std::abs(clip.startBeat-midiBeat)<1e-6 && std::abs(clip.durationBeats-expectedLength)<1e-6);
+            assert(std::abs(clip.contentDurationBeats-expectedLength)<1e-6);
+            assert(clip.lanes.size()==1 && clip.lanes.front().type==ofxOceanodeTimelineLaneType::PianoRoll);
+            const auto& notes=clip.lanes.front().pianoNotes;
+            assert(notes.size()==3 && notes[0].pitch==38 && notes[1].pitch==90 && notes[2].pitch==60);
+            assert(std::abs(notes[1].startBeat-2.0)<1e-6 && std::abs(notes[1].durationBeats-1.5)<1e-6);
+            assert(clip.lanes.front().pianoHighPitch>=90 && clip.lanes.front().pianoLowPitch<=38);
+            assert(ui.selectedClips.count({made.id,clip.id})==1);
+        }
+        assert(model.undoTimelineEdit()); assert(model.editSequence().tracks.size()==trackCount);
+        // Not MIDI inside, and a file with no notes: nothing is made.
+        const auto badPath=std::filesystem::temp_directory_path()/("timeline-drop-bad-"+stamp+".mid");
+        { std::ofstream bad(badPath,std::ios::binary); bad<<"not a midi file"; }
+        dropAt(dx,normalY,badPath.string()); frame();
+        assert(midi::save(badPath.string(),{},4.0));
+        dropAt(dx,normalY,badPath.string()); frame();
+        assert(model.editSequence().tracks.size()==trackCount && model.getTrack(t)->clips.size()==clipsOnT);
+        // Hover feedback: an outline as long as the clip will be, the model untouched.
+        frame();
+        const auto hoverModel=model.toJson();
+        ui.updateAudioDropPreview({midiPath.string(),badPath.string()},dx,normalY);
+        assert(ui.audioDropPreviewActive && ui.audioDropPreviewFiles.size()==1);
+        assert(ui.audioDropPreviewFiles.front().midi && ui.audioDropPreviewFiles.front().midiBeats==expectedLength);
+        frame(1250,ImVec2(-FLT_MAX,-FLT_MAX));
+        {
+            float previewLeft=FLT_MAX, previewRight=-FLT_MAX;
+            for(const auto* list : ImGui::GetDrawData()->CmdLists)
+                for(const auto& vertex : list->VtxBuffer)
+                    if(vertex.col==IM_COL32(100,210,255,240)) {
+                        previewLeft=std::min(previewLeft,vertex.pos.x);
+                        previewRight=std::max(previewRight,vertex.pos.x);
+                    }
+            const double previewBeat=ui.audioDropTarget.beat;
+            const float expectedLeft=ui.fileDropOriginX+ui.beatToPixels(model,previewBeat,ui.fileDropBpm);
+            const float expectedRight=ui.fileDropOriginX+ui.beatToPixels(model,previewBeat+expectedLength,ui.fileDropBpm);
+            assert(std::abs(previewLeft-expectedLeft)<2 && std::abs(previewRight-expectedRight)<2);
+        }
+        assert(model.toJson()==hoverModel && ui.pendingAudioDrops.empty());
+        ui.updateAudioDropPreview({},dx,normalY);
+        assert(!ui.audioDropPreviewActive);
+        frame();
+        // A Wave file and a MIDI file dropped together: a track each, one undo step.
+        ui.queueAudioDrop({samplePath.string(),midiPath.string()},dx,normalY);
+        assert(ui.pendingAudioDrops.size()==1 && ui.pendingAudioDrops.front().files.size()==2);
+        frame();
+        assert(model.editSequence().tracks.size()==trackCount+2);
+        assert(model.undoTimelineEdit()); assert(model.editSequence().tracks.size()==trackCount);
+        // On an instrument's row: a clip of its note routing group, on that
+        // track, playing what the group plays. No new track.
+        assert(model.getTrack(t)->bindings.size()>=2);
+        frame();
+        auto rowOfT=std::find_if(ui.clipDropRows.begin(),ui.clipDropRows.end(),[&](const auto& row){return row.trackId==t;});
+        assert(rowOfT!=ui.clipDropRows.end());
+        const std::string pitchId=rowOfT->bindingId.empty() ? model.getTrack(t)->bindings[0].id : rowOfT->bindingId;
+        std::string gateId;
+        for(const auto& binding : model.getTrack(t)->bindings) if(binding.id!=pitchId && gateId.empty()) gateId=binding.id;
+        const auto beforeGroup=model.toJson();
+        const auto groupId=model.createNoteGroup(t,"Drop notes",pitchId,gateId,std::string());
+        assert(!groupId.empty());
+        frame();
+        rowOfT=std::find_if(ui.clipDropRows.begin(),ui.clipDropRows.end(),[&](const auto& row){
+            return row.trackId==t && (row.bindingId.empty() || row.bindingId==pitchId || row.bindingId==gateId);});
+        assert(rowOfT!=ui.clipDropRows.end());
+        dropAt(dx,(rowOfT->top+rowOfT->bottom)*0.5f,midiPath.string());
+        assert(ui.pendingAudioDrops.size()==1 && ui.pendingAudioDrops.front().noteTrackId==t);
+        assert(ui.pendingAudioDrops.front().noteGroupId==groupId);
+        frame();
+        assert(model.editSequence().tracks.size()==trackCount && model.getTrack(t)->clips.size()==clipsOnT+1);
+        {
+            const ofxOceanodeTimelineClip* made=nullptr;
+            for(const auto& clip : model.getTrack(t)->clips)
+                if(clip.name==ofFilePath::getBaseName(midiPath.string())) made=&clip;
+            assert(made!=nullptr && made->lanes.size()==1);
+            const auto& lane=made->lanes.front();
+            assert(lane.type==ofxOceanodeTimelineLaneType::PianoRoll && lane.pianoNotes.size()==3);
+            assert(lane.pianoPitchBindingId==pitchId && lane.pianoGateBindingId==gateId);
+            // The whole file is its content; its end stops at the track's next clip.
+            assert(std::abs(made->contentDurationBeats-expectedLength)<1e-6);
+            double room=expectedLength;
+            for(const auto& other : model.getTrack(t)->clips)
+                if(other.id!=made->id && other.startBeat>made->startBeat+1e-9) room=std::min(room,other.startBeat-made->startBeat);
+            assert(std::abs(made->durationBeats-std::max(bar,room))<1e-6);
+        }
+        assert(model.undoTimelineEdit()); assert(model.getTrack(t)->clips.size()==clipsOnT);
+        // (The group was this block's own: the timeline goes on as it was.)
+        model.removeNoteGroup(t,groupId,false);
+        assert(model.toJson()==beforeGroup);
+        frame();
+        std::filesystem::remove(midiPath); std::filesystem::remove(badPath);
+    }
     // Unsupported files, unreadable WAVs, and drops outside the canvas leave
     // no empty tracks or placeholder clips behind.
     dropAt(dx,normalY,"/tmp/not-audio.txt"); frame();
