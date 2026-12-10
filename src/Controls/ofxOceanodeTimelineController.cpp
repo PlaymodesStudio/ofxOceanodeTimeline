@@ -11624,10 +11624,10 @@ void ofxOceanodeTimelineController::drawNoteGroupSetupPopup(ofxOceanodeTimelineM
         noteSetupVoices = ofClamp(noteSetupVoices, 0, 128);
         ImGui::SameLine();
         if(noteSetupVoices == 0)
-            ImGui::TextDisabled(instrument != nullptr ? "(%d, the instrument's)" : "(as many as overlap)",
+            ImGui::TextDisabled(instrument != nullptr && instrument->voices > 0 ? "(%d, the instrument's)" : "(as many as overlap)",
                                 instrument != nullptr ? instrument->voices : 0);
         if(ImGui::IsItemHovered() || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("How many notes play at once. A note past that takes the voice of the oldest one.\n0: the instrument's own voice count.");
+            ImGui::SetTooltip("How many notes play at once. A note past that takes the voice of the oldest one.\n0: the instrument's own voice count, or as many as overlap when it has none.");
     }
 
     // The parameters, by hand (or to check what the instrument uses).

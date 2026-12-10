@@ -4646,7 +4646,7 @@ bool ofxOceanodeTimelineManager::setClipLaneType(ofxOceanodeTimelineSequence& se
             int voices = 0;
             std::vector<std::string> names;
             const auto* track = getTrack(sequence, trackId);
-            if(track == nullptr || !drumGridInstrument(*track, *lane, voices, names)) voices = 4;
+            if(track == nullptr || !drumGridInstrument(*track, *lane, voices, names) || voices <= 0) voices = 4;
             lane->drumRows = ofxOceanodeTimelineDrumGrid::defaultRows(std::max(1, voices), names,
                 std::min(16.0, clip == nullptr ? 4.0 : clip->contentDurationBeats));
             lane->drumStepFollow = true;
