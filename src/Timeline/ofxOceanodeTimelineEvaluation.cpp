@@ -2175,6 +2175,49 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                         // hold a voice: a failed note neither cuts the one before
                         // it nor moves the slot's pitch. Mutating notes play as
                         // this repeat changed them.
+                        // Source beats map to timeline beats linearly around the
+                        // playhead (clipSourceBeat's inverse within this repeat).
+                        const double timelinePerSource = placement.map.ratio / std::max(kEpsilon, sourcePerTimelineBeat(clip));
+                        auto timelineBeatOf = [&](double noteSourceBeat) {
+                            return beatPosition + (noteSourceBeat - sourceBeat) * timelinePerSource;
+                        };
+                        const bool loopWraps = loopEnabled && context.pass > 0 &&
+                            loopEndBeat > loopStartBeat + kEpsilon && beatPosition >= loopStartBeat - kEpsilon &&
+                            beatPosition < loopEndBeat;
+                        // After a loop wrap a voice may still be releasing the last note
+                        // it played before the loop end: until it opens a note of this
+                        // pass it keeps that note's pitch and velocity (as that pass
+                        // rolled them), so the tail is not moved to another pitch.
+                        std::vector<uint8_t> carried;
+                        std::vector<int> carriedPitch;
+                        std::vector<float> carriedVelocity;
+                        auto carryFrom = [&](const ofxOceanodeTimelinePianoVoicing& from,
+                                             const std::vector<ofxOceanodeTimelinePianoNote>& fromNotes) {
+                            const size_t slots = from.slotNotes.size();
+                            carried.assign(slots, 0);
+                            carriedPitch.assign(slots, 0);
+                            carriedVelocity.assign(slots, 0.0f);
+                            for(size_t slot = 0; slot < slots; ++slot) {
+                                const auto& slotNotes = from.slotNotes[slot];
+                                for(auto it = slotNotes.rbegin(); it != slotNotes.rend(); ++it) {
+                                    if(*it >= fromNotes.size() || timelineBeatOf(fromNotes[*it].startBeat) >= loopEndBeat - 1e-6) continue;
+                                    carried[slot] = 1;
+                                    carriedPitch[slot] = fromNotes[*it].pitch;
+                                    carriedVelocity[slot] = fromNotes[*it].velocity;
+                                    break;
+                                }
+                            }
+                        };
+                        if(loopWraps && !clip.repeatContent) {
+                            if(voicing->chance) {
+                                // Copied out before this pass's playback is asked for
+                                // (the cache may drop one for the other).
+                                auto previousContext = context;
+                                --previousContext.pass;
+                                const auto& before = repeatPlayback(placement.contextFrom(previousContext), track, clip, lane, shared, pianoRepeat);
+                                carryFrom(before.voicing, before.mutated ? before.lane.pianoNotes : lane.pianoNotes);
+                            } else carryFrom(*voicing, lane.pianoNotes);
+                        }
                         const auto* playedNotes = &lane.pianoNotes;
                         if(voicing->chance) {
                             const auto& played = repeatPlayback(copyContext, track, clip, lane, shared, pianoRepeat);
@@ -2188,15 +2231,6 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                         // loop end (legato across the wrap): after the first
                         // pass, that note waits the gap too, or the gate never
                         // closes and the instrument does not strike again.
-                        // Source beats map to timeline beats linearly around the
-                        // playhead (clipSourceBeat's inverse within this repeat).
-                        const double timelinePerSource = placement.map.ratio / std::max(kEpsilon, sourcePerTimelineBeat(clip));
-                        auto timelineBeatOf = [&](double noteSourceBeat) {
-                            return beatPosition + (noteSourceBeat - sourceBeat) * timelinePerSource;
-                        };
-                        const bool loopWraps = loopEnabled && context.pass > 0 &&
-                            loopEndBeat > loopStartBeat + kEpsilon && beatPosition >= loopStartBeat - kEpsilon &&
-                            beatPosition < loopEndBeat;
                         auto loopRetrigger = [&](size_t n) {
                             if(!loopWraps || voicing->slot[n] < 0) return false;
                             if(std::abs(timelineBeatOf(notes[n].startBeat) - loopStartBeat) > 1e-6) return false;
@@ -2218,6 +2252,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                         // whose pitch/velocity the slot holds (the last one opened;
                         // before any, the previous repeat's last or the first one).
                         std::vector<long long> sounding(width, -1), held(width, -1);
+                        std::vector<uint8_t> opened(width, 0);   // a note of this pass has opened there
                         for(int slot = 0; slot < std::min(width, slotCount); ++slot) {
                             const auto& slotNotes = voicing->slotNotes[slot];
                             if(slotNotes.empty()) continue;
@@ -2228,6 +2263,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             for(auto it = std::make_reverse_iterator(startsLater); it != slotNotes.rend(); ++it) {
                                 if(openAt(*it) > sourceBeat) continue;
                                 held[slot] = static_cast<long long>(*it);
+                                opened[slot] = 1;
                                 if(isPlaying && sourceBeat < voicing->end[*it] &&
                                    pianoProbabilityPasses(lane.pianoNotes[*it], pianoCycle,
                                        shared == nullptr ? lane.probabilitySeed : shared->noteLanes[*it]->probabilitySeed,
@@ -2296,6 +2332,11 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                 for(size_t slot = 0; slot < outputWidth; ++slot) {
                                     std::string slotValue = slot < static_cast<size_t>(width)
                                         ? valueOf(sounding[slot], held[slot]) : std::string(role == 1 ? "0" : "");
+                                    // Still on the note it played before the loop wrapped.
+                                    if(role != 1 && slot < static_cast<size_t>(width) && !opened[slot] &&
+                                       slot < carried.size() && carried[slot])
+                                        slotValue = role == 0 ? automationText::formatInt(carriedPitch[slot])
+                                                              : automationText::formatFloat(carriedVelocity[slot]);
                                     // A slot with no notes: like slot 0 (nothing sounds there).
                                     if(slotValue.empty()) slotValue = slotValues.empty() ? (role == 0 ? "60" : "0") : slotValues.front();
                                     slotValues.push_back(std::move(slotValue));
