@@ -2287,8 +2287,28 @@ bool ofxOceanodeTimelineManager::setNoteGroupKitRole(ofxOceanodeTimelineSequence
     return true;
 }
 
+bool ofxOceanodeTimelineManager::setNoteGroupDuration(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                      const std::string& groupId, const std::string& durationBindingId) {
+    return setNoteGroupKitRole(sequence, trackId, groupId, durationBindingId, 0);
+}
+
+bool ofxOceanodeTimelineManager::setNoteGroupFilter(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                    const std::string& groupId, const std::string& filterBindingId) {
+    return setNoteGroupKitRole(sequence, trackId, groupId, filterBindingId, 1);
+}
+
+bool ofxOceanodeTimelineManager::setNoteGroupStutter(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                     const std::string& groupId, const std::string& stutterBindingId) {
+    return setNoteGroupKitRole(sequence, trackId, groupId, stutterBindingId, 2);
+}
+
 bool ofxOceanodeTimelineManager::renameNoteGroup(const std::string& trackId, const std::string& groupId, const std::string& name) {
-    auto* group = getNoteGroup(trackId, groupId);
+    return renameNoteGroup(editSequence(), trackId, groupId, name);
+}
+
+bool ofxOceanodeTimelineManager::renameNoteGroup(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                 const std::string& groupId, const std::string& name) {
+    auto* group = getNoteGroup(sequence, trackId, groupId);
     if(group == nullptr || name.empty()) return false;
     group->name = name;
     return true;
@@ -2308,7 +2328,12 @@ bool ofxOceanodeTimelineManager::removeNoteGroup(ofxOceanodeTimelineSequence& se
 }
 
 bool ofxOceanodeTimelineManager::setNoteGroupVoices(const std::string& trackId, const std::string& groupId, int voices) {
-    auto* group = getNoteGroup(trackId, groupId);
+    return setNoteGroupVoices(editSequence(), trackId, groupId, voices);
+}
+
+bool ofxOceanodeTimelineManager::setNoteGroupVoices(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                    const std::string& groupId, int voices) {
+    auto* group = getNoteGroup(sequence, trackId, groupId);
     if(group == nullptr) return false;
     group->voices = std::max(0, std::min(voices, 128));
     invalidateEvaluationIndexes();

@@ -11812,18 +11812,18 @@ void ofxOceanodeTimelineController::drawNoteGroupSetupPopup(ofxOceanodeTimelineM
         const std::string stutterId = chosen == nullptr ? std::string() : kitBinding(chosen->stutterPath);
         if(editing) {
             timeline.setNoteGroupRoles(scope(timeline), trackId, noteSetupEditGroupId, roleIds[0], roleIds[1], roleIds[2]);
-            if(!durationId.empty()) timeline.setNoteGroupDuration(trackId, noteSetupEditGroupId, durationId);
-            if(!filterId.empty()) timeline.setNoteGroupFilter(trackId, noteSetupEditGroupId, filterId);
-            if(!stutterId.empty()) timeline.setNoteGroupStutter(trackId, noteSetupEditGroupId, stutterId);
-            timeline.renameNoteGroup(trackId, noteSetupEditGroupId, name);
-            timeline.setNoteGroupVoices(trackId, noteSetupEditGroupId, noteSetupVoices);
+            if(!durationId.empty()) timeline.setNoteGroupDuration(scope(timeline), trackId, noteSetupEditGroupId, durationId);
+            if(!filterId.empty()) timeline.setNoteGroupFilter(scope(timeline), trackId, noteSetupEditGroupId, filterId);
+            if(!stutterId.empty()) timeline.setNoteGroupStutter(scope(timeline), trackId, noteSetupEditGroupId, stutterId);
+            timeline.renameNoteGroup(scope(timeline), trackId, noteSetupEditGroupId, name);
+            timeline.setNoteGroupVoices(scope(timeline), trackId, noteSetupEditGroupId, noteSetupVoices);
         } else {
             const std::string groupId = timeline.createNoteGroup(scope(timeline), trackId, name, roleIds[0], roleIds[1], roleIds[2]);
             if(!groupId.empty()) {
-                timeline.setNoteGroupVoices(trackId, groupId, noteSetupVoices);
-                if(!durationId.empty()) timeline.setNoteGroupDuration(trackId, groupId, durationId);
-                if(!filterId.empty()) timeline.setNoteGroupFilter(trackId, groupId, filterId);
-                if(!stutterId.empty()) timeline.setNoteGroupStutter(trackId, groupId, stutterId);
+                timeline.setNoteGroupVoices(scope(timeline), trackId, groupId, noteSetupVoices);
+                if(!durationId.empty()) timeline.setNoteGroupDuration(scope(timeline), trackId, groupId, durationId);
+                if(!filterId.empty()) timeline.setNoteGroupFilter(scope(timeline), trackId, groupId, filterId);
+                if(!stutterId.empty()) timeline.setNoteGroupStutter(scope(timeline), trackId, groupId, stutterId);
                 std::string laneId;
                 const std::string clipId = timeline.createNoteGroupClip(scope(timeline), trackId, groupId, name, noteSetupClipStart,
                                                                         noteSetupClipDuration, &laneId,

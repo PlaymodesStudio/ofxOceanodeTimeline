@@ -2643,12 +2643,22 @@ public:
     bool setNoteGroupStutter(const std::string& trackId, const std::string& groupId,
                              const std::string& stutterBindingId);
     bool renameNoteGroup(const std::string& trackId, const std::string& groupId, const std::string& name);
+    // The same on a given timeline (the one an editor shows, which is not
+    // always the edit target).
+    bool setNoteGroupDuration(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& groupId,
+                              const std::string& durationBindingId);
+    bool setNoteGroupFilter(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& groupId,
+                            const std::string& filterBindingId);
+    bool setNoteGroupStutter(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& groupId,
+                             const std::string& stutterBindingId);
+    bool renameNoteGroup(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& groupId, const std::string& name);
     // removeBindings: also remove the member parameters from the timeline;
     // otherwise they become ordinary rows again.
     bool removeNoteGroup(const std::string& trackId, const std::string& groupId, bool removeBindings);
     bool removeNoteGroup(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& groupId, bool removeBindings);
     // 0 = automatic (see ofxOceanodeTimelineNoteGroup::voices).
     bool setNoteGroupVoices(const std::string& trackId, const std::string& groupId, int voices);
+    bool setNoteGroupVoices(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& groupId, int voices);
     ofxOceanodeTimelineNoteGroup* getNoteGroup(const std::string& trackId, const std::string& groupId);
     ofxOceanodeTimelineNoteGroup* getNoteGroup(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& groupId);
     static const ofxOceanodeTimelineNoteGroup* findNoteGroupForBinding(const ofxOceanodeTimelineTrack& track,
