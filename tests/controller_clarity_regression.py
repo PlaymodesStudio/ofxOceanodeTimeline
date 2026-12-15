@@ -419,6 +419,9 @@ int main() {
     assert(ImGui::GetCurrentContext()->OpenPopupStack.empty() && model.toJson()["timelines"][0]["tracks"]==beforeImport);
     ui.editorState.editorTrackId=t; ui.editorState.editorClipId=c;
     ui.editorState.editorLaneId=curve; ui.editorState.clipEditorOpen=true;
+    // A piano roll shown for the first time in a session centres its key
+    // range on its notes: that first view comes before the comparison.
+    frame();
     const auto before=model.toJson()["timelines"][0]["tracks"];
     frame(); frame(1250,ImVec2(-100,-100),false,"clip-editor");
     assert(ui.editorState.clipEditorOpen && ui.editorState.editorClipId==c && model.toJson()["timelines"][0]["tracks"]==before);

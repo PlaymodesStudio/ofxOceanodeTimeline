@@ -1,4 +1,5 @@
 #include "ofxOceanodeTimelinePianoRollEditor.h"
+#include <functional>
 #include "ofxOceanodeTimelineLaneEditorUi.h"
 #include "ofxOceanodeContainer.h"
 #include "ofxOceanodeParameter.h"
@@ -173,11 +174,12 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
     propertyLabel("High");
     ImGui::DragInt("##High", &lane->pianoHighPitch, 0.25f, 0, 127);
     lane->pianoHighPitch = std::max(lane->pianoLowPitch, lane->pianoHighPitch);
-    ImGui::TextDisabled("G: selected notes slide");
+    ImGui::TextDisabled("Right-click a note: slide (G)");
     if(ImGui::IsItemHovered())
         ImGui::SetTooltip("A slide note plays no note of its own: over its length, the notes sounding when it starts\n"
                           "glide to its pitch and to its note handle values, and stay there. Drawn as a ramp.\n"
-                          "Select notes and press G to turn them into slides, or back.");
+                          "Right-click a note (or a selection) and tick Slide, or press G over the roll, to turn notes\n"
+                          "into slides, or back. Delete removes the selected notes.");
     propertyLabel("Vel");
     ImGui::SliderFloat("##Vel", &lane->pianoDefaultVelocity, 0.0f, 1.0f, "%.2f");
     ImGui::Checkbox("Live edit sound", &lane->pianoLiveEditSound);
@@ -1183,32 +1185,6 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         return result;
     };
 
-    if(hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-        int hitIndex = -1;
-        for(int i = static_cast<int>(lane->pianoNotes.size()) - 1; i >= 0; --i) {
-            const auto& note = lane->pianoNotes[i];
-            if(atPitch(note, pitch) && sourceBeat >= note.startBeat && sourceBeat <= note.startBeat + note.durationBeats) {
-                hitIndex = i;
-                break;
-            }
-        }
-        if(hitIndex >= 0) {
-            // Right-clicking a note that's part of a multi-selection
-            // deletes the whole group; right-clicking any other note
-            // (selected alone, or not selected at all) deletes just it.
-            std::set<int> toDelete;
-            if(pianoSelectedNoteIndices.count(hitIndex) > 0 && pianoSelectedNoteIndices.size() > 1) {
-                toDelete = pianoSelectedNoteIndices;
-            } else {
-                toDelete.insert(hitIndex);
-            }
-            for(auto it = toDelete.rbegin(); it != toDelete.rend(); ++it) {
-                if(*it >= 0 && *it < static_cast<int>(lane->pianoNotes.size()))
-                    lane->pianoNotes.erase(lane->pianoNotes.begin() + *it);
-            }
-            pianoSelectedNoteIndices.clear();
-        }
-    }
     auto noteUnderMouse = [&]() {
         for(int i = static_cast<int>(lane->pianoNotes.size()) - 1; i >= 0; --i) {
             const auto& note = lane->pianoNotes[i];
@@ -1217,6 +1193,17 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         }
         return -1;
     };
+    // Right-click a note: its properties. One outside the selection becomes
+    // the selection; one inside it keeps it, and the menu edits them all.
+    // (Notes are removed with Delete, never by a click.)
+    if(hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        const int hitIndex = noteUnderMouse();
+        if(hitIndex >= 0) {
+            if(pianoSelectedNoteIndices.count(hitIndex) == 0) pianoSelectedNoteIndices = {hitIndex};
+            pianoMenuNoteIndex = hitIndex;
+            ImGui::OpenPopup("Piano note menu");
+        }
+    }
     // Within this many beats of a note's end, a press resizes instead of moving.
     const double edgeThreshold = std::max(grid * 0.2,
         std::abs(beatAtOffset(mouse.x - timelineMin.x + 6.0f) - timelineBeat));
@@ -1441,6 +1428,10 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
        ImGui::IsKeyPressed(ImGuiKey_V, false)) {
         pianoSelectedNoteIndices = pastePianoNotes(*lane, pianoNoteClipboard(), snappedSource);
     }
+    auto forSelectedNotes = [&](const std::function<void(ofxOceanodeTimelinePianoNote&)>& change) {
+        for(int index : pianoSelectedNoteIndices)
+            if(index >= 0 && index < static_cast<int>(lane->pianoNotes.size())) change(lane->pianoNotes[index]);
+    };
     // G: the selected notes become slide notes, or notes again (as the first one turns).
     if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && (hovered || valueStripHovered) &&
        !pianoSelectedNoteIndices.empty() && !ImGui::IsAnyItemActive() && !ImGui::GetIO().WantTextInput &&
@@ -1449,8 +1440,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         bool slide = true;
         for(int index : pianoSelectedNoteIndices)
             if(index >= 0 && index < static_cast<int>(lane->pianoNotes.size())) { slide = !lane->pianoNotes[index].slide; break; }
-        for(int index : pianoSelectedNoteIndices)
-            if(index >= 0 && index < static_cast<int>(lane->pianoNotes.size())) lane->pianoNotes[index].slide = slide;
+        forSelectedNotes([&](ofxOceanodeTimelinePianoNote& note) { note.slide = slide; });
     }
     if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !pianoSelectedNoteIndices.empty() && !ImGui::IsAnyItemActive() &&
@@ -1525,7 +1515,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     } else if(!ImGui::IsMouseDown(ImGuiMouseButton_Left)) pianoChanceDragPoint = -1;
     if(valueStripHovered && !(chanceCurveEdit && hoveredField == 1)) {
         const char* fieldNames[] = {hoveredExpression != nullptr ? hoveredExpression->name.c_str() : "velocity", "probability", "mutation"};
-        ImGui::SetTooltip("%sDrag a selected handle to scale the selection proportionally. Drag across other handles to paint %s. Right-click for a numeric value.",
+        ImGui::SetTooltip("%sDrag a selected handle to scale the selection proportionally. Drag across other handles to paint %s.\nRight-click for a numeric value (on a selected note's handle: for every selected note).",
                           hoveredField == 2 ? "Mutation: chance the note plays changed by the lane's Mutate rules, rolled every repeat.\n" : "",
                           fieldNames[hoveredField]);
         // The gesture stays with the strip it began in.
@@ -1533,6 +1523,15 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             pianoValueExpression = hoveredExpression != nullptr ? hoveredExpression->id : std::string();
         if(ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             pianoNumericNoteIndex = hitPianoValueHandle();
+            // Handles of notes starting together share a spot: with several
+            // notes selected, a selected one of them is the one meant.
+            if(pianoNumericNoteIndex >= 0 && pianoSelectedNoteIndices.size() > 1 &&
+               pianoSelectedNoteIndices.count(pianoNumericNoteIndex) == 0) {
+                const double start = lane->pianoNotes[pianoNumericNoteIndex].startBeat;
+                for(int index : pianoSelectedNoteIndices)
+                    if(index >= 0 && index < static_cast<int>(lane->pianoNotes.size()) &&
+                       std::abs(lane->pianoNotes[index].startBeat - start) < 1e-6) { pianoNumericNoteIndex = index; break; }
+            }
             if(pianoNumericNoteIndex >= 0) {
                 pianoNumericField = hoveredField == 0 ? PianoNumericField::Velocity
                     : hoveredField == 1 ? PianoNumericField::Probability : PianoNumericField::Mutation;
@@ -1687,12 +1686,51 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         pianoDragSnapshot.clear();
         pianoValueSnapshot.clear();
     }
+    // A note's properties (right-click on it): the whole selection's, when
+    // the note is one of several selected.
+    if(ImGui::BeginPopup("Piano note menu")) {
+        // Its note is always selected: once it isn't (Delete, Cmd+X), the
+        // index may name another note, so the menu closes.
+        if(pianoMenuNoteIndex >= 0 && pianoMenuNoteIndex < static_cast<int>(lane->pianoNotes.size()) &&
+           pianoSelectedNoteIndices.count(pianoMenuNoteIndex) > 0) {
+            const bool several = pianoSelectedNoteIndices.size() > 1;
+            auto change = [&](const std::function<void(ofxOceanodeTimelinePianoNote&)>& edit) {
+                if(several) forSelectedNotes(edit);
+                else edit(lane->pianoNotes[pianoMenuNoteIndex]);
+            };
+            const auto shown = lane->pianoNotes[pianoMenuNoteIndex];
+            if(several) ImGui::Text("%d piano notes", static_cast<int>(pianoSelectedNoteIndices.size()));
+            else ImGui::TextUnformatted("Piano note");
+            contextMenuSection(several ? "Properties (selected notes)" : "Properties");
+            bool slide = shown.slide;
+            if(ImGui::Checkbox("Slide", &slide)) change([&](ofxOceanodeTimelinePianoNote& note) { note.slide = slide; });
+            if(ImGui::IsItemHovered())
+                ImGui::SetTooltip("A slide note plays no note of its own: over its length, the notes sounding when it starts\n"
+                                  "glide to its pitch and to its note handle values, and stay there. Also key G.");
+            auto amount = [&](const char* label, float ofxOceanodeTimelinePianoNote::*field) {
+                float value = shown.*field;
+                ImGui::SetNextItemWidth(110.0f);
+                if(ImGui::SliderFloat(label, &value, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+                    change([&](ofxOceanodeTimelinePianoNote& note) { note.*field = value; });
+            };
+            amount("Velocity", &ofxOceanodeTimelinePianoNote::velocity);
+            amount("Probability", &ofxOceanodeTimelinePianoNote::probability);
+            amount("Mutation", &ofxOceanodeTimelinePianoNote::mutation);
+            ImGui::Separator();
+            ImGui::TextDisabled(several ? "Delete key: remove them" : "Delete key: remove it");
+        } else ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     if(ImGui::BeginPopup("Piano note value")) {
         if(pianoNumericNoteIndex >= 0 &&
            pianoNumericNoteIndex < static_cast<int>(lane->pianoNotes.size()) &&
            pianoNumericField != PianoNumericField::None) {
-            ImGui::TextUnformatted("Piano note");
-            contextMenuSection("Value");
+            // A selected note's handle sets the whole selection's.
+            const bool inSelection = pianoSelectedNoteIndices.count(pianoNumericNoteIndex) > 0 &&
+                                     pianoSelectedNoteIndices.size() > 1;
+            if(inSelection) ImGui::Text("%d piano notes", static_cast<int>(pianoSelectedNoteIndices.size()));
+            else ImGui::TextUnformatted("Piano note");
+            contextMenuSection(inSelection ? "Value (selected notes)" : "Value");
             ImGui::SetNextItemWidth(110.0f);
             const int field = pianoNumericField == PianoNumericField::Velocity ? 0
                 : pianoNumericField == PianoNumericField::Probability ? 1 : 2;
@@ -1700,12 +1738,11 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             const char* labels[] = {numericStrip != nullptr ? numericStrip->name.c_str() : "Velocity", "Probability", "Mutation"};
             if(ImGui::InputFloat(labels[field], &pianoNumericValue, 0.01f, 0.1f, "%.3f")) {
                 pianoNumericValue = ofClamp(pianoNumericValue, 0.0f, 1.0f);
-                noteValue(lane->pianoNotes[pianoNumericNoteIndex], field) = pianoNumericValue;
+                if(inSelection) forSelectedNotes([&](ofxOceanodeTimelinePianoNote& note) { noteValue(note, field) = pianoNumericValue; });
+                else noteValue(lane->pianoNotes[pianoNumericNoteIndex], field) = pianoNumericValue;
             }
             if(field == 2) {
                 // The note's mutation group; a selected note moves the whole selection.
-                const bool inSelection = pianoSelectedNoteIndices.count(pianoNumericNoteIndex) > 0 &&
-                                         pianoSelectedNoteIndices.size() > 1;
                 contextMenuSection(inSelection ? "Group (selected notes)" : "Group");
                 auto assign = [&](int group) {
                     if(inSelection) {

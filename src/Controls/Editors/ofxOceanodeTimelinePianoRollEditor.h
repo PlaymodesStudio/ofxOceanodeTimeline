@@ -108,5 +108,7 @@ private:
     enum class PianoNumericField { None, Velocity, Probability, Mutation };
     PianoNumericField pianoNumericField = PianoNumericField::None;
     int pianoNumericNoteIndex = -1;
+    // The note whose properties menu (right-click on it) is open.
+    int pianoMenuNoteIndex = -1;
     float pianoNumericValue = 0.0f;
 };

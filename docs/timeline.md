@@ -106,7 +106,15 @@ rows instead. A clip affecting several parameters appears on several target
 rows; these are views of the same clip, not copies. Selection highlights every
 appearance. Both views keep the same clip selection and open editor.
 
-Double-click a clip to open its editor. The hamburger button before the
+Double-click a clip to open its editor. A piano roll clip opens instead in a
+big floating **Piano roll** window: the keyboard, the notes, the VEL / PROB /
+MUT and note handle strips, and the lane's Lane, Mutate and Rndm tabs (and its
+tools) beside them. The window has its own zoom (x1 fits the clip; Cmd/Ctrl +
+wheel zooms at the mouse, Shift + wheel or the bar under the roll scrolls) and
+keeps its size and place. It is a window of its own, always in front of the
+application's (canvas and timeline included) until it is closed. The track stays as it was: its arrow still
+unfolds the inline editor, where targets are assigned, and while the window is
+open the lane's inline roll only shows the notes. The hamburger button before the
 track header's **+** opens a floating **Clip settings** window for shared timing. Lane headers show user names and editor types;
 **Content** contains the lane's name, editor type and settings,
 and **Targets** contains its destinations. **Add target...** searches compatible
@@ -232,7 +240,18 @@ In the piano roll's **VEL** and **PROB** strips, click and drag across the
 vertical handles to paint several notes in one gesture. Fast strokes interpolate
 values for every crossed handle, and notes starting together receive the same
 value. Dragging repeated or stretched copies edits their shared source notes.
-Right-click a handle to enter an exact value.
+Right-click a handle to enter an exact value. On the handle of a note that is
+one of several selected, the value is given to every selected note.
+
+Right-click a note in the roll for its properties: **Slide**, velocity,
+probability and mutation. A note outside the selection becomes the selection;
+one inside it keeps it, and the menu edits all of them. Notes are removed with
+the Delete key (select them first), not by a click.
+
+A **slide** note (also key G over the roll, on the selection) is drawn as a
+ramp and plays no note of its own: over its length, the notes sounding when it
+starts glide to its pitch (a chord in parallel), its velocity and its note
+handle values, and stay there.
 
 ## Timing tools
 

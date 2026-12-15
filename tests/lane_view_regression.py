@@ -219,6 +219,55 @@ int main() {
     assert(ui.scopeEditorOnTrack(track) && folded(a) && folded(b) && !folded(c));
     fullFrame(ImVec2(-100, -100), false, "clip-focus-folding");
 
+    // A double-click on a piano roll clip opens its roll in a big floating
+    // window and leaves the track's editor as it was. While the window is
+    // open the inline lane only shows the notes; the window goes with its clip.
+    {
+        const auto piano = model.createClip(track, "Notes", 8, 4);
+        const auto roll = model.createLane(track, piano, "Roll", ofxOceanodeTimelineLaneType::PianoRoll);
+        model.getLane(track, piano, roll)->pianoNotes = {{0, 1, 60, 0.8f, 1}, {1, 1, 64, 0.8f, 1}};
+        fullFrame(); fullFrame();
+        const bool wasOpen = ui.scopeEditorOnTrack(track);
+        assert(!ui.pianoWindowOpen && !ui.pianoRollWindowShows(roll));
+        const auto point = clipPoint(piano);
+        for(int i = 0; i < 25; ++i) fullFrame(point);
+        click(point); click(point);
+        assert(ui.pianoWindowOpen && ui.pianoWindowTrackId == track && ui.pianoWindowClipId == piano && ui.pianoWindowLaneId == roll);
+        assert(ui.pianoRollWindowShows(roll) && ui.scopeEditorOnTrack(track) == wasOpen);
+        for(int i = 0; i < 3; ++i) fullFrame();
+        ImGuiWindow* pianoWindow = nullptr;
+        for(auto* window : ImGui::GetCurrentContext()->Windows)
+            if(window->Active && !(window->Flags & ImGuiWindowFlags_ChildWindow) &&
+               std::string(window->Name).find("###timelinePianoRoll") != std::string::npos) pianoWindow = window;
+        assert(pianoWindow && pianoWindow->Size.x > 900 && pianoWindow->Size.y > 600);
+        assert(std::string(pianoWindow->Name).find("Filter / Notes") != std::string::npos);
+        fullFrame(ImVec2(-100, -100), false, "piano-roll-window");
+        const auto& notes = model.getLane(track, piano, roll)->pianoNotes;
+        assert(notes.size() == 2 && notes[0].pitch == 60 && notes[1].pitch == 64);
+        // The roll is edited in the window: a click on an empty spot adds a
+        // note, and Delete removes that note, never the (selected) clip.
+        {
+            const ImVec2 spot(pianoWindow->Pos.x + pianoWindow->Size.x * 0.8f, pianoWindow->Pos.y + 100.0f);
+            click(spot);
+            assert(notes.size() == 3);
+            const size_t clips = model.getTrack(track)->clips.size();
+            io.AddKeyEvent(ImGuiKey_Delete, true); fullFrame(spot);
+            io.AddKeyEvent(ImGuiKey_Delete, false); fullFrame(spot); fullFrame();
+            assert(notes.size() == 2 && model.getTrack(track)->clips.size() == clips && ui.pianoWindowOpen);
+        }
+        // It is an OS window of its own kept above the application's (as the
+        // morph windows): a click on the timeline does not send it behind.
+        assert(pianoWindow->WindowClass.ViewportFlagsOverrideSet & ImGuiViewportFlags_TopMost);
+        assert(pianoWindow->WindowClass.ViewportFlagsOverrideSet & ImGuiViewportFlags_NoAutoMerge);
+        // The clip's removal closes it.
+        for(int i = 0; i < 25; ++i) fullFrame();
+        model.removeClip(track, piano);
+        fullFrame(); fullFrame();
+        assert(!ui.pianoWindowOpen);
+        ui.editorState.editorClipId = second; ui.editorState.editorLaneId = c;
+        fullFrame();
+    }
+
     // A vertical trackpad swipe stops at a view of [0, 2 * last clip end].
     // The last clip is on the other track; changing its length updates the limit.
     ui.followPlayhead = false;

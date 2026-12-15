@@ -745,6 +745,67 @@ int main() {
         heights=before;
         paintFrame(950,700,false);
     }
+    {
+        // Right-click a note: it is selected and its properties menu opens;
+        // nothing is removed. A left click that closes the menu adds no note.
+        // Delete then removes the selected note.
+        auto* menuLane=model.getLane(trackId,paintClip,paintLane);
+        const auto notes=menuLane->pianoNotes; const auto selection=pianoEditor.pianoSelectedNoteIndices;
+        const int low=menuLane->pianoLowPitch, high=menuLane->pianoHighPitch;
+        menuLane->pianoLowPitch=60; menuLane->pianoHighPitch=69;
+        menuLane->pianoNotes={{0,0.5,60,0.9f,1},{1,0.5,62,0.9f,1},{2,0.5,64,0.9f,1},
+            {3,0.5,65,0.9f,1},{3.5,0.5,67,0.9f,1},{1,0.5,69,0.9f,1}};
+        const auto notesForMenu=menuLane->pianoNotes;
+        pianoEditor.pianoSelectedNoteIndices.clear();
+        const auto before=model.toJson();
+        const float nx=px(1.25)-3.0f, ny=117.0f; // the A (69) at beat 1, on the top row
+        paintFrame(nx,ny,false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right,true); paintFrame(nx,ny,false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right,false); paintFrame(nx,ny,false);
+        assert(model.toJson()==before);
+        assert((pianoEditor.pianoSelectedNoteIndices==std::set<int>{5}) && pianoEditor.pianoMenuNoteIndex==5);
+        assert(ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId));
+        paintFrame(px(0.3),ny,false); paintFrame(px(0.3),ny,true); paintFrame(px(0.3),ny,false);
+        paintFrame(px(0.3),ny,false);
+        assert(!ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId));
+        assert(model.toJson()==before && (pianoEditor.pianoSelectedNoteIndices==std::set<int>{5}));
+        // A right-click on a selected note keeps the selection.
+        pianoEditor.pianoSelectedNoteIndices={1,5};
+        paintFrame(nx,ny,false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right,true); paintFrame(nx,ny,false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right,false); paintFrame(nx,ny,false);
+        assert((pianoEditor.pianoSelectedNoteIndices==std::set<int>{1,5}) && model.toJson()==before);
+        paintFrame(950,700,false); paintFrame(950,700,true); paintFrame(950,700,false); paintFrame(950,700,false);
+        assert(!ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId) && model.toJson()==before);
+        // Delete with the menu open removes the note and closes the menu.
+        pianoEditor.pianoSelectedNoteIndices.clear();
+        paintFrame(px(3.75)-3.0f,151.0f,false); // the G (67) at beat 3.5, the last note in time
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right,true); paintFrame(px(3.75)-3.0f,151.0f,false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right,false); paintFrame(px(3.75)-3.0f,151.0f,false);
+        assert((pianoEditor.pianoSelectedNoteIndices==std::set<int>{4}) && ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId));
+        io.AddKeyEvent(ImGuiKey_Delete,true); paintFrame(950,700,false);
+        io.AddKeyEvent(ImGuiKey_Delete,false); paintFrame(950,700,false); paintFrame(950,700,false);
+        assert(menuLane->pianoNotes.size()==5 && !ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId));
+        menuLane->pianoNotes=notesForMenu;
+        // A right-click on the VEL handle of one of several selected notes asks
+        // for a value for them all: of the two notes at beat 1, the selected one.
+        pianoEditor.pianoSelectedNoteIndices={0,5};
+        const auto beforeValue=model.toJson();
+        paintFrame(px(1),297.0f,false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right,true); paintFrame(px(1),297.0f,false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right,false); paintFrame(px(1),297.0f,false);
+        assert(pianoEditor.pianoNumericNoteIndex==5 && ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId));
+        assert((pianoEditor.pianoSelectedNoteIndices==std::set<int>{0,5}) && model.toJson()==beforeValue);
+        paintFrame(950,700,false); paintFrame(950,700,true); paintFrame(950,700,false); paintFrame(950,700,false);
+        assert(!ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId) && model.toJson()==beforeValue);
+        pianoEditor.pianoSelectedNoteIndices={5};
+        io.AddKeyEvent(ImGuiKey_Delete,true); paintFrame(950,700,false);
+        io.AddKeyEvent(ImGuiKey_Delete,false); paintFrame(950,700,false);
+        assert(menuLane->pianoNotes.size()==5 && pianoEditor.pianoSelectedNoteIndices.empty());
+        for(const auto& note:menuLane->pianoNotes) assert(note.pitch!=69);
+        menuLane->pianoNotes=notes; menuLane->pianoLowPitch=low; menuLane->pianoHighPitch=high;
+        pianoEditor.pianoSelectedNoteIndices=selection;
+    }
     // Delete is owned by the focused selection even with the mouse outside the roll.
     io.AddKeyEvent(ImGuiKey_Delete,true);
     paintFrame(950,700,false);

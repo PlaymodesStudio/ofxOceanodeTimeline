@@ -1861,8 +1861,10 @@ void ofxOceanodeTimelineController::drawBeforeWindows() {
     if(container != nullptr) {
         auto& timeline = container->getTimelineManager();
         dropDeadScopes(timeline); // before any read of a scope's sequence
+        // (The floating piano roll is the lane in focus while it is open.)
         laneEditors.updateMonitoring(timeline, editorSequence(timeline),
-                                     editorState.clipEditorOpen ? editorState.editorLaneId : "");
+                                     pianoWindowOpen ? pianoWindowLaneId
+                                     : editorState.clipEditorOpen ? editorState.editorLaneId : "");
     }
     if(secondary() || container == nullptr) return;
     auto& timeline = container->getTimelineManager();
@@ -6376,6 +6378,15 @@ void ofxOceanodeTimelineController::draw() {
                     editorState.lastClipForTrack[track.id] = clip.id;
                     expandClipLanes(track, clip.id);
                 };
+                // The piano roll a double-click here opens: this row's lane, or
+                // (a row that shows the whole clip) the clip's first piano roll.
+                auto pianoRollLaneOf = [&]() -> const ofxOceanodeTimelineLane* {
+                    if(rowScope != nullptr || track.isMorphTrack || track.isMacroTrack() || track.isWaveTrack) return nullptr;
+                    if(lane != nullptr) return lane->type == ofxOceanodeTimelineLaneType::PianoRoll ? lane : nullptr;
+                    for(const auto& candidate : clip.lanes)
+                        if(candidate.type == ofxOceanodeTimelineLaneType::PianoRoll) return &candidate;
+                    return nullptr;
+                };
                 ofxOceanodeTimelineMorphOverlap morphOverlap;
                 if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && track.isMorphTrack) {
                     // An overlap is over the two clips it joins: there, the
@@ -6387,6 +6398,11 @@ void ofxOceanodeTimelineController::draw() {
                 } else if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && track.isMacroTrack()) {
                     // Into the macro's own timeline (next frame: never mid-iteration).
                     requestPlacedScope(timeline, track);
+                } else if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !track.isGlobalTrack && pianoRollLaneOf() != nullptr) {
+                    // A piano roll clip: its roll in a big floating window.
+                    // The track stays as it is (its arrow unfolds the inline editor).
+                    openPianoRollWindow(track.id, clip.id, pianoRollLaneOf()->id);
+                    selectedClips = {memberKey};
                 } else if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && scopeEditorOnTrack(track.id)) {
                     closeTrackEditor(track.id);
                 } else if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !track.isGlobalTrack) {
@@ -9457,6 +9473,7 @@ void ofxOceanodeTimelineController::draw() {
     drawClipImportPopup(timeline);
     drawPasteNoticePopup();
     drawClipSettingsWindow(timeline, endBeat);
+    drawPianoRollWindow(timeline, endBeat, transportState.beatPosition);
     drawMorphWindows(timeline);
     finishHistoryGesture(timeline);
 }
@@ -10243,6 +10260,165 @@ void ofxOceanodeTimelineController::drawRuler(ofxOceanodeTimelineManager& timeli
 
 }
 
+void ofxOceanodeTimelineController::openPianoRollWindow(const std::string& trackId, const std::string& clipId,
+                                                        const std::string& laneId) {
+    const bool same = pianoWindowOpen && pianoWindowLaneId == laneId && pianoWindowClipId == clipId && pianoWindowRef == scopeRef();
+    pianoWindowOpen = true;
+    pianoWindowFocus = true;
+    pianoWindowTrackId = trackId;
+    pianoWindowClipId = clipId;
+    pianoWindowLaneId = laneId;
+    pianoWindowRef = scopeRef();
+    if(!same) { pianoWindowZoom = 1.0f; pianoWindowScrollX = 0.0f; }
+}
+
+void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManager& timeline, double endBeat, double beatPosition) {
+    if(!pianoWindowOpen) return;
+    auto close = [&]() { pianoWindowOpen = false; };
+    if(!(pianoWindowRef == scopeRef())) { close(); return; }
+    const RowScopeGuard outer(*this, nullptr);
+    auto* track = timeline.getTrack(scope(timeline), pianoWindowTrackId);
+    auto* clip = track == nullptr ? nullptr : timeline.getClip(scope(timeline), track->id, pianoWindowClipId);
+    auto* lane = clip == nullptr ? nullptr : timeline.getLane(scope(timeline), track->id, clip->id, pianoWindowLaneId);
+    if(lane == nullptr || lane->type != ofxOceanodeTimelineLaneType::PianoRoll) { close(); return; }
+
+    // Big, in the middle, the first time; then where and as large as it was left.
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x * 0.8f, viewport->WorkSize.y * 0.75f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    if(pianoWindowFocus) { ImGui::SetNextWindowFocus(); pianoWindowFocus = false; }
+    const std::string title = "Piano roll - " + track->name + " / " + clip->name +
+        (clip->lanes.size() > 1 ? " / " + lane->name : std::string()) + "###timelinePianoRoll" + ofToString(windowId);
+    bool open = true;
+    // Always in front, as the morph windows are: an OS window of its own kept
+    // above the application's, so a click on the canvas or the timeline does
+    // not send it behind them. Only closing it hides it.
+    static ImGuiWindowClass floating;
+    floating.ViewportFlagsOverrideSet = ImGuiViewportFlags_TopMost | ImGuiViewportFlags_NoAutoMerge;
+    ImGui::SetNextWindowClass(&floating);
+    if(ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        const ReadOnlyInputGuard readOnly(timeline.isEditLocked());
+        const ScheduledContentEditGuard scheduledEdits(timeline, scope(timeline), track->id, clip->id);
+        const float fallbackBpm = container->getTransportState().bpm;
+        auto& laneEditor = laneEditors.forType(lane->type);
+
+        // Zoom: 1 fits the clip in the window.
+        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SliderFloat("##pianoWindowZoom", &pianoWindowZoom, 1.0f, 32.0f, "Zoom x%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Horizontal zoom: x1 fits the clip in the window.\nCmd/Ctrl + wheel zooms at the mouse, Shift + wheel scrolls.");
+        ImGui::SameLine();
+        if(ImGui::SmallButton("Fit##pianoWindow")) { pianoWindowZoom = 1.0f; pianoWindowScrollX = 0.0f; }
+        ImGui::SameLine();
+        ImGui::TextDisabled("Right-click a note: properties. Delete: remove the selection.");
+
+        const ImVec2 available = ImGui::GetContentRegionAvail();
+        const float panelWidth = std::min(std::max(200.0f, kLabelWidth - 10.0f), std::max(120.0f, available.x * 0.4f));
+        pianoWindowFocusedLaneId = lane->id;
+        // The view comes with the canvas, further down: the tabs read its snap only.
+        const float keyboardReserve = laneEditors.keyboardReserve(lane->type);
+        const float scrollbarHeight = ImGui::GetStyle().ScrollbarSize;
+        const float canvasWidth = std::max(40.0f, available.x - panelWidth - ImGui::GetStyle().ItemSpacing.x);
+        const float rollWidth = std::max(20.0f, canvasWidth - keyboardReserve);
+        const ofxOceanodeTimelineEditorView fitView(timeline, fallbackBpm, endBeat, snapEnabled, effectiveRulerSnapBeats);
+        const double clipEnd = clip->startBeat + std::max(1e-6, clip->durationBeats);
+        const float fitPixels = std::max(1.0f, fitView.beatToPixels(clipEnd) - fitView.beatToPixels(clip->startBeat));
+        const double ratio = std::max(1e-6, static_cast<double>(rollWidth) * pianoWindowZoom / fitPixels);
+        const ofxOceanodeTimelineEditorView view(timeline, fallbackBpm, endBeat, snapEnabled, effectiveRulerSnapBeats, 0.0, ratio);
+        ofxOceanodeTimelineLaneEditorContext context{timeline, *container, scope(timeline), *track, *clip, *lane,
+                                                   view, pianoWindowFocusedLaneId, true, {}};
+        context.targetPaths = patchTargetPaths();
+        context.targetGroups = patchTargets().groups;
+        laneEditor.drawToolWindows(context);
+
+        // The lane's tabs, as in its inline editor (targets are assigned there).
+        ImGui::BeginChild("##pianoWindowProperties", ImVec2(panelWidth, available.y), false);
+        if(ImGui::BeginTabBar("##pianoWindowTabs")) {
+            if(ImGui::BeginTabItem("Lane")) {
+                laneEditor.drawProperties(context);
+                ImGui::EndTabItem();
+            }
+            if(laneEditor.hasMutation() && ImGui::BeginTabItem("Mutate")) {
+                laneEditor.drawMutation(context);
+                ImGui::EndTabItem();
+            }
+            if(laneEditor.hasRandomDeviation() && ImGui::BeginTabItem("Rndm")) {
+                laneEditor.drawRandomDeviation(context);
+                ImGui::EndTabItem();
+            }
+            if(const char* extraTab = laneEditor.extraTabLabel()) {
+                if(ImGui::BeginTabItem(extraTab)) {
+                    laneEditor.drawExtraTab(context);
+                    ImGui::EndTabItem();
+                }
+            }
+            ImGui::EndTabBar();
+        }
+        ImGui::EndChild();
+        if(!context.requestedTargetPath.empty())
+            pendingTargetAssignment = {track->id, clip->id, lane->id, context.requestedTargetPath, context.requestedTargetRole, &scope(timeline)};
+        if(!context.noteGroupToEdit.empty()) openNoteGroupSetup(timeline, nullptr, track->id, context.noteGroupToEdit);
+        if(context.midiFileRequest != ofxOceanodeTimelineLaneEditorContext::MidiFile::None) {
+            midiFileRequest = context.midiFileRequest;
+            midiFileTrackId = track->id;
+            midiFileClipId = clip->id;
+            midiFileLaneId = lane->id;
+            midiFileSequence = &scope(timeline);
+        }
+
+        ImGui::SameLine();
+        const ImVec2 canvasMin = ImGui::GetCursorScreenPos();
+        const ImVec2 canvasMax(canvasMin.x + canvasWidth, canvasMin.y + std::max(60.0f, available.y - scrollbarHeight - 10.0f));   // (room under MUT for a zero's handle)
+        const float zoneLeft = canvasMin.x + keyboardReserve;
+        const float contentPixels = view.beatToPixels(clipEnd) - view.beatToPixels(clip->startBeat);
+        const float maxScroll = std::max(0.0f, contentPixels - rollWidth);
+        ImGui::InvisibleButton("##pianoWindowCanvas", ImVec2(canvasMax.x - canvasMin.x, canvasMax.y - canvasMin.y));
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const bool canvasHovered = ImGui::IsItemHovered() && mouse.x >= zoneLeft;
+        if(ImGui::IsItemHovered()) {
+            const auto& io = ImGui::GetIO();
+            if(io.KeyCtrl && io.MouseWheel != 0.0f) {
+                // Zoom keeping the beat under the mouse where it is.
+                const float before = pianoWindowZoom;
+                pianoWindowZoom = ofClamp(pianoWindowZoom * std::pow(1.2f, io.MouseWheel), 1.0f, 32.0f);
+                const float at = std::max(0.0f, mouse.x - zoneLeft);
+                pianoWindowScrollX = (pianoWindowScrollX + at) * (pianoWindowZoom / before) - at;
+            } else {
+                const float wheel = io.MouseWheelH != 0.0f ? io.MouseWheelH : io.KeyShift ? io.MouseWheel : 0.0f;
+                pianoWindowScrollX -= wheel * 60.0f;
+            }
+        }
+        // (A zoom this frame scrolls against the last frame's width: clamped again next frame.)
+        pianoWindowScrollX = ofClamp(pianoWindowScrollX, 0.0f, std::max(maxScroll, maxScroll * 32.0f));
+        const float scrollX = std::min(pianoWindowScrollX, maxScroll);
+        const ImVec2 timelineMin(zoneLeft - scrollX - view.beatToPixels(clip->startBeat), canvasMin.y);
+        const float clipX1 = zoneLeft - scrollX, clipX2 = clipX1 + contentPixels;
+        const float left = std::max(zoneLeft, clipX1), right = std::min(canvasMax.x, clipX2);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(canvasMin, canvasMax, mutedTrackColor(track->color, 0.13f, 0.26f));
+        if(right > left) {
+            dl->PushClipRect(canvasMin, ImVec2(canvasMax.x, canvasMax.y + 8.0f), true);
+            laneEditor.drawCanvas(context, {canvasMin, canvasMax, timelineMin, zoneLeft, left, right, canvasHovered, beatPosition});
+            const float playheadX = timelineMin.x + view.beatToPixels(beatPosition);
+            if(beatPosition >= 0.0 && playheadX >= left && playheadX <= right)
+                dl->AddLine(ImVec2(playheadX, canvasMin.y), ImVec2(playheadX, canvasMax.y), kPlayhead, 2);
+            dl->PopClipRect();
+        }
+        // Its scrollbar, under the roll.
+        if(maxScroll > 0.5f) {
+            const ImRect bar(ImVec2(zoneLeft, canvasMax.y + 10.0f), ImVec2(canvasMax.x, canvasMax.y + 10.0f + scrollbarHeight));
+            ImS64 scroll = static_cast<ImS64>(scrollX);
+            if(ImGui::ScrollbarEx(bar, ImGui::GetID("##pianoWindowScroll"), ImGuiAxis_X, &scroll,
+                                  static_cast<ImS64>(rollWidth), static_cast<ImS64>(contentPixels), ImDrawFlags_RoundCornersAll))
+                pianoWindowScrollX = static_cast<float>(scroll);
+        } else pianoWindowScrollX = 0.0f;
+        ImGui::SetCursorScreenPos(ImVec2(canvasMin.x, canvasMax.y + 10.0f));
+        ImGui::Dummy(ImVec2(canvasWidth, scrollbarHeight));
+    }
+    ImGui::End();
+    if(!open) close();
+}
+
 void ofxOceanodeTimelineController::drawClipSettingsWindow(ofxOceanodeTimelineManager& timeline, double endBeat) {
     if(!clipSettingsOpen) return;
     if(!(clipSettingsRef == scopeRef())) { clipSettingsOpen = false; return; }
@@ -10870,7 +11046,9 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
             editorRowClipId = clip->id;
         }
     };
-    const bool isFocused = focusedTrack && lane->id == editorState.editorLaneId;
+    // (A lane open in the floating piano roll is edited there: here it only shows.)
+    const bool inPianoWindow = pianoRollWindowShows(lane->id);
+    const bool isFocused = focusedTrack && lane->id == editorState.editorLaneId && !inPianoWindow;
     const auto view = editorView(timeline, fallbackBpm, endBeat);
     ofxOceanodeTimelineLaneEditorContext context{timeline, *container, scope(timeline), track, *clip, *lane,
                                                view, editorState.editorLaneId, isFocused, {}};
@@ -10878,7 +11056,7 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
     context.targetGroups = targetGroups;
     auto& laneEditor = laneEditors.forType(lane->type);
     // (Here, not with the canvas: folded, or scrolled out of sight, the lane keeps its tool windows.)
-    laneEditor.drawToolWindows(context);
+    if(!inPianoWindow) laneEditor.drawToolWindows(context);
     auto drawLaneMenu = [&](bool propertiesPanel) {
         const std::string menuId = "##laneMenu" + lane->id;
         // The entire properties pad owns the menu, controls included, unless

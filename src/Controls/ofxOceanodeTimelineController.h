@@ -823,6 +823,21 @@ private:
     std::string inspectedTargetPath;
     void drawTargetInspector(ofxOceanodeTimelineManager& timeline);
     void drawClipSettingsWindow(ofxOceanodeTimelineManager& timeline, double endBeat);
+    // A piano roll in a big floating window of its own (double-click on a
+    // piano roll clip): the roll, its strips and the lane's tabs, with its
+    // own zoom (1: the clip fits the window) and scroll. While it is open the
+    // lane's inline editor only shows it: one place edits a lane at a time.
+    void openPianoRollWindow(const std::string& trackId, const std::string& clipId, const std::string& laneId);
+    void drawPianoRollWindow(ofxOceanodeTimelineManager& timeline, double endBeat, double beatPosition);
+    bool pianoRollWindowShows(const std::string& laneId) const {
+        return pianoWindowOpen && rowScope == nullptr && pianoWindowLaneId == laneId && pianoWindowRef == scopeRef();
+    }
+    bool pianoWindowOpen = false;
+    bool pianoWindowFocus = false;
+    std::string pianoWindowTrackId, pianoWindowClipId, pianoWindowLaneId;
+    std::string pianoWindowFocusedLaneId;   // what its editor reads as the lane in focus: its own
+    ofxOceanodeTimelineManager::TimelineRef pianoWindowRef;
+    float pianoWindowZoom = 1.0f, pianoWindowScrollX = 0.0f;
     bool clipSettingsOpen = false;
     bool clipSettingsFocus = false;
     std::string clipSettingsTrackId, clipSettingsClipId;
