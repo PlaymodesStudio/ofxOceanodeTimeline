@@ -6441,6 +6441,7 @@ void ofxOceanodeTimelineController::draw() {
                                         : ClipDragMode::Move;
                     clipDragStartMouseX = mouse.x;
                     clipDragStartMouseY = mouse.y;
+                    clipPressBeat = clipDragMode == ClipDragMode::Move ? std::max(0.0, clickedBeat) : -1.0;
                     dragSourceBindingId = currentRowBindingId;
                     dragSourceLaneId = lane != nullptr ? lane->id : (clip.lanes.empty() ? std::string() : clip.lanes.front().id);
                     clipDragCommitted = false;
@@ -9303,6 +9304,11 @@ void ofxOceanodeTimelineController::draw() {
                         clipDragMode == ClipDragMode::RepeatStart ? ofxOceanodeTimelineEndEdit::Repeat
                                                                   : ofxOceanodeTimelineEndEdit::Trim);
             }
+            // A click on a clip's body, released without a drag: the playhead
+            // there, as a click on empty track space.
+            if(clipDragMode == ClipDragMode::Move && !clipDragCommitted && clipPressBeat >= 0.0)
+                seekShownTimeline(timeline, snapBeat(clipPressBeat));
+            clipPressBeat = -1.0;
             clipDragMode = ClipDragMode::None;
             clipDragCommitted = false;
             draggingTrackId.clear();

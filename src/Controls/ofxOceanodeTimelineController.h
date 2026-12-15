@@ -331,6 +331,8 @@ private:
     float clipDragStartMouseX = 0.0f;
     bool clipDragCommitted = false;
     float clipDragStartMouseY = 0.0f;
+    // The beat a clip's body was pressed at: a click without a drag brings the playhead there.
+    double clipPressBeat = -1.0;
     // Duplicate drag: the row and lane it started on, and every clip row
     // drawn this frame (rebuilt each frame) to find the one under the mouse.
     std::string dragSourceBindingId;
