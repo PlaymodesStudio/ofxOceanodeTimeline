@@ -1242,7 +1242,6 @@ bool ofxOceanodeTimelineController::splitWaveClipAtPlayhead(ofxOceanodeTimelineM
     rightClip->waveFileDurationBeats = original.waveFileDurationBeats;
     rightClip->waveReverse = original.waveReverse;
     rightClip->waveTimestretch = original.waveTimestretch;
-    rightClip->waveTransposeSemitones = original.waveTransposeSemitones;
     rightClip->waveNumChannels = original.waveNumChannels;
     rightClip->waveFileDurationMs = original.waveFileDurationMs;
     rightClip->waveformPeaks = original.waveformPeaks;
@@ -10350,20 +10349,24 @@ void ofxOceanodeTimelineController::drawTargetInspector(ofxOceanodeTimelineManag
     ImGui::PopID();
 }
 
-// The transpose of a Wave clip, in semitones: dragged a semitone at a time
+// The playback rate of a Wave clip as a transposition, in semitones (tape
+// speed: the pitch and the speed move together). Dragged a semitone at a time
 // (the format's precision is what the drag rounds to), by cents with Alt
 // held; a double-click sets it back to none.
 void ofxOceanodeTimelineController::drawWaveClipTranspose(ofxOceanodeTimelineClip& clip, float width) {
+    const float lowest = 12.0f * std::log2(kWavePlaybackRateMin), highest = 12.0f * std::log2(kWavePlaybackRateMax);
     const bool fine = ImGui::GetIO().KeyAlt;
-    float semitones = clip.waveTransposeSemitones;
+    float semitones = 12.0f * std::log2(ofClamp(clip.wavePlaybackRate, kWavePlaybackRateMin, kWavePlaybackRateMax));
+    // (A rate set by whole semitones comes back a hair off them.)
+    const bool whole = std::abs(semitones - std::round(semitones)) < 0.005f;
+    if(whole) semitones = std::round(semitones);
     ImGui::SetNextItemWidth(width);
-    if(ImGui::DragFloat("##waveTranspose", &semitones, fine ? 0.01f : 0.1f, -kWaveTransposeMax, kWaveTransposeMax,
-                        fine || semitones != std::round(semitones) ? "%+.2f st" : "%+.0f st",
-                        ImGuiSliderFlags_AlwaysClamp))
-        clip.waveTransposeSemitones = ofClamp(semitones, -kWaveTransposeMax, kWaveTransposeMax);
+    if(ImGui::DragFloat("##waveTranspose", &semitones, fine ? 0.01f : 0.1f, lowest, highest,
+                        fine || !whole ? "%+.2f st" : "%+.0f st", ImGuiSliderFlags_AlwaysClamp))
+        clip.wavePlaybackRate = ofClamp(std::pow(2.0f, semitones / 12.0f), kWavePlaybackRateMin, kWavePlaybackRateMax);
     if(ImGui::IsItemHovered()) {
-        if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) clip.waveTransposeSemitones = 0.0f;
-        ImGui::SetTooltip("Semitones above or below the clip's own pitch; its length stays.\nAlt: cents. Double-click: none. A transposed clip plays through the granular player.");
+        if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) clip.wavePlaybackRate = 1.0f;
+        ImGui::SetTooltip("The playback rate in semitones: the pitch and the speed move together.\nAlt: cents. Double-click: none.");
     }
 }
 
@@ -10395,13 +10398,13 @@ void ofxOceanodeTimelineController::drawWaveClipProperties(ofxOceanodeTimelineMa
 
     ImGui::TextUnformatted("Playback rate");
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::DragFloat("##wavePlaybackRate", &clip.wavePlaybackRate, 0.01f, 0.1f, 4.0f, "%.2fx");
+    ImGui::DragFloat("##wavePlaybackRate", &clip.wavePlaybackRate, 0.01f, kWavePlaybackRateMin, kWavePlaybackRateMax, "%.2fx");
+    ImGui::TextUnformatted("Transpose");
+    drawWaveClipTranspose(clip, -1.0f);
     ImGui::Checkbox("Reverse", &clip.waveReverse);
     ImGui::Checkbox("Timestretch (keep pitch)", &clip.waveTimestretch);
     if(ImGui::IsItemHovered())
         ImGui::SetTooltip("Stretching the clip changes its speed. Off: like tape, the pitch follows.\nOn: stretched in time (granular), the pitch stays.");
-    ImGui::TextUnformatted("Transpose");
-    drawWaveClipTranspose(clip, -1.0f);
     ImGui::TextUnformatted("Clip gain");
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::DragFloat("##waveGain", &clip.waveGain, 0.01f, 0.0f, 4.0f, "%.2f");

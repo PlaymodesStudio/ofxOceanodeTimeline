@@ -734,7 +734,6 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         clipJson["waveFileDurationBeats"] = clip.waveFileDurationBeats;
         clipJson["waveReverse"] = clip.waveReverse;
         if(clip.waveTimestretch) clipJson["waveTimestretch"] = true;
-        if(clip.waveTransposeSemitones != 0.0f) clipJson["waveTransposeSemitones"] = clip.waveTransposeSemitones;
         if(clip.waveFadeInBeats > 0.0) clipJson["waveFadeInBeats"] = clip.waveFadeInBeats;
         if(clip.waveFadeOutBeats > 0.0) clipJson["waveFadeOutBeats"] = clip.waveFadeOutBeats;
         if(track.isWaveTrack) {
@@ -1356,13 +1355,11 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 clip.waveFilePath = clipJson.value("waveFilePath", std::string());
                 clip.waveGain = ofClamp(clipJson.value("waveGain", 1.0f), 0.0f, 4.0f);
                 clip.waveNormalizeGain = ofClamp(clipJson.value("waveNormalizeGain", 1.0f), 0.0f, kWaveNormalizeGainMax);
-                clip.wavePlaybackRate = ofClamp(clipJson.value("wavePlaybackRate", 1.0f), 0.1f, 4.0f);
+                clip.wavePlaybackRate = ofClamp(clipJson.value("wavePlaybackRate", 1.0f), kWavePlaybackRateMin, kWavePlaybackRateMax);
                 clip.waveSourceStartBeat = std::max(0.0, clipJson.value("waveSourceStartBeat", 0.0));
                 clip.waveFileDurationBeats = std::max(0.0, clipJson.value("waveFileDurationBeats", 0.0));
                 clip.waveReverse = clipJson.value("waveReverse", false);
                 clip.waveTimestretch = clipJson.value("waveTimestretch", false);
-                clip.waveTransposeSemitones = ofClamp(clipJson.value("waveTransposeSemitones", 0.0f),
-                                                      -kWaveTransposeMax, kWaveTransposeMax);
                 clip.waveFadeInBeats = std::max(0.0, clipJson.value("waveFadeInBeats", 0.0));
                 clip.waveFadeOutBeats = std::max(0.0, clipJson.value("waveFadeOutBeats", 0.0));
                 for(const auto& side : {std::make_pair("waveFadeInTension", &clip.waveFadeInTension),

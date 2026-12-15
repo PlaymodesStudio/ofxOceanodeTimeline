@@ -94,8 +94,9 @@ enum class ofxOceanodeTimelineLaneType {
 constexpr int kOfxOceanodeTimelineMaxMultiCurves = 16;
 // The most normalizeWaveClip boosts a quiet clip: x1000 (+60 dB).
 constexpr float kWaveNormalizeGainMax = 1000.0f;
-// The most a Wave clip is transposed, in semitones, up or down.
-constexpr float kWaveTransposeMax = 48.0f;
+// The range of a Wave clip's playback rate (ofxOceanodeTimelineClip::wavePlaybackRate).
+constexpr float kWavePlaybackRateMin = 0.1f;
+constexpr float kWavePlaybackRateMax = 4.0f;
 // The id a Multi Curve lane's curve is known by (the editor's selection).
 inline std::string ofxOceanodeTimelineMultiCurveKey(const std::string& laneId, int index) {
     return laneId + "#curve" + std::to_string(index);
@@ -923,7 +924,8 @@ struct ofxOceanodeTimelineClip {
     float waveNormalizeGain = 1.0f;
     // Base playback multiplier for this audio clip. Stretching the clip
     // changes the effective rate sent to the audio provider, while this
-    // value remains the user-facing clip property.
+    // value remains the user-facing clip property. It is tape speed, so
+    // it is the clip's transposition as well: 2^(semitones / 12).
     float wavePlaybackRate = 1.0f;
     // Offset into the full source file, expressed in source beats. A newly
     // loaded clip starts at zero; splitting a clip advances this for the
@@ -944,11 +946,6 @@ struct ofxOceanodeTimelineClip {
     // stretches it in time and keeps its pitch (when it can: see
     // ofxOceanodeTimelineWaveAudioProvider::setWaveClipTimestretch).
     bool waveTimestretch = false;
-    // Semitones the clip sounds above (or below) its own pitch, fractions
-    // included. Its length and speed stay as they are: the audio backend
-    // shifts the pitch alone (when it can: see
-    // ofxOceanodeTimelineWaveAudioProvider::setWaveClipTranspose).
-    float waveTransposeSemitones = 0.0f;
     // Fades at the clip's two ends, in timeline beats of the visible clip:
     // the volume rises from silence over the first and falls to it over the
     // second (see ofxOceanodeTimelineWaveform::fadeGain).
@@ -1551,11 +1548,6 @@ public:
     // ofxOceanodeTimelineClip::waveTimestretch). A backend that cannot
     // ignores it and plays the clip at tape speed.
     virtual void setWaveClipTimestretch(const std::string& trackId, const std::string& clipId, bool timestretch) {}
-    // Called before each updateWaveClip: the semitones that clip is
-    // transposed by (see ofxOceanodeTimelineClip::waveTransposeSemitones),
-    // on top of the pitch it would have without it. The speed it is read at
-    // does not change. A backend that cannot ignores it.
-    virtual void setWaveClipTranspose(const std::string& trackId, const std::string& clipId, float semitones) {}
     // Called before each updateWaveClip: how a looping clip plays its slice.
     // playedSourceBeats is the source beats the whole clip plays, every
     // repeat counted (0: the slice once, as a clip that does not repeat);
@@ -1601,9 +1593,6 @@ public:
     }
     void setWaveClipTimestretch(const std::string& trackId, const std::string& clipId, bool timestretch) override {
         for(auto* provider : providers) provider->setWaveClipTimestretch(trackId, clipId, timestretch);
-    }
-    void setWaveClipTranspose(const std::string& trackId, const std::string& clipId, float semitones) override {
-        for(auto* provider : providers) provider->setWaveClipTranspose(trackId, clipId, semitones);
     }
     void setWaveClipRepeat(const std::string& trackId, const std::string& clipId,
                            double playedSourceBeats, double loopOffsetBeats) override {
