@@ -126,6 +126,33 @@ void ofxOceanodeTimelinePianoRollEditor::drawTargets(ofxOceanodeTimelineLaneEdit
         drawPianoRole("Gate", lane->pianoGateBindingId);
         drawPianoRole("Velocity", lane->pianoVelocityBindingId);
     }
+    ImGui::Separator();
+    ImGui::TextUnformatted("Note handles");
+    if(ImGui::Selectable("Velocity",activeExpression.empty()))activeExpression.clear();
+    for(const auto& id:lane->expressionIds){
+        const auto* b=timeline.getBinding(sequence,track.id,id);
+        if(!b)continue;
+        ImGui::PushID(id.c_str());
+        bool remove=ImGui::SmallButton("x");
+        ImGui::SameLine();
+        if(ImGui::Selectable(compactParameterName(b->parameterPath).c_str(),activeExpression==id))activeExpression=id;
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",b->parameterPath.c_str());
+        ImGui::PopID();
+        if(remove){
+            std::string key=id;
+            timeline.removeBindingFromLane(sequence,track.id,clip->id,lane->id,key);
+            activeExpression.clear();break;
+        }
+    }
+    if(ImGui::BeginCombo("##expression","Add note handle...")){
+        ImGui::InputText("Search parameters",targetSearch,sizeof(targetSearch));
+        auto paths=context.targetPaths;
+        if(paths.empty())for(const auto& b:track.bindings)paths.push_back(b.parameterPath);
+        if(ofxOceanodeTimelineTargetList(paths,context.targetPaths.empty()?decltype(context.targetGroups){}:context.targetGroups,
+                                        targetSearch,std::string(),context.requestedTargetPath))
+            context.requestedTargetRole=ofxOceanodeTimelineTargetRole::Expression;
+        ImGui::EndCombo();
+    }
 }
 
 void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneEditorContext& context) {
@@ -583,7 +610,11 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     const float rollBottom = velocityTop - 5.0f * geometryScale;
     const float stripsBottom = mutationBottom;
     // A note's value in one strip: 0 VEL, 1 PROB, 2 MUT.
-    auto noteValue = [](ofxOceanodeTimelinePianoNote& note, int field) -> float& {
+    const bool custom=std::find(lane->expressionIds.begin(),lane->expressionIds.end(),activeExpression)!=lane->expressionIds.end();
+    auto* target=custom?timeline.getBinding(sequence,track.id,activeExpression):nullptr;
+    const std::string handleName=target?compactParameterName(target->parameterPath):"VEL";
+    auto noteValue = [&](ofxOceanodeTimelinePianoNote& note, int field) -> float& {
+        if(field==0 && custom)return note.expression.try_emplace(activeExpression,.5f).first->second;
         return field == 0 ? note.velocity : field == 1 ? note.probability : note.mutation;
     };
     const float keyboardRight = zoneLeft - 1.0f;
@@ -792,7 +823,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     dl->AddRectFilled(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom), IM_COL32(24, 24, 27, 255));
     dl->AddRectFilled(ImVec2(left, mutationTop), ImVec2(right, mutationBottom), IM_COL32(27, 24, 30, 255));
     if(velocityBottom - velocityTop >= ImGui::GetTextLineHeight() + 5.0f)
-        dl->AddText(ImVec2(left + 4.0f, velocityTop + 5.0f), IM_COL32(145, 145, 150, 210), "VEL");
+        dl->AddText(ImVec2(left + 4.0f, velocityTop + 5.0f), IM_COL32(145, 145, 150, 210), handleName.c_str());
     const bool chanceCurveEdit = pianoChanceCurveEditLanes.count(lane->id) > 0;
     const char* probabilityLabel = chanceCurveEdit ? "PROB CURVE" : "PROB";
     const bool probabilityLabelShown = probabilityBottom - probabilityTop >= ImGui::GetTextLineHeight() + 5.0f;
@@ -887,7 +918,9 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 dl->AddLine(ImVec2(x2 - 3.0f, y1 + 1.0f), ImVec2(x2 - 3.0f, y2 - 1.0f), IM_COL32(255, 255, 255, 180), 1.0f);
             }
             const float handleX = x1 + 3.0f;
-            const float velocityY = velocityBottom - ofClamp(note.velocity, 0.0f, 1.0f) * (velocityBottom - velocityTop - 3.0f * geometryScale);
+            const auto fieldValue=custom?note.expression.find(activeExpression):note.expression.end();
+            const float amount=custom?(fieldValue==note.expression.end()?.5f:fieldValue->second):note.velocity;
+            const float velocityY = velocityBottom - ofClamp(amount, 0.0f, 1.0f) * (velocityBottom - velocityTop - 3.0f * geometryScale);
             const float probabilityY = probabilityBottom - ofClamp(note.probability, 0.0f, 1.0f) * (probabilityBottom - probabilityTop - 3.0f * geometryScale);
             dl->AddLine(ImVec2(handleX, velocityBottom - 2.0f * geometryScale), ImVec2(handleX, velocityY), IM_COL32(track.color.r, track.color.g, track.color.b, cycle == 0 ? 235 : 125), 3.0f);
             dl->AddCircleFilled(ImVec2(handleX, velocityY), 3.5f * geometryScale, IM_COL32(240, 240, 245, cycle == 0 ? 245 : 135));
@@ -1350,7 +1383,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         }
     } else if(!ImGui::IsMouseDown(ImGuiMouseButton_Left)) pianoChanceDragPoint = -1;
     if(valueStripHovered && !(chanceCurveEdit && hoveredField == 1)) {
-        static const char* fieldNames[] = {"velocity", "probability", "mutation"};
+        const char* fieldNames[] = {custom?handleName.c_str():"velocity", "probability", "mutation"};
         ImGui::SetTooltip("%sDrag a selected handle to scale the selection proportionally. Drag across other handles to paint %s. Right-click for a numeric value.",
                           hoveredField == 2 ? "Mutation: chance the note plays changed by the lane's Mutate rules, rolled every repeat.\n" : "",
                           fieldNames[hoveredField]);
@@ -1518,7 +1551,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             ImGui::SetNextItemWidth(110.0f);
             const int field = pianoNumericField == PianoNumericField::Velocity ? 0
                 : pianoNumericField == PianoNumericField::Probability ? 1 : 2;
-            const char* labels[] = {"Velocity", "Probability", "Mutation"};
+            const char* labels[] = {custom?handleName.c_str():"Velocity", "Probability", "Mutation"};
             if(ImGui::InputFloat(labels[field], &pianoNumericValue, 0.01f, 0.1f, "%.3f")) {
                 pianoNumericValue = ofClamp(pianoNumericValue, 0.0f, 1.0f);
                 noteValue(lane->pianoNotes[pianoNumericNoteIndex], field) = pianoNumericValue;

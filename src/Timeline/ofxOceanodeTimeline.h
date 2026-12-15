@@ -163,7 +163,7 @@ enum class ofxOceanodeTimelineTimebase {
 // What an edit of a clip's edge does (the Edge tool): resizeClipEnd and
 // resizeClipStart, shared by numeric editing and mouse drags.
 enum class ofxOceanodeTimelineEndEdit { Repeat, Trim, Stretch };
-enum class ofxOceanodeTimelineTargetRole { Lane, Pitch, Gate, Velocity, Duration, Filter, Stutter };
+enum class ofxOceanodeTimelineTargetRole { Lane, Pitch, Gate, Velocity, Duration, Filter, Stutter, Expression };
 
 // A read-only explanation of the same evaluation used by playback. Shared
 // piano lanes appear as one voice-pool contribution with all source lane IDs.
@@ -281,6 +281,8 @@ struct ofxOceanodeTimelinePianoNote {
     // Which of the lane's mutation groups' rules it follows: 0 = A (the
     // lane's own rules), 1..3 = mutationGroups[group - 1].
     int mutationGroup = 0;
+    // Normalized, keyed by parameter binding. Copies and mutations keep the values.
+    std::map<std::string,float> expression;
 };
 
 // What changes in a piano note whose mutation roll passes. Each strength
@@ -605,6 +607,21 @@ struct ofxOceanodeTimelineLane {
     std::vector<ofxOceanodeTimelineCurvePoint> curvePoints;
     std::vector<ofxOceanodeTimelineCurveTension> curveTensions;
     std::vector<ofxOceanodeTimelinePianoNote> pianoNotes;
+    std::vector<std::string> expressionIds;
+    void dropExpression(const std::string& id) {
+        expressionIds.erase(std::remove(expressionIds.begin(),expressionIds.end(),id),expressionIds.end());
+        for(auto& note:pianoNotes) note.expression.erase(id);
+    }
+    template<class Map> void remapExpression(Map map) {
+        if(expressionIds.empty()) return;
+        std::map<std::string,std::string> ids;
+        for(auto& id:expressionIds) { auto old=id; id=map(old); ids[old]=id; }
+        expressionIds.erase(std::remove(expressionIds.begin(),expressionIds.end(),std::string()),expressionIds.end());
+        for(auto& note:pianoNotes) {
+            auto values=std::move(note.expression); note.expression.clear();
+            for(auto& v:values) if(ids.count(v.first) && !ids.at(v.first).empty()) note.expression[ids.at(v.first)]=v.second;
+        }
+    }
 
     // MultiValue / MultiGate: N independent rows, one component of a bound
     // vector-typed parameter per row (row i -> component i of whatever

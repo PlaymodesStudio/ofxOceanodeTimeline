@@ -1229,6 +1229,12 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
                         if(!binding->bypass) rolePaths.push_back(binding->parameterPath);
                     }
                 }
+                for(const auto& id : lane.expressionIds) {
+                    if(const auto* binding = bindingFor(id)) {
+                        pianoInputPriorityCache[binding->parameterPath] = 1;
+                        if(!binding->bypass) rolePaths.push_back(binding->parameterPath);
+                    }
+                }
                 if(rolePaths.size() > 1) pianoRoleGroupsCache.push_back(std::move(rolePaths));
                 auto& voicing = trackIt->second.pianoVoicing[&lane];
                 computeLaneVoicing(track, clip, lane, voicing);
@@ -1266,6 +1272,10 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
                     [](const auto* part) { return part->chance < 1.0f; });
                 std::set<std::pair<int64_t, int>> earlierParts;
                 for(const auto* part : entry.second) {
+                    for(const auto& id:part->expressionIds) {
+                        auto& ids=playback->lane.expressionIds;
+                        if(std::find(ids.begin(),ids.end(),id)==ids.end())ids.push_back(id);
+                    }
                     const auto& local = trackIt->second.pianoVoicing.at(part);
                     std::vector<std::pair<int64_t, int>> thisPart;
                     for(size_t n = 0; n < part->pianoNotes.size(); ++n) {
@@ -2191,12 +2201,14 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                         std::vector<uint8_t> carried;
                         std::vector<int> carriedPitch;
                         std::vector<float> carriedVelocity;
+                        std::vector<std::map<std::string,float>> carriedValues;
                         auto carryFrom = [&](const ofxOceanodeTimelinePianoVoicing& from,
                                              const std::vector<ofxOceanodeTimelinePianoNote>& fromNotes) {
                             const size_t slots = from.slotNotes.size();
                             carried.assign(slots, 0);
                             carriedPitch.assign(slots, 0);
                             carriedVelocity.assign(slots, 0.0f);
+                            if(!lane.expressionIds.empty()) carriedValues.resize(slots);
                             for(size_t slot = 0; slot < slots; ++slot) {
                                 const auto& slotNotes = from.slotNotes[slot];
                                 for(auto it = slotNotes.rbegin(); it != slotNotes.rend(); ++it) {
@@ -2204,6 +2216,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                     carried[slot] = 1;
                                     carriedPitch[slot] = fromNotes[*it].pitch;
                                     carriedVelocity[slot] = fromNotes[*it].velocity;
+                                    if(!carriedValues.empty()) carriedValues[slot]=fromNotes[*it].expression;
                                     break;
                                 }
                             }
@@ -2296,8 +2309,8 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             lane.pianoGateBindingId,
                             lane.pianoVelocityBindingId
                         };
-                        for(size_t role = 0; role < 3; ++role) {
-                            const auto* binding = bindingFor(track, roleBindingIds[role]);
+                        for(size_t role = 0; role < 3+lane.expressionIds.size(); ++role) {
+                            const auto* binding = bindingFor(track, role<3 ? roleBindingIds[role] : lane.expressionIds[role-3]);
                             if(binding == nullptr || binding->bypass) continue;
                             const auto& type = binding->valueType;
                             const bool vectorTarget = type == typeid(std::vector<float>).name() ||
@@ -2306,6 +2319,31 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                 type == typeid(std::vector<std::string>).name();
                             const bool levelGate = gateCarriesVelocity &&
                                 (type == typeid(float).name() || type == typeid(std::vector<float>).name());
+                            // Each handle follows the same voice, retrigger gap and loop carry as pitch.
+                            float lo=0,hi=1;
+                            if(role>=3) {
+                                auto* p=findParameterCached(binding->parameterPath);
+                                if(!p || p->valueType()!=type) continue;
+                                if(type==typeid(float).name()){
+                                    auto& t=p->cast<float>().getParameter();lo=t.getMin();hi=t.getMax();
+                                }else if(type==typeid(int).name()){
+                                    auto& t=p->cast<int>().getParameter();lo=t.getMin();hi=t.getMax();
+                                }else if(type==typeid(std::vector<float>).name()){
+                                    auto& t=p->cast<std::vector<float>>().getParameter();
+                                    if(!t.getMin().empty() && !t.getMax().empty()){lo=t.getMin()[0];hi=t.getMax()[0];}
+                                }else if(type==typeid(std::vector<int>).name()){
+                                    auto& t=p->cast<std::vector<int>>().getParameter();
+                                    if(!t.getMin().empty() && !t.getMax().empty()){lo=t.getMin()[0];hi=t.getMax()[0];}
+                                }
+                            }
+                            auto expressionValue=[&](const auto& values){
+                                auto it=values.find(binding->id);
+                                float v=it==values.end()?.5f:it->second;
+                                float actual=lo*(1-v)+hi*v;
+                                if(type==typeid(int).name() || type==typeid(std::vector<int>).name())actual=std::round(actual);
+                                if(type==typeid(bool).name() || type==typeid(std::vector<bool>).name())actual=v>=.5f;
+                                return automationText::formatFloat(actual);
+                            };
                             // One slot's value for this role.
                             auto valueOf = [&](long long soundingNote, long long heldNote) -> std::string {
                                 if(role == 1) {
@@ -2313,6 +2351,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                     return levelGate ? automationText::formatFloat(notes[soundingNote].velocity) : std::string("1");
                                 }
                                 if(heldNote < 0) return std::string();
+                                if(role>=3)return expressionValue(notes[heldNote].expression);
                                 return role == 0 ? automationText::formatInt(notes[heldNote].pitch) : automationText::formatFloat(notes[heldNote].velocity);
                             };
                             std::string value;
@@ -2335,7 +2374,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                     // Still on the note it played before the loop wrapped.
                                     if(role != 1 && slot < static_cast<size_t>(width) && !opened[slot] &&
                                        slot < carried.size() && carried[slot])
-                                        slotValue = role == 0 ? automationText::formatInt(carriedPitch[slot])
+                                        slotValue = role>=3 ? expressionValue(carriedValues[slot]) : role == 0 ? automationText::formatInt(carriedPitch[slot])
                                                               : automationText::formatFloat(carriedVelocity[slot]);
                                     // A slot with no notes: like slot 0 (nothing sounds there).
                                     if(slotValue.empty()) slotValue = slotValues.empty() ? (role == 0 ? "60" : "0") : slotValues.front();
@@ -2527,6 +2566,7 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     hash.add(lane.stepCount); hash.add(lane.beatsPerStep); hash.add(lane.valueMin); hash.add(lane.valueMax);
     hash.add(lane.probabilityEnabled); hash.add(lane.behavior); hash.add(lane.probabilitySeed);
     hash.add(lane.pianoLowPitch); hash.add(lane.pianoHighPitch);
+    for(const auto& id:lane.expressionIds)hash.add(id);
     hash.add(lane.pianoPitchBindingId); hash.add(lane.pianoGateBindingId); hash.add(lane.pianoVelocityBindingId);
     hash.add(lane.drumDurationBindingId); hash.add(lane.drumFilterBindingId); hash.add(lane.drumStutterBindingId);
     hash.add(lane.pianoMonophonic); hash.add(lane.probabilitySeed); hash.add(lane.mutationMonophonic); hash.add(lane.mutationDrift); hash.add(lane.mutationStrength);
@@ -2562,6 +2602,7 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
                                ChangeHash::rotate(ChangeHash::bits(note.probability), 13) ^
                                ChangeHash::rotate(ChangeHash::bits(note.mutation), 53) ^
                                (static_cast<uint64_t>(static_cast<uint32_t>(note.mutationGroup)) << 7);
+            for(const auto& v:note.expression){hash.add(n);hash.add(v.first);hash.add(v.second);}
             uint64_t& h = lanes[n & 3];
             h = (h ^ a ^ ChangeHash::rotate(b, 41)) * 0xBF58476D1CE4E5B9ULL;
         }
@@ -2772,7 +2813,8 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
             return bindingScheduled(track, lane.pianoPitchBindingId) || bindingScheduled(track, lane.pianoGateBindingId) ||
                    bindingScheduled(track, lane.drumDurationBindingId) || bindingScheduled(track, lane.drumFilterBindingId) ||
                    bindingScheduled(track, lane.drumStutterBindingId) ||
-                   bindingScheduled(track, lane.pianoVelocityBindingId);
+                   bindingScheduled(track, lane.pianoVelocityBindingId) ||
+                   std::any_of(lane.expressionIds.begin(),lane.expressionIds.end(),[&](const auto& id){return bindingScheduled(track,id);});
         return std::any_of(lane.bindingIds.begin(), lane.bindingIds.end(),
                            [&](const std::string& id) { return bindingScheduled(track, id); });
     };

@@ -1352,6 +1352,7 @@ std::string ofxOceanodeTimelineManager::insertTrackCopy(ofxOceanodeTimelineSeque
             lane.hiddenBindingIds.erase(std::remove(lane.hiddenBindingIds.begin(), lane.hiddenBindingIds.end(), std::string()),
                                         lane.hiddenBindingIds.end());
             remap(lane.pianoPitchBindingId); remap(lane.pianoGateBindingId); remap(lane.pianoVelocityBindingId);
+            lane.remapExpression([&](std::string id){remap(id);return id;});
             remap(lane.drumDurationBindingId); remap(lane.drumFilterBindingId); remap(lane.drumStutterBindingId);
         }
     }
@@ -1990,7 +1991,14 @@ bool ofxOceanodeTimelineManager::bindClipTarget(ofxOceanodeTimelineSequence& seq
     for(const auto& binding : track->bindings) if(binding.parameterPath == kept) bindingId = binding.id;
     if(bindingId.empty()) bindingId = addBinding(sequence, trackId, *parameter);
     if(bindingId.empty()) return false;
-    if(role == Role::Lane) {
+    if(role == Role::Expression) {
+        if(lane->type!=ofxOceanodeTimelineLaneType::PianoRoll || bindingId==lane->pianoPitchBindingId ||
+           bindingId==lane->pianoGateBindingId || bindingId==lane->pianoVelocityBindingId) return false;
+        if(std::find(lane->expressionIds.begin(),lane->expressionIds.end(),bindingId)==lane->expressionIds.end())
+            lane->expressionIds.push_back(bindingId);
+        if(std::find(lane->bindingIds.begin(),lane->bindingIds.end(),bindingId)==lane->bindingIds.end())
+            lane->bindingIds.push_back(bindingId);
+    } else if(role == Role::Lane) {
         addBindingToLane(sequence, trackId, clipId, laneId, bindingId);
     } else {
         if((role == Role::Duration || role == Role::Filter || role == Role::Stutter) && lane->type != ofxOceanodeTimelineLaneType::DrumGrid) return false;
@@ -2003,6 +2011,7 @@ bool ofxOceanodeTimelineManager::bindClipTarget(ofxOceanodeTimelineSequence& seq
         for(auto* other : {&lane->pianoPitchBindingId, &lane->pianoGateBindingId, &lane->pianoVelocityBindingId,
                            &lane->drumDurationBindingId, &lane->drumFilterBindingId, &lane->drumStutterBindingId})
             if(other != selected && *other == bindingId) other->clear();
+        lane->dropExpression(bindingId);
         *selected = bindingId;
         addBindingToLane(sequence, trackId, clipId, laneId, bindingId);
         if(!previous.empty() && previous != bindingId && previous != lane->pianoPitchBindingId &&
@@ -2166,6 +2175,8 @@ void ofxOceanodeTimelineManager::syncNoteGroupLanes(ofxOceanodeTimelineTrack& tr
             });
             if(!uses) continue;
             lane.bindingIds = members;
+            for(const auto& id:members)lane.dropExpression(id);
+            for(const auto& id:lane.expressionIds)lane.bindingIds.push_back(id);
             lane.pianoPitchBindingId = group.pitchBindingId;
             lane.pianoGateBindingId = group.gateBindingId;
             lane.pianoVelocityBindingId = group.velocityBindingId;
@@ -2544,6 +2555,7 @@ bool ofxOceanodeTimelineManager::removeBinding(ofxOceanodeTimelineSequence& sequ
             if(lane.pianoPitchBindingId == bindingId) lane.pianoPitchBindingId.clear();
             if(lane.pianoGateBindingId == bindingId) lane.pianoGateBindingId.clear();
             if(lane.pianoVelocityBindingId == bindingId) lane.pianoVelocityBindingId.clear();
+            lane.dropExpression(bindingId);
             if(lane.drumDurationBindingId == bindingId) lane.drumDurationBindingId.clear();
             if(lane.drumFilterBindingId == bindingId) lane.drumFilterBindingId.clear();
             if(lane.drumStutterBindingId == bindingId) lane.drumStutterBindingId.clear();
@@ -3863,6 +3875,7 @@ std::string ofxOceanodeTimelineManager::duplicateClip(ofxOceanodeTimelineSequenc
                     lane.drumFilterBindingId = mapBinding(lane.drumFilterBindingId);
                     lane.drumStutterBindingId = mapBinding(lane.drumStutterBindingId);
                     lane.pianoVelocityBindingId = mapBinding(lane.pianoVelocityBindingId);
+                    lane.remapExpression(mapBinding);
                 }
                 takeGroupsOf(lane);
             }
@@ -4505,6 +4518,7 @@ bool ofxOceanodeTimelineManager::removeBindingFromLane(ofxOceanodeTimelineSequen
     if(lane->pianoPitchBindingId == bindingId) lane->pianoPitchBindingId.clear();
     if(lane->pianoGateBindingId == bindingId) lane->pianoGateBindingId.clear();
     if(lane->pianoVelocityBindingId == bindingId) lane->pianoVelocityBindingId.clear();
+    lane->dropExpression(bindingId);
     if(lane->drumDurationBindingId == bindingId) lane->drumDurationBindingId.clear();
     if(lane->drumFilterBindingId == bindingId) lane->drumFilterBindingId.clear();
     if(lane->drumStutterBindingId == bindingId) lane->drumStutterBindingId.clear();

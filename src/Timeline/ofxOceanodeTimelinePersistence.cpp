@@ -844,12 +844,13 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                     curveJson["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
                 laneJson["pianoChanceCurve"] = curveJson;
             }
+            laneJson["expressionIds"] = lane.expressionIds;
             laneJson["pianoNotes"] = ofJson::array();
             for(const auto& note : lane.pianoNotes) laneJson["pianoNotes"].push_back({
                 {"startBeat", note.startBeat}, {"durationBeats", note.durationBeats},
                 {"pitch", note.pitch}, {"velocity", note.velocity},
                 {"probability", note.probability}, {"mutation", note.mutation},
-                {"mutationGroup", note.mutationGroup}
+                {"mutationGroup", note.mutationGroup}, {"expression",note.expression}
             });
             laneJson["multiRowCount"] = lane.multiRowCount;
             laneJson["multiValueRows"] = ofJson::array();
@@ -1513,6 +1514,14 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                         validateRole(lane.pianoPitchBindingId);
                         validateRole(lane.pianoGateBindingId);
                         validateRole(lane.pianoVelocityBindingId);
+                        if(laneJson.contains("expressionIds") && laneJson["expressionIds"].is_array())
+                            for(const auto& key:laneJson["expressionIds"]) if(key.is_string()) {
+                                auto id=mapBinding(key.get<std::string>());
+                                validateRole(id);
+                                if(!id.empty() && id!=lane.pianoPitchBindingId && id!=lane.pianoGateBindingId &&
+                                   id!=lane.pianoVelocityBindingId && std::find(lane.expressionIds.begin(),lane.expressionIds.end(),id)==lane.expressionIds.end())
+                                    lane.expressionIds.push_back(id);
+                            }
                         validateRole(lane.drumDurationBindingId);
                         if(lane.drumDurationBindingId == lane.pianoPitchBindingId || lane.drumDurationBindingId == lane.pianoGateBindingId ||
                            lane.drumDurationBindingId == lane.pianoVelocityBindingId)
@@ -1625,6 +1634,14 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                                     ofClamp(noteJson.value("mutation", 0.0f), 0.0f, 1.0f),
                                     std::clamp(noteJson.value("mutationGroup", 0), 0, kMaxMutationGroups - 1)
                                 });
+                                if(noteJson.contains("expression") && noteJson["expression"].is_object()) {
+                                    const auto& fields=noteJson["expression"];
+                                    for(auto it=fields.begin();it!=fields.end();++it) if(it.value().is_number()) {
+                                        auto id=mapBinding(it.key());
+                                        if(std::find(lane.expressionIds.begin(),lane.expressionIds.end(),id)!=lane.expressionIds.end())
+                                            lane.pianoNotes.back().expression[id]=std::clamp(it.value().get<float>(),0.f,1.f);
+                                    }
+                                }
                             }
                             // A note of a group that didn't load follows A.
                             for(auto& note : lane.pianoNotes)
@@ -2081,6 +2098,7 @@ std::pair<std::string, std::string> ofxOceanodeTimelineManager::importClip(const
             lane.pianoPitchBindingId = mapped(lane.pianoPitchBindingId);
             lane.pianoGateBindingId = mapped(lane.pianoGateBindingId);
             lane.pianoVelocityBindingId = mapped(lane.pianoVelocityBindingId);
+            lane.remapExpression(mapped);
             lane.drumDurationBindingId = mapped(lane.drumDurationBindingId);
             lane.drumFilterBindingId = mapped(lane.drumFilterBindingId);
             lane.drumStutterBindingId = mapped(lane.drumStutterBindingId);

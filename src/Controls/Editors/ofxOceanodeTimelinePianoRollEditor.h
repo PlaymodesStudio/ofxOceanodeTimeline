@@ -79,6 +79,7 @@ private:
     std::set<std::string> pianoChanceCurveEditLanes;
     int pianoChanceDragPoint = -1;
     std::string pianoChanceDragLaneId;
+    std::string activeExpression;
     int pianoStripResize = 0;
     float pianoStripResizeStartY = 0.0f, pianoStripResizeStartHeight = 0.0f;
     bool pianoMarqueeActive = false;
