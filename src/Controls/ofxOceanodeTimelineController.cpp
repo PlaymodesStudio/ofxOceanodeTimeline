@@ -10350,23 +10350,21 @@ void ofxOceanodeTimelineController::drawTargetInspector(ofxOceanodeTimelineManag
 }
 
 // The playback rate of a Wave clip as a transposition, in semitones (tape
-// speed: the pitch and the speed move together). Dragged a semitone at a time
-// (the format's precision is what the drag rounds to), by cents with Alt
-// held; a double-click sets it back to none.
+// speed: the pitch and the speed move together), fractions included. Alt
+// drags it finer; a double-click sets it back to none.
 void ofxOceanodeTimelineController::drawWaveClipTranspose(ofxOceanodeTimelineClip& clip, float width) {
     const float lowest = 12.0f * std::log2(kWavePlaybackRateMin), highest = 12.0f * std::log2(kWavePlaybackRateMax);
     const bool fine = ImGui::GetIO().KeyAlt;
     float semitones = 12.0f * std::log2(ofClamp(clip.wavePlaybackRate, kWavePlaybackRateMin, kWavePlaybackRateMax));
     // (A rate set by whole semitones comes back a hair off them.)
-    const bool whole = std::abs(semitones - std::round(semitones)) < 0.005f;
-    if(whole) semitones = std::round(semitones);
+    if(std::abs(semitones - std::round(semitones)) < 0.001f) semitones = std::round(semitones);
     ImGui::SetNextItemWidth(width);
-    if(ImGui::DragFloat("##waveTranspose", &semitones, fine ? 0.01f : 0.1f, lowest, highest,
-                        fine || !whole ? "%+.2f st" : "%+.0f st", ImGuiSliderFlags_AlwaysClamp))
+    if(ImGui::DragFloat("##waveTranspose", &semitones, fine ? 0.005f : 0.05f, lowest, highest,
+                        "%+.2f st", ImGuiSliderFlags_AlwaysClamp))
         clip.wavePlaybackRate = ofClamp(std::pow(2.0f, semitones / 12.0f), kWavePlaybackRateMin, kWavePlaybackRateMax);
     if(ImGui::IsItemHovered()) {
         if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) clip.wavePlaybackRate = 1.0f;
-        ImGui::SetTooltip("The playback rate in semitones: the pitch and the speed move together.\nAlt: cents. Double-click: none.");
+        ImGui::SetTooltip("The playback rate in semitones: the pitch and the speed move together.\nAlt: finer. Ctrl-click: type a value. Double-click: none.");
     }
 }
 
