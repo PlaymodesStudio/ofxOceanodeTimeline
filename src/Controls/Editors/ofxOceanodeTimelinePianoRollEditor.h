@@ -79,7 +79,10 @@ private:
     std::set<std::string> pianoChanceCurveEditLanes;
     int pianoChanceDragPoint = -1;
     std::string pianoChanceDragLaneId;
-    std::string activeExpression;
+    // The note handle (binding id) whose strip the current value drag or
+    // numeric entry began in; empty for the VEL strip.
+    std::string pianoValueExpression;
+    static constexpr float kPianoExpressionStripHeight = 24.0f;
     int pianoStripResize = 0;
     float pianoStripResizeStartY = 0.0f, pianoStripResizeStartHeight = 0.0f;
     bool pianoMarqueeActive = false;

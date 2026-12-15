@@ -128,20 +128,19 @@ void ofxOceanodeTimelinePianoRollEditor::drawTargets(ofxOceanodeTimelineLaneEdit
     }
     ImGui::Separator();
     ImGui::TextUnformatted("Note handles");
-    if(ImGui::Selectable("Velocity",activeExpression.empty()))activeExpression.clear();
     for(const auto& id:lane->expressionIds){
         const auto* b=timeline.getBinding(sequence,track.id,id);
         if(!b)continue;
         ImGui::PushID(id.c_str());
         bool remove=ImGui::SmallButton("x");
         ImGui::SameLine();
-        if(ImGui::Selectable(compactParameterName(b->parameterPath).c_str(),activeExpression==id))activeExpression=id;
+        ImGui::TextUnformatted(compactParameterName(b->parameterPath).c_str());
         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",b->parameterPath.c_str());
         ImGui::PopID();
         if(remove){
             std::string key=id;
             timeline.removeBindingFromLane(sequence,track.id,clip->id,lane->id,key);
-            activeExpression.clear();break;
+            pianoValueExpression.clear();break;
         }
     }
     if(ImGui::BeginCombo("##expression","Add note handle...")){
@@ -595,7 +594,9 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     auto& strips = pianoStripHeights.try_emplace(lane->id, std::array<float, 3>{25.0f, 26.0f, 22.0f}).first->second;
     auto displayedStrips = strips;
     {
-        const float room = std::max(36.0f, geometryHeight - 19.0f - 8.0f - 40.0f);
+        // Every note handle of the lane has a strip of its own above VEL.
+        const float room = std::max(36.0f, geometryHeight - 19.0f - 8.0f - 40.0f
+                                    - lane->expressionIds.size() * (kPianoExpressionStripHeight + 4.0f));
         displayedStrips[0] = ofClamp(strips[0], 12.0f, std::max(12.0f, room - 24.0f));
         displayedStrips[1] = ofClamp(strips[1], 12.0f, std::max(12.0f, room - displayedStrips[0] - 12.0f));
         displayedStrips[2] = ofClamp(strips[2], 12.0f, std::max(12.0f, room - displayedStrips[0] - displayedStrips[1]));
@@ -607,14 +608,39 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     const float probabilityTop = probabilityBottom - displayedStrips[1] * geometryScale;
     const float velocityBottom = probabilityTop - 4.0f * geometryScale;
     const float velocityTop = velocityBottom - displayedStrips[0] * geometryScale;
-    const float rollBottom = velocityTop - 5.0f * geometryScale;
+    // The note handles (a parameter each, a value per note): one strip per
+    // handle, stacked between the roll and VEL in the order of the list.
+    struct ExpressionStrip { std::string id, name; float top, bottom; };
+    std::vector<ExpressionStrip> expressionStrips;
+    for(const auto& id : lane->expressionIds)
+        if(const auto* binding = timeline.getBinding(sequence, track.id, id))
+            expressionStrips.push_back({id, compactParameterName(binding->parameterPath), 0.0f, 0.0f});
+    if(!expressionStrips.empty()) {
+        // The roll keeps at least 24 px: a short lane squeezes the handle
+        // strips, and hides them when there is no room for 8 px each.
+        const float room = (velocityTop - rollTop) / std::max(0.01f, geometryScale) - 5.0f - 24.0f;
+        const float height = std::min(kPianoExpressionStripHeight, room / expressionStrips.size() - 4.0f);
+        if(height < 8.0f) expressionStrips.clear();
+        float bottom = velocityTop - 4.0f * geometryScale;
+        for(auto strip = expressionStrips.rbegin(); strip != expressionStrips.rend(); ++strip) {
+            strip->bottom = bottom;
+            strip->top = bottom - height * geometryScale;
+            bottom = strip->top - 4.0f * geometryScale;
+        }
+    }
+    const float rollBottom = (expressionStrips.empty() ? velocityTop : expressionStrips.front().top) - 5.0f * geometryScale;
+    const float velocityGapTop = expressionStrips.empty() ? rollBottom : expressionStrips.back().bottom;
     const float stripsBottom = mutationBottom;
-    // A note's value in one strip: 0 VEL, 1 PROB, 2 MUT.
-    const bool custom=std::find(lane->expressionIds.begin(),lane->expressionIds.end(),activeExpression)!=lane->expressionIds.end();
-    auto* target=custom?timeline.getBinding(sequence,track.id,activeExpression):nullptr;
-    const std::string handleName=target?compactParameterName(target->parameterPath):"VEL";
+    auto expressionStrip = [&](const std::string& id) -> const ExpressionStrip* {
+        for(const auto& strip : expressionStrips) if(strip.id == id) return &strip;
+        return nullptr;
+    };
+    // A note's value in one strip: 0 VEL, 1 PROB, 2 MUT. Field 0 is the note
+    // handle being edited (pianoValueExpression) when the gesture began in
+    // that handle's strip.
     auto noteValue = [&](ofxOceanodeTimelinePianoNote& note, int field) -> float& {
-        if(field==0 && custom)return note.expression.try_emplace(activeExpression,.5f).first->second;
+        if(field == 0) if(const auto* strip = expressionStrip(pianoValueExpression))
+            return note.expression.try_emplace(strip->id, 0.5f).first->second;
         return field == 0 ? note.velocity : field == 1 ? note.probability : note.mutation;
     };
     const float keyboardRight = zoneLeft - 1.0f;
@@ -823,7 +849,15 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     dl->AddRectFilled(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom), IM_COL32(24, 24, 27, 255));
     dl->AddRectFilled(ImVec2(left, mutationTop), ImVec2(right, mutationBottom), IM_COL32(27, 24, 30, 255));
     if(velocityBottom - velocityTop >= ImGui::GetTextLineHeight() + 5.0f)
-        dl->AddText(ImVec2(left + 4.0f, velocityTop + 5.0f), IM_COL32(145, 145, 150, 210), handleName.c_str());
+        dl->AddText(ImVec2(left + 4.0f, velocityTop + 5.0f), IM_COL32(145, 145, 150, 210), "VEL");
+    for(const auto& strip : expressionStrips) {
+        dl->AddRectFilled(ImVec2(left, strip.top), ImVec2(right, strip.bottom), IM_COL32(24, 29, 30, 255));
+        // Half way is the middle of the parameter's range: zero for a bipolar one.
+        const float middle = strip.bottom - 0.5f * (strip.bottom - strip.top - 3.0f * geometryScale);
+        dl->AddLine(ImVec2(left, middle), ImVec2(right, middle), IM_COL32(70, 90, 92, 140), 1.0f);
+        if(strip.bottom - strip.top >= ImGui::GetTextLineHeight() + 5.0f)
+            dl->AddText(ImVec2(left + 4.0f, strip.top + 5.0f), IM_COL32(140, 165, 165, 220), strip.name.c_str());
+    }
     const bool chanceCurveEdit = pianoChanceCurveEditLanes.count(lane->id) > 0;
     const char* probabilityLabel = chanceCurveEdit ? "PROB CURVE" : "PROB";
     const bool probabilityLabelShown = probabilityBottom - probabilityTop >= ImGui::GetTextLineHeight() + 5.0f;
@@ -918,9 +952,14 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 dl->AddLine(ImVec2(x2 - 3.0f, y1 + 1.0f), ImVec2(x2 - 3.0f, y2 - 1.0f), IM_COL32(255, 255, 255, 180), 1.0f);
             }
             const float handleX = x1 + 3.0f;
-            const auto fieldValue=custom?note.expression.find(activeExpression):note.expression.end();
-            const float amount=custom?(fieldValue==note.expression.end()?.5f:fieldValue->second):note.velocity;
-            const float velocityY = velocityBottom - ofClamp(amount, 0.0f, 1.0f) * (velocityBottom - velocityTop - 3.0f * geometryScale);
+            for(const auto& strip : expressionStrips) {
+                const auto stored = note.expression.find(strip.id);
+                const float amount = stored == note.expression.end() ? 0.5f : stored->second;
+                const float y = strip.bottom - ofClamp(amount, 0.0f, 1.0f) * (strip.bottom - strip.top - 3.0f * geometryScale);
+                dl->AddLine(ImVec2(handleX, strip.bottom - 2.0f * geometryScale), ImVec2(handleX, y), IM_COL32(90, 190, 185, cycle == 0 ? 235 : 125), 3.0f);
+                dl->AddCircleFilled(ImVec2(handleX, y), 3.5f * geometryScale, IM_COL32(205, 245, 240, cycle == 0 ? 245 : 135));
+            }
+            const float velocityY = velocityBottom - ofClamp(note.velocity, 0.0f, 1.0f) * (velocityBottom - velocityTop - 3.0f * geometryScale);
             const float probabilityY = probabilityBottom - ofClamp(note.probability, 0.0f, 1.0f) * (probabilityBottom - probabilityTop - 3.0f * geometryScale);
             dl->AddLine(ImVec2(handleX, velocityBottom - 2.0f * geometryScale), ImVec2(handleX, velocityY), IM_COL32(track.color.r, track.color.g, track.color.b, cycle == 0 ? 235 : 125), 3.0f);
             dl->AddCircleFilled(ImVec2(handleX, velocityY), 3.5f * geometryScale, IM_COL32(240, 240, 245, cycle == 0 ? 245 : 135));
@@ -1000,11 +1039,14 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     const bool velocityHovered = withinLane && hoverRect(ImVec2(left, velocityTop), ImVec2(right, velocityBottom));
     const bool probabilityHovered = withinLane && hoverRect(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom));
     const bool mutationHovered = withinLane && hoverRect(ImVec2(left, mutationTop), ImVec2(right, mutationBottom));
-    const bool valueStripHovered = velocityHovered || probabilityHovered || mutationHovered;
-    const int hoveredField = velocityHovered ? 0 : probabilityHovered ? 1 : 2;
+    const ExpressionStrip* hoveredExpression = nullptr;
+    for(const auto& strip : expressionStrips)
+        if(withinLane && hoverRect(ImVec2(left, strip.top), ImVec2(right, strip.bottom))) hoveredExpression = &strip;
+    const bool valueStripHovered = velocityHovered || probabilityHovered || mutationHovered || hoveredExpression != nullptr;
+    const int hoveredField = velocityHovered || hoveredExpression != nullptr ? 0 : probabilityHovered ? 1 : 2;
     // The handles in the gaps above VEL, PROB and MUT: drag to resize the strip
     if(geometryScale == 1.0f) {
-        const float gapTop[3] = {rollBottom, velocityBottom, probabilityBottom};
+        const float gapTop[3] = {velocityGapTop, velocityBottom, probabilityBottom};
         const float gapBottom[3] = {velocityTop, probabilityTop, mutationTop};
         int handle = 0;
         for(int strip = 0; strip < 3; ++strip)
@@ -1383,10 +1425,13 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         }
     } else if(!ImGui::IsMouseDown(ImGuiMouseButton_Left)) pianoChanceDragPoint = -1;
     if(valueStripHovered && !(chanceCurveEdit && hoveredField == 1)) {
-        const char* fieldNames[] = {custom?handleName.c_str():"velocity", "probability", "mutation"};
+        const char* fieldNames[] = {hoveredExpression != nullptr ? hoveredExpression->name.c_str() : "velocity", "probability", "mutation"};
         ImGui::SetTooltip("%sDrag a selected handle to scale the selection proportionally. Drag across other handles to paint %s. Right-click for a numeric value.",
                           hoveredField == 2 ? "Mutation: chance the note plays changed by the lane's Mutate rules, rolled every repeat.\n" : "",
                           fieldNames[hoveredField]);
+        // The gesture stays with the strip it began in.
+        if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            pianoValueExpression = hoveredExpression != nullptr ? hoveredExpression->id : std::string();
         if(ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             pianoNumericNoteIndex = hitPianoValueHandle();
             if(pianoNumericNoteIndex >= 0) {
@@ -1501,8 +1546,9 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         : pianoDragMode == PianoDragMode::Probability ? 1 : pianoDragMode == PianoDragMode::Mutation ? 2 : -1;
     if(paintField >= 0 &&
        (ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseReleased(ImGuiMouseButton_Left))) {
-        const float top = paintField == 0 ? velocityTop : paintField == 1 ? probabilityTop : mutationTop;
-        const float bottom = paintField == 0 ? velocityBottom : paintField == 1 ? probabilityBottom : mutationBottom;
+        const auto* paintStrip = paintField == 0 ? expressionStrip(pianoValueExpression) : nullptr;
+        const float top = paintStrip != nullptr ? paintStrip->top : paintField == 0 ? velocityTop : paintField == 1 ? probabilityTop : mutationTop;
+        const float bottom = paintStrip != nullptr ? paintStrip->bottom : paintField == 0 ? velocityBottom : paintField == 1 ? probabilityBottom : mutationBottom;
         if(!pianoValueSnapshot.empty()) {
             const float delta = (pianoValueStartMouseY - mouse.y) / std::max(1.0f, bottom - top - 3.0f * geometryScale);
             const float anchor = ofClamp(pianoValueAnchor + delta, 0.0f, 1.0f);
@@ -1551,7 +1597,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             ImGui::SetNextItemWidth(110.0f);
             const int field = pianoNumericField == PianoNumericField::Velocity ? 0
                 : pianoNumericField == PianoNumericField::Probability ? 1 : 2;
-            const char* labels[] = {custom?handleName.c_str():"Velocity", "Probability", "Mutation"};
+            const auto* numericStrip = expressionStrip(pianoValueExpression);
+            const char* labels[] = {numericStrip != nullptr ? numericStrip->name.c_str() : "Velocity", "Probability", "Mutation"};
             if(ImGui::InputFloat(labels[field], &pianoNumericValue, 0.01f, 0.1f, "%.3f")) {
                 pianoNumericValue = ofClamp(pianoNumericValue, 0.0f, 1.0f);
                 noteValue(lane->pianoNotes[pianoNumericNoteIndex], field) = pianoNumericValue;
