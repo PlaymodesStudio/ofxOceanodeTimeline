@@ -162,6 +162,11 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
     propertyLabel("High");
     ImGui::DragInt("##High", &lane->pianoHighPitch, 0.25f, 0, 127);
     lane->pianoHighPitch = std::max(lane->pianoLowPitch, lane->pianoHighPitch);
+    ImGui::TextDisabled("G: selected notes slide");
+    if(ImGui::IsItemHovered())
+        ImGui::SetTooltip("A slide note plays no note of its own: over its length, the notes sounding when it starts\n"
+                          "glide to its pitch and to its note handle values, and stay there. Drawn as a ramp.\n"
+                          "Select notes and press G to turn them into slides, or back.");
     propertyLabel("Vel");
     ImGui::SliderFloat("##Vel", &lane->pianoDefaultVelocity, 0.0f, 1.0f, "%.2f");
     ImGui::Checkbox("Live edit sound", &lane->pianoLiveEditSound);
@@ -648,6 +653,17 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     const float pianoScrollbarRight = keyboardLeft - 4.0f;
     const float pianoScrollbarLeft = pianoScrollbarRight - kPianoScrollbarWidth;
 
+    // The first time a roll is shown in a session: two octaves around its
+    // notes (more only when they span more), whatever range it was saved with.
+    // The zoom buttons and the key scrollbar take it from there.
+    if(pianoViewCentered.insert(lane->id).second && !lane->pianoNotes.empty()) {
+        int lowest = 127, highest = 0;
+        for(const auto& note : lane->pianoNotes) { lowest = std::min(lowest, note.pitch); highest = std::max(highest, note.pitch); }
+        const int span = std::clamp(std::max(24, highest - lowest + 5), 24, 128);
+        const int low = std::clamp((lowest + highest + 1) / 2 - span / 2, 0, 128 - span);
+        lane->pianoLowPitch = low;
+        lane->pianoHighPitch = low + span - 1;
+    }
     const int lowPitch = ofClamp(lane->pianoLowPitch, 0, 127);
     const int highPitch = ofClamp(lane->pianoHighPitch, lowPitch, 127);
     // Global Pitch: notes are drawn where the lane's instrument will play them
@@ -947,6 +963,15 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                             selected ? IM_COL32(250, 210, 90, 150) : IM_COL32(track.color.r, track.color.g, track.color.b, cycle == 0 ? 110 : 60), 2.0f, 0, 1.0f);
             }
             if(shown) {
+                if(note.slide) {
+                    // A slide note: a ramp instead of a block (it plays no note
+                    // of its own, the sounding ones glide to it over its length).
+                    const ImU32 slideColor = selected ? IM_COL32(250, 210, 90, 245)
+                        : IM_COL32(track.color.r, track.color.g, track.color.b, cycle == 0 ? 225 : 135);
+                    dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), (slideColor & 0x00FFFFFF) | 0x50000000, 2.0f);
+                    dl->AddTriangleFilled(ImVec2(x1 + 1.0f, y2), ImVec2(x2 - 1.0f, y1), ImVec2(x2 - 1.0f, y2), slideColor);
+                    dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), slideColor, 2.0f, 0, 1.0f);
+                } else
                 dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2),
                                   selected ? IM_COL32(250, 210, 90, 245) : IM_COL32(track.color.r, track.color.g, track.color.b, cycle == 0 ? 225 : 135), 2.0f);
                 dl->AddLine(ImVec2(x2 - 3.0f, y1 + 1.0f), ImVec2(x2 - 3.0f, y2 - 1.0f), IM_COL32(255, 255, 255, 180), 1.0f);
@@ -1352,6 +1377,17 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     if(noteShortcuts && hovered && !pianoNoteClipboard().empty() && pianoDragMode == PianoDragMode::None &&
        ImGui::IsKeyPressed(ImGuiKey_V, false)) {
         pianoSelectedNoteIndices = pastePianoNotes(*lane, pianoNoteClipboard(), snappedSource);
+    }
+    // G: the selected notes become slide notes, or notes again (as the first one turns).
+    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && (hovered || valueStripHovered) &&
+       !pianoSelectedNoteIndices.empty() && !ImGui::IsAnyItemActive() && !ImGui::GetIO().WantTextInput &&
+       !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeySuper && !ImGui::GetIO().KeyAlt && !ImGui::GetIO().KeyShift &&
+       ImGui::IsKeyPressed(ImGuiKey_G, false)) {
+        bool slide = true;
+        for(int index : pianoSelectedNoteIndices)
+            if(index >= 0 && index < static_cast<int>(lane->pianoNotes.size())) { slide = !lane->pianoNotes[index].slide; break; }
+        for(int index : pianoSelectedNoteIndices)
+            if(index >= 0 && index < static_cast<int>(lane->pianoNotes.size())) lane->pianoNotes[index].slide = slide;
     }
     if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !pianoSelectedNoteIndices.empty() && !ImGui::IsAnyItemActive() &&

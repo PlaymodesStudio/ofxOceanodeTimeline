@@ -283,6 +283,11 @@ struct ofxOceanodeTimelinePianoNote {
     int mutationGroup = 0;
     // Normalized, keyed by parameter binding. Copies and mutations keep the values.
     std::map<std::string,float> expression;
+    // A slide note takes no voice and opens no gate. Over its length, the
+    // notes sounding when it starts glide to its pitch (a chord in parallel,
+    // by the interval from its nearest note), to its velocity and to its note
+    // handle values, and stay there.
+    bool slide = false;
 };
 
 // What changes in a piano note whose mutation roll passes. Each strength

@@ -77,6 +77,8 @@ private:
     // The lanes whose PROB strip edits the lane's chance curve instead of the
     // notes' own probability (session state), and the curve point dragged.
     std::set<std::string> pianoChanceCurveEditLanes;
+    // The rolls already shown this session: their key range was centred on their notes once.
+    std::set<std::string> pianoViewCentered;
     int pianoChanceDragPoint = -1;
     std::string pianoChanceDragLaneId;
     // The note handle (binding id) whose strip the current value drag or

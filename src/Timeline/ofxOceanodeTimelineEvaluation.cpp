@@ -512,6 +512,7 @@ void computePianoVoicing(const ofxOceanodeTimelineClip& clip, const ofxOceanodeT
 
     for(const size_t n : order) {
         if(sounding != nullptr && !(*sounding)[n]) continue;
+        if(notes[n].slide) continue;   // moves the sounding notes: takes no voice
         const double start = notes[n].startBeat;
         int chosen = -1;
         if(kit) {
@@ -2300,6 +2301,42 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             if(held[slot] >= 0 && later(held[slot], latestHeld)) latestHeld = held[slot];
                         }
 
+                        // Slide notes, in start order: a note held in a slot has
+                        // glided, by now, towards every slide that began while it
+                        // sounded (linear over the slide's length, then it stays).
+                        std::vector<size_t> slides;
+                        for(size_t n = 0; n < notes.size(); ++n)
+                            if(notes[n].slide && notes[n].startBeat <= sourceBeat) slides.push_back(n);
+                        std::sort(slides.begin(), slides.end(), [&](size_t a, size_t b) { return notes[a].startBeat < notes[b].startBeat; });
+                        struct SlideValue { bool active = false; double pitch = 0.0; float velocity = 1.0f; std::map<std::string, float> expression; };
+                        auto slideOf = [&](long long heldNote) {
+                            SlideValue out;
+                            if(heldNote < 0 || slides.empty() || notes[heldNote].slide) return out;
+                            const auto& base = notes[heldNote];
+                            for(const size_t s : slides) {
+                                const auto& slide = notes[s];
+                                if(slide.startBeat < base.startBeat - 1e-6 || slide.startBeat >= voicing->end[heldNote] - 1e-6) continue;
+                                if(!out.active) { out.active = true; out.pitch = base.pitch; out.velocity = base.velocity; out.expression = base.expression; }
+                                // A chord moves in parallel: by the interval from the
+                                // note, of those sounding then, nearest the slide's key.
+                                int nearest = base.pitch;
+                                for(size_t n = 0; n < notes.size(); ++n) {
+                                    if(notes[n].slide || voicing->slot[n] < 0) continue;
+                                    if(notes[n].startBeat > slide.startBeat + 1e-6 || voicing->end[n] <= slide.startBeat + 1e-6) continue;
+                                    if(std::abs(notes[n].pitch - slide.pitch) < std::abs(nearest - slide.pitch)) nearest = notes[n].pitch;
+                                }
+                                const double amount = std::clamp((sourceBeat - slide.startBeat) / std::max(1e-6, slide.durationBeats), 0.0, 1.0);
+                                out.pitch += (slide.pitch + (base.pitch - nearest) - out.pitch) * amount;
+                                out.velocity += (slide.velocity - out.velocity) * static_cast<float>(amount);
+                                for(const auto& id : lane.expressionIds) {
+                                    const auto target = slide.expression.find(id);
+                                    float& value = out.expression.try_emplace(id, 0.5f).first->second;
+                                    value += ((target == slide.expression.end() ? 0.5f : target->second) - value) * static_cast<float>(amount);
+                                }
+                            }
+                            return out;
+                        };
+
                         // An instrument's gate is a level: without a velocity input
                         // it carries the velocity. Other targets get 1 (a trigger).
                         const bool gateCarriesVelocity = voicing->instrument &&
@@ -2348,11 +2385,19 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             auto valueOf = [&](long long soundingNote, long long heldNote) -> std::string {
                                 if(role == 1) {
                                     if(soundingNote < 0) return "0";
-                                    return levelGate ? automationText::formatFloat(notes[soundingNote].velocity) : std::string("1");
+                                    if(!levelGate) return std::string("1");
+                                    // (a slide moves the level too, where the gate carries it)
+                                    const SlideValue slid = slideOf(soundingNote);
+                                    return automationText::formatFloat(slid.active ? slid.velocity : notes[soundingNote].velocity);
                                 }
                                 if(heldNote < 0) return std::string();
-                                if(role>=3)return expressionValue(notes[heldNote].expression);
-                                return role == 0 ? automationText::formatInt(notes[heldNote].pitch) : automationText::formatFloat(notes[heldNote].velocity);
+                                const SlideValue slid = slideOf(heldNote);
+                                if(role == 2) return automationText::formatFloat(slid.active ? slid.velocity : notes[heldNote].velocity);
+                                if(role>=3)return expressionValue(slid.active ? slid.expression : notes[heldNote].expression);
+                                // A pitch between keys only where the target takes one.
+                                if(slid.active && (type == typeid(float).name() || type == typeid(std::vector<float>).name()))
+                                    return automationText::formatFloat(static_cast<float>(slid.pitch));
+                                return automationText::formatInt(slid.active ? static_cast<int>(std::lround(slid.pitch)) : notes[heldNote].pitch);
                             };
                             std::string value;
                             if(vectorTarget) {
@@ -2601,7 +2646,8 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
             const uint64_t b = (static_cast<uint64_t>(static_cast<uint32_t>(note.pitch)) << 32 | ChangeHash::bits(note.velocity)) ^
                                ChangeHash::rotate(ChangeHash::bits(note.probability), 13) ^
                                ChangeHash::rotate(ChangeHash::bits(note.mutation), 53) ^
-                               (static_cast<uint64_t>(static_cast<uint32_t>(note.mutationGroup)) << 7);
+                               (static_cast<uint64_t>(static_cast<uint32_t>(note.mutationGroup)) << 7) ^
+                               (note.slide ? 0x9E3779B97F4A7C15ULL : 0ULL);
             for(const auto& v:note.expression){hash.add(n);hash.add(v.first);hash.add(v.second);}
             uint64_t& h = lanes[n & 3];
             h = (h ^ a ^ ChangeHash::rotate(b, 41)) * 0xBF58476D1CE4E5B9ULL;
@@ -3025,6 +3071,11 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
                                     }
                                     for(size_t n = 0; n < notes->size(); ++n) {
                                         const auto& note = (*notes)[n];
+                                        // A slide moves its notes all along: in steps
+                                        // of a 32nd of a beat when it is scheduled.
+                                        if(note.slide)
+                                            for(double step = 1.0 / 32.0; step < note.durationBeats; step += 1.0 / 32.0)
+                                                addSourceBeat(note.startBeat + step);
                                         addSourceBeat(note.startBeat);
                                         addSourceBeat(note.startBeat + retriggerGap(track, lane, clip));
                                         addSourceBeat(pianoNoteEnd(note));

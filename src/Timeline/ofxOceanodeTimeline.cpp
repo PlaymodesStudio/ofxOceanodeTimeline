@@ -2405,8 +2405,8 @@ std::string ofxOceanodeTimelineManager::createNoteGroupClip(ofxOceanodeTimelineS
                                    lane->bindingIds.end());
         // Show the keys the pitch parameter can actually play, when that is a
         // note range narrower than the whole keyboard; a kit shows its pads.
-        lane->pianoLowPitch = 36;
-        lane->pianoHighPitch = 84;
+        lane->pianoLowPitch = 48;   // two octaves: the roll zooms out from there
+        lane->pianoHighPitch = 71;
         const auto* track = getTrack(sequence, trackId);
         int voices = 0;
         bool kit = false;

@@ -850,7 +850,8 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                 {"startBeat", note.startBeat}, {"durationBeats", note.durationBeats},
                 {"pitch", note.pitch}, {"velocity", note.velocity},
                 {"probability", note.probability}, {"mutation", note.mutation},
-                {"mutationGroup", note.mutationGroup}, {"expression",note.expression}
+                {"mutationGroup", note.mutationGroup}, {"expression",note.expression},
+                {"slide", note.slide}
             });
             laneJson["multiRowCount"] = lane.multiRowCount;
             laneJson["multiValueRows"] = ofJson::array();
@@ -1634,6 +1635,7 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                                     ofClamp(noteJson.value("mutation", 0.0f), 0.0f, 1.0f),
                                     std::clamp(noteJson.value("mutationGroup", 0), 0, kMaxMutationGroups - 1)
                                 });
+                                lane.pianoNotes.back().slide = noteJson.value("slide", false);
                                 if(noteJson.contains("expression") && noteJson["expression"].is_object()) {
                                     const auto& fields=noteJson["expression"];
                                     for(auto it=fields.begin();it!=fields.end();++it) if(it.value().is_number()) {
