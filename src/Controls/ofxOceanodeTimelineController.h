@@ -154,6 +154,7 @@ private:
     void drawClipLaneEditor(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineTrack& track,
                             ofxOceanodeTimelineClip& clip, float contentWidth, double endBeat, double beatPosition);
     void expandClipLanes(const ofxOceanodeTimelineTrack& track, const std::string& clipId);
+    void drawWaveClipTranspose(ofxOceanodeTimelineClip& clip, float width);
     void drawWaveClipProperties(ofxOceanodeTimelineManager& timeline,
                                 const ofxOceanodeTimelineTrack& track,
                                 ofxOceanodeTimelineClip& clip);

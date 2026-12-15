@@ -1242,6 +1242,7 @@ bool ofxOceanodeTimelineController::splitWaveClipAtPlayhead(ofxOceanodeTimelineM
     rightClip->waveFileDurationBeats = original.waveFileDurationBeats;
     rightClip->waveReverse = original.waveReverse;
     rightClip->waveTimestretch = original.waveTimestretch;
+    rightClip->waveTransposeSemitones = original.waveTransposeSemitones;
     rightClip->waveNumChannels = original.waveNumChannels;
     rightClip->waveFileDurationMs = original.waveFileDurationMs;
     rightClip->waveformPeaks = original.waveformPeaks;
@@ -6754,6 +6755,7 @@ void ofxOceanodeTimelineController::draw() {
                     menuEditClip->waveTimestretch = !timestretch;
                 if(ImGui::IsItemHovered())
                     ImGui::SetTooltip("Stretching the clip changes its speed. Off: like tape, the pitch follows.\nOn: stretched in time (granular), the pitch stays.");
+                if(menuEditClip != nullptr) drawWaveClipTranspose(*menuEditClip, 150.0f);
                 // As loud as it goes without clipping: the gain knob follows.
                 const float menuPeak = ofxOceanodeTimelineWaveform::peak(clip, transportState.bpm);
                 if(ImGui::MenuItem("Normalize sound", nullptr, clip.waveNormalizeGain != 1.0f, menuPeak > 1e-6f))
@@ -10348,6 +10350,23 @@ void ofxOceanodeTimelineController::drawTargetInspector(ofxOceanodeTimelineManag
     ImGui::PopID();
 }
 
+// The transpose of a Wave clip, in semitones: dragged a semitone at a time
+// (the format's precision is what the drag rounds to), by cents with Alt
+// held; a double-click sets it back to none.
+void ofxOceanodeTimelineController::drawWaveClipTranspose(ofxOceanodeTimelineClip& clip, float width) {
+    const bool fine = ImGui::GetIO().KeyAlt;
+    float semitones = clip.waveTransposeSemitones;
+    ImGui::SetNextItemWidth(width);
+    if(ImGui::DragFloat("##waveTranspose", &semitones, fine ? 0.01f : 0.1f, -kWaveTransposeMax, kWaveTransposeMax,
+                        fine || semitones != std::round(semitones) ? "%+.2f st" : "%+.0f st",
+                        ImGuiSliderFlags_AlwaysClamp))
+        clip.waveTransposeSemitones = ofClamp(semitones, -kWaveTransposeMax, kWaveTransposeMax);
+    if(ImGui::IsItemHovered()) {
+        if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) clip.waveTransposeSemitones = 0.0f;
+        ImGui::SetTooltip("Semitones above or below the clip's own pitch; its length stays.\nAlt: cents. Double-click: none. A transposed clip plays through the granular player.");
+    }
+}
+
 void ofxOceanodeTimelineController::drawWaveClipProperties(ofxOceanodeTimelineManager& timeline,
                                                             const ofxOceanodeTimelineTrack& track,
                                                             ofxOceanodeTimelineClip& clip) {
@@ -10381,6 +10400,8 @@ void ofxOceanodeTimelineController::drawWaveClipProperties(ofxOceanodeTimelineMa
     ImGui::Checkbox("Timestretch (keep pitch)", &clip.waveTimestretch);
     if(ImGui::IsItemHovered())
         ImGui::SetTooltip("Stretching the clip changes its speed. Off: like tape, the pitch follows.\nOn: stretched in time (granular), the pitch stays.");
+    ImGui::TextUnformatted("Transpose");
+    drawWaveClipTranspose(clip, -1.0f);
     ImGui::TextUnformatted("Clip gain");
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::DragFloat("##waveGain", &clip.waveGain, 0.01f, 0.0f, 4.0f, "%.2f");

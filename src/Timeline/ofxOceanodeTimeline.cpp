@@ -6864,6 +6864,7 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
                         static_cast<float>(clip.wavePlaybackRate * sourcePerTimelineBeat),
                         0.01f, 16.0f);
                     waveAudioProvider->setWaveClipTimestretch(waveKey, clip.id, clip.waveTimestretch);
+                    waveAudioProvider->setWaveClipTranspose(waveKey, clip.id, clip.waveTransposeSemitones);
                     waveAudioProvider->setWaveClipRepeat(waveKey, clip.id, looping ? playedDuration : 0.0,
                                                          looping ? ofxOceanodeTimelineClipTime::contentOffset(clip) : 0.0);
                     waveAudioProvider->setWaveClipFilter(waveKey, clip.id, std::max(0, std::min(3, track.waveFilterType)),
