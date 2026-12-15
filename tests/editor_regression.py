@@ -727,6 +727,24 @@ int main() {
         close(painted[0].velocity,velocities); close(painted[0].probability,probabilities);
         pianoEditor.pianoSelectedNoteIndices=selection;
     }
+    {
+        // The gap above PROB (308..312) is its grip: dragged up 10 px, PROB
+        // grows by 10 and no note changes. So is the top of the strip itself.
+        const auto notes=model.toJson();
+        auto& heights=pianoEditor.pianoStripHeights[paintLane];
+        const auto before=heights;
+        paintFrame(px(0),310.0f,false); paintFrame(px(0),310.0f,true);
+        paintFrame(px(0),300.0f,true); paintFrame(px(0),300.0f,false);
+        close(heights[1],before[1]+10.0f); close(heights[0],before[0]); close(heights[2],before[2]);
+        assert(model.toJson()==notes && pianoEditor.pianoStripResize==0);
+        heights=before;
+        paintFrame(px(0),313.0f,false); paintFrame(px(0),313.0f,true);
+        paintFrame(px(0),318.0f,true); paintFrame(px(0),318.0f,false);
+        close(heights[1],before[1]-5.0f);
+        assert(model.toJson()==notes);
+        heights=before;
+        paintFrame(950,700,false);
+    }
     // Delete is owned by the focused selection even with the mouse outside the roll.
     io.AddKeyEvent(ImGuiKey_Delete,true);
     paintFrame(950,700,false);

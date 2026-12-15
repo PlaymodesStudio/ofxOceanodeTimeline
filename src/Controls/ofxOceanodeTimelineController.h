@@ -405,6 +405,8 @@ private:
     std::string pasteNotice; // what a paste left out, shown in a popup
     bool requestPasteNoticePopup = false;
     // This track, or every selected track when it is one of them.
+    void setTrackColor(ofxOceanodeTimelineManager& timeline, ofxOceanodeTimelineSequence& sequence,
+                       const std::string& trackId, const ofColor& color);
     void copyTracksAt(ofxOceanodeTimelineManager& timeline, const std::string& trackId);
     // This clip, or every selected clip when it is one of them.
     void copyClipsAt(ofxOceanodeTimelineManager& timeline, const std::string& trackId, const std::string& clipId);

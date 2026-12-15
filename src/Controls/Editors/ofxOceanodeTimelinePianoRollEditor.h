@@ -85,8 +85,15 @@ private:
     // numeric entry began in; empty for the VEL strip.
     std::string pianoValueExpression;
     static constexpr float kPianoExpressionStripHeight = 24.0f;
+    // The note handles' strips' heights (session state), by lane id + '/' +
+    // binding id, and the one being resized by the grip above it.
+    std::map<std::string, float> pianoExpressionStripHeights;
+    std::string pianoExpressionResize;
+    // The lanes whose strips are hidden, the roll taking the whole lane
+    // (session state).
+    std::set<std::string> pianoStripsHiddenLanes;
     int pianoStripResize = 0;
-    float pianoStripResizeStartY = 0.0f, pianoStripResizeStartHeight = 0.0f;
+    float pianoStripResizeStartY = 0.0f, pianoStripResizeStartHeight = 0.0f, pianoStripResizeMaxHeight = 0.0f;
     bool pianoMarqueeActive = false;
     float pianoMarqueeStartX = 0.0f;
     float pianoMarqueeStartY = 0.0f;

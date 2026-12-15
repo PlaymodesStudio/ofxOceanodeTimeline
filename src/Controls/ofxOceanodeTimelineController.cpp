@@ -3961,7 +3961,7 @@ void ofxOceanodeTimelineController::draw() {
                     }
                     ofColor pickedColor;
                     if(padColorSwatch(rowId, innerTrack.color, pad, pickedColor))
-                        if(auto* editFolder = timeline.getTrack(*inner, innerTrack.id)) editFolder->color = pickedColor;
+                        setTrackColor(timeline, *inner, innerTrack.id, pickedColor);
                     ImGui::SetCursorScreenPos(ImVec2(pad.muteX, pad.y));
                     if(playbackToggle("innerMute" + rowId, "M", innerTrack.muted, "Mute everything in this folder of the macro's timeline"))
                         timeline.setTrackMuted(*inner, innerTrack.id, !innerTrack.muted);
@@ -4123,7 +4123,7 @@ void ofxOceanodeTimelineController::draw() {
                 }
                 ofColor pickedColor;
                 if(padColorSwatch(rowId, innerTrack.color, pad, pickedColor))
-                    if(auto* editTrack = timeline.getTrack(*inner, innerTrack.id)) editTrack->color = pickedColor;
+                    setTrackColor(timeline, *inner, innerTrack.id, pickedColor);
                 if(!innerTrack.isMarkerTrack) {   // (markers play nothing: no M or S)
                     ImGui::SetCursorScreenPos(ImVec2(pad.muteX, pad.y));
                     if(playbackToggle("innerMute" + rowId, "M", innerTrack.muted, "Mute this track of the macro's timeline"))
@@ -4533,11 +4533,11 @@ void ofxOceanodeTimelineController::draw() {
                     float menuColor[4] = {innerTrack.color.r / 255.0f, innerTrack.color.g / 255.0f,
                                           innerTrack.color.b / 255.0f, innerTrack.color.a / 255.0f};
                     if(ImGui::ColorEdit4("Track color", menuColor, ImGuiColorEditFlags_AlphaBar))
-                        if(auto* editTrack = timeline.getTrack(*inner, innerTrack.id)) editTrack->color = ofColor(
+                        setTrackColor(timeline, *inner, innerTrack.id, ofColor(
                             static_cast<unsigned char>(ofClamp(menuColor[0] * 255.0f, 0.0f, 255.0f)),
                             static_cast<unsigned char>(ofClamp(menuColor[1] * 255.0f, 0.0f, 255.0f)),
                             static_cast<unsigned char>(ofClamp(menuColor[2] * 255.0f, 0.0f, 255.0f)),
-                            static_cast<unsigned char>(ofClamp(menuColor[3] * 255.0f, 0.0f, 255.0f)));
+                            static_cast<unsigned char>(ofClamp(menuColor[3] * 255.0f, 0.0f, 255.0f))));
                     if(canCreateClips) {
                         contextMenuSection("Create");
                         if(ImGui::MenuItem("New clip at the playhead", nullptr, false, playheadEditable)) {
@@ -4963,7 +4963,7 @@ void ofxOceanodeTimelineController::draw() {
             }
             ofColor pickedColor;
             if(padColorSwatch(track.id, track.color, pad, pickedColor))
-                if(auto* editFolder = timeline.getTrack(scope(timeline), track.id)) editFolder->color = pickedColor;
+                setTrackColor(timeline, scope(timeline), track.id, pickedColor);
             ImGui::SetCursorScreenPos(ImVec2(pad.muteX, pad.y));
             if(playbackToggle("trackMute" + track.id, "M", track.muted, "Mute everything in this folder"))
                 timeline.setTrackMuted(scope(timeline), track.id, !track.muted);
@@ -5006,11 +5006,11 @@ void ofxOceanodeTimelineController::draw() {
                 const ImVec4 folderColor(track.color.r / 255.0f, track.color.g / 255.0f, track.color.b / 255.0f, track.color.a / 255.0f);
                 float menuColor[4] = {folderColor.x, folderColor.y, folderColor.z, folderColor.w};
                 if(ImGui::ColorEdit4("Folder color", menuColor, ImGuiColorEditFlags_AlphaBar)) {
-                    if(auto* editFolder = timeline.getTrack(scope(timeline), track.id)) editFolder->color = ofColor(
+                    setTrackColor(timeline, scope(timeline), track.id, ofColor(
                         static_cast<unsigned char>(ofClamp(menuColor[0] * 255.0f, 0.0f, 255.0f)),
                         static_cast<unsigned char>(ofClamp(menuColor[1] * 255.0f, 0.0f, 255.0f)),
                         static_cast<unsigned char>(ofClamp(menuColor[2] * 255.0f, 0.0f, 255.0f)),
-                        static_cast<unsigned char>(ofClamp(menuColor[3] * 255.0f, 0.0f, 255.0f)));
+                        static_cast<unsigned char>(ofClamp(menuColor[3] * 255.0f, 0.0f, 255.0f))));
                 }
                 if(ImGui::MenuItem(track.collapsed ? "Unfold" : "Fold")) {
                     if(auto* editFolder = timeline.getTrack(scope(timeline), track.id)) editFolder->collapsed = !track.collapsed;
@@ -5273,7 +5273,7 @@ void ofxOceanodeTimelineController::draw() {
         // ---- First row: colour, then settings and + after the name ----
         ofColor pickedColor;
         if(padColorSwatch(track.id, track.color, pad, pickedColor))
-            if(auto* editTrack = timeline.getTrack(scope(timeline), track.id)) editTrack->color = pickedColor;
+            setTrackColor(timeline, scope(timeline), track.id, pickedColor);
         ImGui::SetCursorScreenPos(ImVec2(settingsX, pad.y));
         const bool settingsClicked = ImGui::SmallButton(("   ##clipSettings" + track.id).c_str());
         const auto settingsMin = ImGui::GetItemRectMin(), settingsMax = ImGui::GetItemRectMax();
@@ -5429,11 +5429,11 @@ void ofxOceanodeTimelineController::draw() {
             contextMenuSection("Appearance");
             float menuColor[4] = {color.x, color.y, color.z, color.w};
             if(ImGui::ColorEdit4("Track color", menuColor, ImGuiColorEditFlags_AlphaBar)) {
-                if(auto* editTrack = timeline.getTrack(scope(timeline), track.id)) editTrack->color = ofColor(
+                setTrackColor(timeline, scope(timeline), track.id, ofColor(
                     static_cast<unsigned char>(ofClamp(menuColor[0] * 255.0f, 0.0f, 255.0f)),
                     static_cast<unsigned char>(ofClamp(menuColor[1] * 255.0f, 0.0f, 255.0f)),
                     static_cast<unsigned char>(ofClamp(menuColor[2] * 255.0f, 0.0f, 255.0f)),
-                    static_cast<unsigned char>(ofClamp(menuColor[3] * 255.0f, 0.0f, 255.0f)));
+                    static_cast<unsigned char>(ofClamp(menuColor[3] * 255.0f, 0.0f, 255.0f))));
             }
             if(!track.isWaveTrack && !track.isMorphTrack && !track.isMarkerTrack) {
                 // The toolbar has no view selector: this is the way into the
@@ -9463,6 +9463,19 @@ void ofxOceanodeTimelineController::draw() {
 
 // ---- Copy and paste of tracks and clips ----
 
+// A track's colour, from its swatch or its menu: on one of several selected
+// tracks, every selected track of that timeline takes it.
+void ofxOceanodeTimelineController::setTrackColor(ofxOceanodeTimelineManager& timeline, ofxOceanodeTimelineSequence& sequence,
+                                                  const std::string& trackId, const ofColor& color) {
+    std::vector<std::string> ids{trackId};
+    if(&sequence == &scope(timeline)) {
+        if(selectedTracks.size() > 1 && selectedTracks.count(trackId) > 0) ids.assign(selectedTracks.begin(), selectedTracks.end());
+    } else if(innerSelectedTracks.count({&sequence, trackId}) > 0) {
+        for(const auto& selected : innerSelectedTracks) if(selected.first == &sequence && selected.second != trackId) ids.push_back(selected.second);
+    }
+    for(const auto& id : ids) if(auto* track = timeline.getTrack(sequence, id)) track->color = color;
+}
+
 void ofxOceanodeTimelineController::copyTracksAt(ofxOceanodeTimelineManager& timeline, const std::string& trackId) {
     std::vector<std::string> ids{trackId};
     if(selectedTracks.size() > 1 && selectedTracks.count(trackId) > 0) ids.assign(selectedTracks.begin(), selectedTracks.end());
@@ -11116,6 +11129,9 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
     // The bottom strip is excluded from both the canvas item and properties
     // child. Track the drag directly from its rectangle so later editor
     // widgets cannot replace the handle's active ImGui id mid-drag.
+    // (The canvas is not hovered under it either: a piano roll's MUT strip
+    // reaches 4 px into the grip, and must not paint from a press there.)
+    bool overLaneResize = false;
     {
         const ImVec2 handleMin(editorMin.x + clipIndent, editorMax.y - kLaneResizeHandleHeight);
         const ImVec2 handleMax(editorMax.x, editorMax.y);
@@ -11128,7 +11144,8 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
             focusLane();
         }
         const bool resizeActive = editorState.resizingLaneId == resizeKey && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        if(resizeHovered || resizeActive) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        overLaneResize = resizeHovered || resizeActive;
+        if(overLaneResize) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
         if(resizeActive) {
             editorState.laneEditorHeights[lane->id] = ofClamp(editorState.laneResizeStartHeight + ImGui::GetIO().MousePos.y - editorState.laneResizeStartMouseY,
                                                   laneEditorMinHeight(), kLaneEditorMaxHeight);
@@ -11137,9 +11154,9 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
         const float separatorY = editorMax.y - kLaneResizeHandleHeight * 0.5f;
         dl->AddLine(ImVec2(handleMin.x, separatorY), ImVec2(handleMax.x, separatorY),
                     resizeActive ? IM_COL32(205, 205, 215, 235)
-                                 : resizeHovered ? IM_COL32(160, 160, 170, 205)
-                                                 : IM_COL32(80, 80, 86, 110),
-                    resizeActive ? 2.0f : 1.0f);
+                                 : resizeHovered ? IM_COL32(190, 190, 200, 225)
+                                                 : IM_COL32(110, 110, 118, 150),
+                    resizeActive || resizeHovered ? 2.0f : 1.0f);
     }
 
     ImGui::SetCursorScreenPos(ImVec2(editorMin.x + 5.0f + clipIndent, editorMin.y + 4.0f));
@@ -11430,7 +11447,7 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
     // Resizing never folds a lane: keep its editable canvas at every height.
     // drawPreview is reserved for the arrow-folded branch above.
     // (Under an in or out handle the canvas is not hovered, whatever it asks.)
-    canvasHoverBlocked = overWindowHandle;
+    canvasHoverBlocked = overWindowHandle || overLaneResize;
     laneEditor.drawCanvas(context, {editorMin, editorMax, timelineMin,
                                    zoneLeft, left, right, editorCanvasHovered, beatPosition});
     canvasHoverBlocked = false;

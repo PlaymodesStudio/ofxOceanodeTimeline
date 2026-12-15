@@ -156,6 +156,17 @@ void ofxOceanodeTimelinePianoRollEditor::drawTargets(ofxOceanodeTimelineLaneEdit
 
 void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneEditorContext& context) {
     auto* lane = &context.lane;
+    {
+        // First, so it stays in reach at any lane height.
+        bool showStrips = pianoStripsHiddenLanes.count(lane->id) == 0;
+        if(ImGui::Checkbox("Note strips##pianoStrips", &showStrips)) {
+            if(showStrips) pianoStripsHiddenLanes.erase(lane->id);
+            else pianoStripsHiddenLanes.insert(lane->id);
+        }
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("Show the strips under the roll: the note handles, VEL, PROB and MUT.\n"
+                              "Off: the roll takes the whole lane. The notes keep their values.");
+    }
     drawDivision(*lane);
     propertyLabel("Low");
     ImGui::DragInt("##Low", &lane->pianoLowPitch, 0.25f, 0, 127);
@@ -598,42 +609,59 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     const float rollTop = editorMin.y + 8.0f * geometryScale;
     auto& strips = pianoStripHeights.try_emplace(lane->id, std::array<float, 3>{25.0f, 26.0f, 22.0f}).first->second;
     auto displayedStrips = strips;
+    // Hidden strips have no height and no gaps: the roll takes the lane.
+    const bool stripsHidden = pianoStripsHiddenLanes.count(lane->id) > 0;
+    const float stripGap = stripsHidden ? 0.0f : 4.0f * geometryScale;
+    // The note handles (a parameter each, a value per note): one strip per
+    // handle, stacked between the roll and VEL in the order of the list,
+    // each at the height its grip was dragged to.
+    struct ExpressionStrip { std::string id, name; float top, bottom; float height = 0.0f; };
+    std::vector<ExpressionStrip> expressionStrips;
+    float expressionHeights = 0.0f;
+    for(const auto& id : lane->expressionIds)
+        if(stripsHidden) break;
+        else if(const auto* binding = timeline.getBinding(sequence, track.id, id)) {
+            const auto stored = pianoExpressionStripHeights.find(lane->id + "/" + id);
+            const float height = stored != pianoExpressionStripHeights.end() ? stored->second : kPianoExpressionStripHeight;
+            expressionStrips.push_back({id, compactParameterName(binding->parameterPath), 0.0f, 0.0f, height});
+            expressionHeights += height;
+        }
     {
-        // Every note handle of the lane has a strip of its own above VEL.
+        // Every note handle of the lane has a strip of its own above VEL
+        // (counted at its default height: a short lane squeezes the handle
+        // strips first, below, before these three give way).
         const float room = std::max(36.0f, geometryHeight - 19.0f - 8.0f - 40.0f
-                                    - lane->expressionIds.size() * (kPianoExpressionStripHeight + 4.0f));
+                                    - expressionStrips.size() * (kPianoExpressionStripHeight + 4.0f));
         displayedStrips[0] = ofClamp(strips[0], 12.0f, std::max(12.0f, room - 24.0f));
         displayedStrips[1] = ofClamp(strips[1], 12.0f, std::max(12.0f, room - displayedStrips[0] - 12.0f));
         displayedStrips[2] = ofClamp(strips[2], 12.0f, std::max(12.0f, room - displayedStrips[0] - displayedStrips[1]));
         if(geometryScale == 1.0f) strips = displayedStrips;
+        if(stripsHidden) displayedStrips = {0.0f, 0.0f, 0.0f};
     }
     const float mutationBottom = editorMax.y - 6.0f * geometryScale;
     const float mutationTop = mutationBottom - displayedStrips[2] * geometryScale;
-    const float probabilityBottom = mutationTop - 4.0f * geometryScale;
+    const float probabilityBottom = mutationTop - stripGap;
     const float probabilityTop = probabilityBottom - displayedStrips[1] * geometryScale;
-    const float velocityBottom = probabilityTop - 4.0f * geometryScale;
+    const float velocityBottom = probabilityTop - stripGap;
     const float velocityTop = velocityBottom - displayedStrips[0] * geometryScale;
-    // The note handles (a parameter each, a value per note): one strip per
-    // handle, stacked between the roll and VEL in the order of the list.
-    struct ExpressionStrip { std::string id, name; float top, bottom; };
-    std::vector<ExpressionStrip> expressionStrips;
-    for(const auto& id : lane->expressionIds)
-        if(const auto* binding = timeline.getBinding(sequence, track.id, id))
-            expressionStrips.push_back({id, compactParameterName(binding->parameterPath), 0.0f, 0.0f});
     if(!expressionStrips.empty()) {
         // The roll keeps at least 24 px: a short lane squeezes the handle
-        // strips, and hides them when there is no room for 8 px each.
-        const float room = (velocityTop - rollTop) / std::max(0.01f, geometryScale) - 5.0f - 24.0f;
-        const float height = std::min(kPianoExpressionStripHeight, room / expressionStrips.size() - 4.0f);
-        if(height < 8.0f) expressionStrips.clear();
+        // strips (each by the same share), and hides them when there is no
+        // room for 8 px each.
+        const float room = (velocityTop - rollTop) / std::max(0.01f, geometryScale) - 5.0f - 24.0f
+                           - expressionStrips.size() * 4.0f;
+        const float squeeze = std::min(1.0f, room / std::max(1.0f, expressionHeights));
+        if(room / expressionStrips.size() < 8.0f) expressionStrips.clear();
         float bottom = velocityTop - 4.0f * geometryScale;
         for(auto strip = expressionStrips.rbegin(); strip != expressionStrips.rend(); ++strip) {
+            strip->height *= squeeze;
             strip->bottom = bottom;
-            strip->top = bottom - height * geometryScale;
+            strip->top = bottom - strip->height * geometryScale;
             bottom = strip->top - 4.0f * geometryScale;
         }
     }
-    const float rollBottom = (expressionStrips.empty() ? velocityTop : expressionStrips.front().top) - 5.0f * geometryScale;
+    const float rollBottom = (expressionStrips.empty() ? velocityTop : expressionStrips.front().top)
+                             - (stripsHidden ? 4.0f : 5.0f) * geometryScale;   // (hidden: down to the lane's resize grip)
     const float velocityGapTop = expressionStrips.empty() ? rollBottom : expressionStrips.back().bottom;
     const float stripsBottom = mutationBottom;
     auto expressionStrip = [&](const std::string& id) -> const ExpressionStrip* {
@@ -984,6 +1012,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 dl->AddLine(ImVec2(handleX, strip.bottom - 2.0f * geometryScale), ImVec2(handleX, y), IM_COL32(90, 190, 185, cycle == 0 ? 235 : 125), 3.0f);
                 dl->AddCircleFilled(ImVec2(handleX, y), 3.5f * geometryScale, IM_COL32(205, 245, 240, cycle == 0 ? 245 : 135));
             }
+            const int group = note.mutationGroup;
+            if(!stripsHidden) {
             const float velocityY = velocityBottom - ofClamp(note.velocity, 0.0f, 1.0f) * (velocityBottom - velocityTop - 3.0f * geometryScale);
             const float probabilityY = probabilityBottom - ofClamp(note.probability, 0.0f, 1.0f) * (probabilityBottom - probabilityTop - 3.0f * geometryScale);
             dl->AddLine(ImVec2(handleX, velocityBottom - 2.0f * geometryScale), ImVec2(handleX, velocityY), IM_COL32(track.color.r, track.color.g, track.color.b, cycle == 0 ? 235 : 125), 3.0f);
@@ -991,9 +1021,9 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             dl->AddLine(ImVec2(handleX, probabilityBottom - 2.0f * geometryScale), ImVec2(handleX, probabilityY), IM_COL32(245, 185, 80, cycle == 0 ? 235 : 125), 3.0f);
             dl->AddCircleFilled(ImVec2(handleX, probabilityY), 3.5f * geometryScale, IM_COL32(250, 225, 150, cycle == 0 ? 245 : 135));
             const float mutationY = mutationBottom - ofClamp(note.mutation, 0.0f, 1.0f) * (mutationBottom - mutationTop - 3.0f * geometryScale);
-            const int group = note.mutationGroup;
             dl->AddLine(ImVec2(handleX, mutationBottom - 2.0f * geometryScale), ImVec2(handleX, mutationY), mutationGroupColor(group, cycle == 0 ? 235 : 125), 3.0f);
             dl->AddCircleFilled(ImVec2(handleX, mutationY), 3.5f * geometryScale, mutationGroupColor(group, cycle == 0 ? 255 : 135));
+            }
             // A note that may mutate wears an outline in its group's colour.
             const bool lit = groupFocus && group == mutationEditGroup;
             if(shown && (note.mutation > 0.0f || lit))
@@ -1060,44 +1090,77 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     dl->PopClipRect();
 
     if(isFocused) {
-    const bool hovered = withinLane && hoverRect(ImVec2(left, rollTop), ImVec2(right, rollBottom));
-    const bool velocityHovered = withinLane && hoverRect(ImVec2(left, velocityTop), ImVec2(right, velocityBottom));
-    const bool probabilityHovered = withinLane && hoverRect(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom));
-    const bool mutationHovered = withinLane && hoverRect(ImVec2(left, mutationTop), ImVec2(right, mutationBottom));
-    const ExpressionStrip* hoveredExpression = nullptr;
-    for(const auto& strip : expressionStrips)
-        if(withinLane && hoverRect(ImVec2(left, strip.top), ImVec2(right, strip.bottom))) hoveredExpression = &strip;
-    const bool valueStripHovered = velocityHovered || probabilityHovered || mutationHovered || hoveredExpression != nullptr;
-    const int hoveredField = velocityHovered || hoveredExpression != nullptr ? 0 : probabilityHovered ? 1 : 2;
-    // The handles in the gaps above VEL, PROB and MUT: drag to resize the strip
-    if(geometryScale == 1.0f) {
-        const float gapTop[3] = {velocityGapTop, velocityBottom, probabilityBottom};
-        const float gapBottom[3] = {velocityTop, probabilityTop, mutationTop};
-        int handle = 0;
-        for(int strip = 0; strip < 3; ++strip)
-            if(withinLane && hoverRect(ImVec2(left, gapTop[strip] + 0.5f), ImVec2(right, gapBottom[strip] - 0.5f))) handle = strip + 1;
-        if(pianoStripResize == 0 && handle != 0) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-            if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                pianoStripResize = handle;
-                pianoStripResizeStartY = ImGui::GetIO().MousePos.y;
-                pianoStripResizeStartHeight = strips[handle - 1];
+    // The grips in the gaps above every strip (a note handle's, VEL, PROB,
+    // MUT): drag to resize the strip below. A grip is its gap and the 3 px
+    // under it (above a full value's handle, so no handle is lost to it; a
+    // zero's handle sits on the strip's last pixels, which stay the strip's),
+    // and takes the press there.
+    bool overStripGrip = false;
+    if(geometryScale == 1.0f && !stripsHidden) {
+        struct StripGrip { float top, bottom; int fixed; const ExpressionStrip* expression; };
+        std::vector<StripGrip> grips;
+        float above = rollBottom;
+        for(const auto& strip : expressionStrips) {
+            grips.push_back({above, strip.top, 0, &strip});
+            above = strip.bottom;
+        }
+        grips.push_back({velocityGapTop, velocityTop, 1, nullptr});
+        grips.push_back({velocityBottom, probabilityTop, 2, nullptr});
+        grips.push_back({probabilityBottom, mutationTop, 3, nullptr});
+        const float mouseY = ImGui::GetIO().MousePos.y;
+        bool resizing = pianoStripResize != 0 || !pianoExpressionResize.empty();
+        if(resizing && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            pianoStripResize = 0;
+            pianoExpressionResize.clear();
+            resizing = false;
+        }
+        // Not while something else is being dragged across them.
+        const StripGrip* hot = nullptr;
+        if(!resizing && withinLane && (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Left)) &&
+           hoverRect(ImVec2(left, rollTop), ImVec2(right, stripsBottom))) {
+            for(const auto& grip : grips)
+                if(mouseY >= grip.top && mouseY < grip.bottom + 3.0f) hot = &grip;
+        }
+        if(hot != nullptr && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            pianoStripResizeStartY = mouseY;
+            if(hot->expression != nullptr) {
+                // A note handle's strip grows into the roll, down to 40 px of it.
+                pianoExpressionResize = lane->id + "/" + hot->expression->id;
+                pianoStripResizeStartHeight = hot->expression->height;
+                pianoStripResizeMaxHeight = hot->expression->height + std::max(0.0f, rollBottom - rollTop - 40.0f);
+            } else {
+                pianoStripResize = hot->fixed;
+                pianoStripResizeStartHeight = strips[hot->fixed - 1];
             }
+            resizing = true;
         }
-        if(pianoStripResize != 0) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-            if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                const float h = pianoStripResizeStartHeight - (ImGui::GetIO().MousePos.y - pianoStripResizeStartY);
-                strips[pianoStripResize - 1] = std::max(12.0f, h);   // clamped next frame
-            } else pianoStripResize = 0;
+        if(resizing) {
+            const float h = pianoStripResizeStartHeight - (mouseY - pianoStripResizeStartY);
+            if(pianoStripResize != 0) strips[pianoStripResize - 1] = std::max(12.0f, h);   // clamped next frame
+            else pianoExpressionStripHeights[pianoExpressionResize] =
+                ofClamp(h, 12.0f, std::max(12.0f, pianoStripResizeMaxHeight));
         }
-        const ImU32 handleColor = IM_COL32(150, 150, 158, 150);
-        const int shown = pianoStripResize != 0 ? pianoStripResize : handle;
-        if(shown != 0) {
-            const float y = (gapTop[shown - 1] + gapBottom[shown - 1]) * 0.5f;
-            dl->AddLine(ImVec2(left, y), ImVec2(right, y), handleColor, 2.0f);
+        overStripGrip = hot != nullptr || resizing;
+        if(overStripGrip) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        for(const auto& grip : grips) {
+            const bool active = resizing ? (grip.expression != nullptr
+                    ? pianoExpressionResize == lane->id + "/" + grip.expression->id
+                    : pianoStripResize != 0 && pianoStripResize == grip.fixed)
+                : &grip == hot;
+            const float y = (grip.top + grip.bottom) * 0.5f;
+            dl->AddLine(ImVec2(left, y), ImVec2(right, y),
+                        active ? IM_COL32(205, 205, 215, 235) : IM_COL32(150, 150, 158, 70), active ? 2.0f : 1.0f);
         }
     }
+    const bool hovered = !overStripGrip && withinLane && hoverRect(ImVec2(left, rollTop), ImVec2(right, rollBottom));
+    const bool velocityHovered = !overStripGrip && withinLane && hoverRect(ImVec2(left, velocityTop), ImVec2(right, velocityBottom));
+    const bool probabilityHovered = !overStripGrip && withinLane && hoverRect(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom));
+    const bool mutationHovered = !overStripGrip && withinLane && hoverRect(ImVec2(left, mutationTop), ImVec2(right, mutationBottom));
+    const ExpressionStrip* hoveredExpression = nullptr;
+    for(const auto& strip : expressionStrips)
+        if(!overStripGrip && withinLane && hoverRect(ImVec2(left, strip.top), ImVec2(right, strip.bottom))) hoveredExpression = &strip;
+    const bool valueStripHovered = velocityHovered || probabilityHovered || mutationHovered || hoveredExpression != nullptr;
+    const int hoveredField = velocityHovered || hoveredExpression != nullptr ? 0 : probabilityHovered ? 1 : 2;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const double timelineBeat = beatAtOffset(mouse.x - timelineMin.x);
     double sourceBeat = timelineToSourceBeat(*clip, timelineBeat);
