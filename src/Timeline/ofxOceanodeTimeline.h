@@ -586,14 +586,31 @@ struct ofxOceanodeTimelineLane {
     // with the octave chance a note moves 1..range octaves, with the pitch
     // chance 1..range semitones (onto scale keys when snapping to the scale),
     // both ways (0), up only (1) or down only (2). 0 = off.
+    // Position, duration and velocity deviate the same way, by any amount up
+    // to their range: position and duration in percent of a grid step (later
+    // / longer is up), velocity in percent of the full range.
     float randomOctave = 0.0f;
     int randomOctaveRange = 1;
     int randomOctaveDirection = 0;
     float randomPitch = 0.0f;
     int randomPitchRange = 2;
     int randomPitchDirection = 0;
+    float randomOffset = 0.0f;
+    int randomOffsetRange = 25;
+    int randomOffsetDirection = 0;
+    float randomLength = 0.0f;
+    int randomLengthRange = 25;
+    int randomLengthDirection = 0;
+    float randomVelocity = 0.0f;
+    int randomVelocityRange = 20;
+    int randomVelocityDirection = 0;
+    // (Timing: position or duration, which can make notes meet.)
+    bool randomDeviatesTiming() const {
+        return (randomOffset > 0.0f && randomOffsetRange > 0) || (randomLength > 0.0f && randomLengthRange > 0);
+    }
     bool randomDeviates() const {
-        return (randomOctave > 0.0f && randomOctaveRange > 0) || (randomPitch > 0.0f && randomPitchRange > 0);
+        return (randomOctave > 0.0f && randomOctaveRange > 0) || (randomPitch > 0.0f && randomPitchRange > 0) ||
+               randomDeviatesTiming() || (randomVelocity > 0.0f && randomVelocityRange > 0);
     }
     // Piano Roll lanes: the chance curve, none or one. Ordinary Curve data
     // (curvePoints / curveTensions, values 0..1, in source beats like the

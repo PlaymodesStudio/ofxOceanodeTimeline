@@ -312,10 +312,14 @@ void ofxOceanodeTimelinePianoRollEditor::drawToolWindows(ofxOceanodeTimelineLane
 void ofxOceanodeTimelinePianoRollEditor::drawRandomDeviation(ofxOceanodeTimelineLaneEditorContext& context) {
     auto* lane = &context.lane;
     static const char* const signs[] = {"+/-", "+", "-"};
-    static const char* const names[] = {"+/-  Up or down", "+  Up only", "-  Down only"};
+    using Names = const char* const[3];
+    static Names pitchNames = {"+/-  Up or down", "+  Up only", "-  Down only"};
+    static Names offsetNames = {"+/-  Earlier or later", "+  Later only", "-  Earlier only"};
+    static Names lengthNames = {"+/-  Longer or shorter", "+  Longer only", "-  Shorter only"};
+    static Names velocityNames = {"+/-  Louder or softer", "+  Louder only", "-  Softer only"};
     // Right-click on the widget just drawn: its own menu, so the lane's menu
     // (the rest of the pad) stays where it was.
-    auto directionMenu = [&](const char* id, int& direction) {
+    auto directionMenu = [&](const char* id, int& direction, Names& names) {
         if(ImGui::BeginPopupContextItem(id)) {
             for(int choice = 0; choice < 3; ++choice)
                 if(ImGui::MenuItem(names[choice], nullptr, direction == choice)) direction = choice;
@@ -323,7 +327,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawRandomDeviation(ofxOceanodeTimeline
         }
     };
     auto deviation = [&](const char* title, const char* id, float& amount, int& range, int& direction,
-                         int maxRange, const char* unit, const char* tooltip) {
+                         int maxRange, const char* unit, const char* tooltip,
+                         Names& names, const char* rangeTooltip) {
         ImGui::SeparatorText(title);
         const std::string sign = signs[std::clamp(direction, 0, 2)];
         propertyLabel("Deviation");
@@ -333,7 +338,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawRandomDeviation(ofxOceanodeTimeline
                               percent <= 0.0f ? "Off" : amountFormat.c_str()))
             amount = ofClamp(std::round(percent) / 100.0f, 0.0f, 1.0f);
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nRight-click: direction", tooltip);
-        directionMenu((std::string("##") + id + "Direction").c_str(), direction);
+        directionMenu((std::string("##") + id + "Direction").c_str(), direction, names);
         // Never disabled: a disabled widget isn't hovered, so its right-click
         // would open the lane's menu instead.
         propertyLabel("Range");
@@ -341,13 +346,23 @@ void ofxOceanodeTimelinePianoRollEditor::drawRandomDeviation(ofxOceanodeTimeline
         if(ImGui::SliderInt((std::string("##") + id + "Range").c_str(), &range, 1, maxRange, rangeFormat.c_str()))
             range = std::clamp(range, 1, maxRange);
         if(ImGui::IsItemHovered())
-            ImGui::SetTooltip("Up to how far a note moves\nRight-click: direction");
-        directionMenu((std::string("##") + id + "RangeDirection").c_str(), direction);
+            ImGui::SetTooltip("%s\nRight-click: direction", rangeTooltip);
+        directionMenu((std::string("##") + id + "RangeDirection").c_str(), direction, names);
     };
     deviation("Octave", "randomOctave", lane->randomOctave, lane->randomOctaveRange, lane->randomOctaveDirection,
-              4, "oct", "The chance each note plays whole octaves away");
+              4, "oct", "The chance each note plays whole octaves away", pitchNames, "Up to how far a note moves");
     deviation("Pitch", "randomPitch", lane->randomPitch, lane->randomPitchRange, lane->randomPitchDirection,
-              24, "st", "The chance each note plays semitones away\n(onto scale keys when the lane snaps to its scale)");
+              24, "st", "The chance each note plays semitones away\n(onto scale keys when the lane snaps to its scale)",
+              pitchNames, "Up to how far a note moves");
+    deviation("Position", "randomOffset", lane->randomOffset, lane->randomOffsetRange, lane->randomOffsetDirection,
+              400, "%% step", "The chance each note starts earlier or later", offsetNames,
+              "Up to how far a note's start moves, in percent of a grid step");
+    deviation("Duration", "randomLength", lane->randomLength, lane->randomLengthRange, lane->randomLengthDirection,
+              400, "%% step", "The chance each note plays longer or shorter", lengthNames,
+              "Up to how much longer or shorter a note plays, in percent of a grid step");
+    deviation("Velocity", "randomVelocity", lane->randomVelocity, lane->randomVelocityRange, lane->randomVelocityDirection,
+              100, "%%", "The chance each note plays louder or softer", velocityNames,
+              "Up to how much a note's velocity changes, in percent of the full range");
     ImGui::TextDisabled("Rolled again every repeat and every start.");
 }
 
@@ -891,16 +906,21 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         drawPianoZoomButton("Out", ImVec2(pianoScrollbarLeft, rollBottom - kPianoZoomButtonHeight), "-", 1.2f);
     }
 
-    dl->AddRectFilled(ImVec2(left, velocityTop), ImVec2(right, velocityBottom), IM_COL32(28, 28, 31, 255));
-    dl->AddRectFilled(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom), IM_COL32(24, 24, 27, 255));
-    dl->AddRectFilled(ImVec2(left, mutationTop), ImVec2(right, mutationBottom), IM_COL32(27, 24, 30, 255));
+    // The strips are lighter than the roll, to tell them from the notes above.
+    dl->AddRectFilled(ImVec2(left, velocityTop), ImVec2(right, velocityBottom), IM_COL32(52, 52, 57, 255));
+    dl->AddRectFilled(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom), IM_COL32(48, 48, 53, 255));
+    dl->AddRectFilled(ImVec2(left, mutationTop), ImVec2(right, mutationBottom), IM_COL32(52, 47, 57, 255));
+    // A thick rule in the gap under the roll: the notes end here, the strips begin.
+    if(!stripsHidden)
+        dl->AddRectFilled(ImVec2(left, rollBottom + 1.0f * geometryScale), ImVec2(right, rollBottom + 4.0f * geometryScale),
+                          IM_COL32(125, 125, 135, 255));
     if(velocityBottom - velocityTop >= ImGui::GetTextLineHeight() + 5.0f)
         dl->AddText(ImVec2(left + 4.0f, velocityTop + 5.0f), IM_COL32(145, 145, 150, 210), "VEL");
     for(const auto& strip : expressionStrips) {
-        dl->AddRectFilled(ImVec2(left, strip.top), ImVec2(right, strip.bottom), IM_COL32(24, 29, 30, 255));
+        dl->AddRectFilled(ImVec2(left, strip.top), ImVec2(right, strip.bottom), IM_COL32(46, 54, 56, 255));
         // Half way is the middle of the parameter's range: zero for a bipolar one.
         const float middle = strip.bottom - 0.5f * (strip.bottom - strip.top - 3.0f * geometryScale);
-        dl->AddLine(ImVec2(left, middle), ImVec2(right, middle), IM_COL32(70, 90, 92, 140), 1.0f);
+        dl->AddLine(ImVec2(left, middle), ImVec2(right, middle), IM_COL32(95, 118, 120, 150), 1.0f);
         if(strip.bottom - strip.top >= ImGui::GetTextLineHeight() + 5.0f)
             dl->AddText(ImVec2(left + 4.0f, strip.top + 5.0f), IM_COL32(140, 165, 165, 220), strip.name.c_str());
     }
@@ -1260,6 +1280,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         else if(pianoDragMode == PianoDragMode::Move) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     }
     if(hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        // Any click on the roll also brings the playhead there.
+        context.requestedSeekBeat = std::max(0.0, timelineBeat);
         pianoDragNoteIndex = -1;
         pianoInsertionDrag = false;
         pianoDragDuplicating = false;

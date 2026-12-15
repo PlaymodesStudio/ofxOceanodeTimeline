@@ -802,7 +802,13 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
             laneJson["randomDeviation"] = {{"octave", lane.randomOctave}, {"octaveRange", lane.randomOctaveRange},
                                            {"octaveDirection", lane.randomOctaveDirection},
                                            {"pitch", lane.randomPitch}, {"pitchRange", lane.randomPitchRange},
-                                           {"pitchDirection", lane.randomPitchDirection}};
+                                           {"pitchDirection", lane.randomPitchDirection},
+                                           {"offset", lane.randomOffset}, {"offsetRange", lane.randomOffsetRange},
+                                           {"offsetDirection", lane.randomOffsetDirection},
+                                           {"length", lane.randomLength}, {"lengthRange", lane.randomLengthRange},
+                                           {"lengthDirection", lane.randomLengthDirection},
+                                           {"velocity", lane.randomVelocity}, {"velocityRange", lane.randomVelocityRange},
+                                           {"velocityDirection", lane.randomVelocityDirection}};
             laneJson["mutationGroups"] = ofJson::array();
             for(const auto& group : lane.mutationGroups) {
                 auto groupJson = mutationRulesToJson(group.rules);
@@ -1466,6 +1472,15 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             lane.randomPitch = ofClamp(random.value("pitch", 0.0f), 0.0f, 1.0f);
                             lane.randomPitchRange = std::clamp(random.value("pitchRange", 2), 1, 24);
                             lane.randomPitchDirection = std::clamp(random.value("pitchDirection", 0), 0, 2);
+                            lane.randomOffset = ofClamp(random.value("offset", 0.0f), 0.0f, 1.0f);
+                            lane.randomOffsetRange = std::clamp(random.value("offsetRange", 25), 1, 400);
+                            lane.randomOffsetDirection = std::clamp(random.value("offsetDirection", 0), 0, 2);
+                            lane.randomLength = ofClamp(random.value("length", 0.0f), 0.0f, 1.0f);
+                            lane.randomLengthRange = std::clamp(random.value("lengthRange", 25), 1, 400);
+                            lane.randomLengthDirection = std::clamp(random.value("lengthDirection", 0), 0, 2);
+                            lane.randomVelocity = ofClamp(random.value("velocity", 0.0f), 0.0f, 1.0f);
+                            lane.randomVelocityRange = std::clamp(random.value("velocityRange", 20), 1, 100);
+                            lane.randomVelocityDirection = std::clamp(random.value("velocityDirection", 0), 0, 2);
                         }
                         if(laneJson.contains("mutationGroups") && laneJson["mutationGroups"].is_array()) {
                             for(const auto& groupJson : laneJson["mutationGroups"]) {

@@ -281,10 +281,15 @@ ofxOceanodeTimelinePianoNote mutatedPianoNote(const ofxOceanodeTimelinePianoNote
 
 // The lane's random deviation (Rndm tab) of one repeat, on the notes as
 // they play (mutated): octave, then pitch. A move that would leave 0..127
-// goes the other way when both are allowed, else is not taken.
+// goes the other way when both are allowed, else is not taken. Then position,
+// duration and velocity, each by any amount up to its range (position stays
+// inside the clip's content). Monophonic: a note that then runs into a later
+// one ends there.
 void deviatePianoNotes(const ofxOceanodeTimelineLane& lane, std::vector<ofxOceanodeTimelinePianoNote>& notes,
-                       int64_t cycle, uint64_t epoch) {
+                       int64_t cycle, uint64_t epoch, double sourceLength) {
     if(!lane.randomDeviates()) return;
+    const double grid = std::max(1.0 / 96.0, lane.beatsPerStep);
+    constexpr double shortest = 1.0 / 96.0;
     const bool onScale = lane.pianoScaleEnabled && lane.pianoScaleSnap && (lane.pianoScaleMask & 0xFFF) != 0;
     for(size_t n = 0; n < notes.size(); ++n) {
         auto& note = notes[n];
@@ -317,6 +322,25 @@ void deviatePianoNotes(const ofxOceanodeTimelineLane& lane, std::vector<ofxOcean
             if(!candidates.empty())
                 note.pitch = candidates[std::min(candidates.size() - 1, static_cast<size_t>(unit() * candidates.size()))];
         }
+        // (After octave and pitch, whose rolls stay as they were.)
+        // -1..1 either way, 0..1 up only, -1..0 down only.
+        auto spread = [&](int direction) { return direction == 1 ? unit() : direction == 2 ? -unit() : unit() * 2.0 - 1.0; };
+        if(unit() < lane.randomOffset && lane.randomOffsetRange > 0)
+            note.startBeat = ofClamp(note.startBeat + spread(lane.randomOffsetDirection) * std::min(lane.randomOffsetRange, 400) * 0.01 * grid,
+                                     0.0, std::max(0.0, sourceLength - shortest));
+        if(unit() < lane.randomLength && lane.randomLengthRange > 0)
+            note.durationBeats = std::max(shortest, note.durationBeats +
+                                          spread(lane.randomLengthDirection) * std::min(lane.randomLengthRange, 400) * 0.01 * grid);
+        if(unit() < lane.randomVelocity && lane.randomVelocityRange > 0)
+            note.velocity = ofClamp(note.velocity + static_cast<float>(spread(lane.randomVelocityDirection)) *
+                                    std::min(lane.randomVelocityRange, 100) * 0.01f, 0.0f, 1.0f);
+    }
+    if(!lane.mutationMonophonic || !lane.randomDeviatesTiming()) return;
+    for(auto& note : notes) {
+        double end = note.startBeat + note.durationBeats;
+        for(const auto& other : notes)
+            if(other.startBeat > note.startBeat + 1e-9 && other.startBeat < end) end = other.startBeat;
+        note.durationBeats = std::max(shortest, end - note.startBeat);
     }
 }
 
@@ -1499,7 +1523,7 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
     const uint64_t mutationEpoch = context.epoch();
     // Random deviation goes on top: drift builds on the mutated notes only.
     auto deviated = [&](std::vector<ofxOceanodeTimelinePianoNote> notes) {
-        deviatePianoNotes(lane, notes, repeat, mutationEpoch);
+        deviatePianoNotes(lane, notes, repeat, mutationEpoch, sourceLength);
         return notes;
     };
     if(lane.mutationDrift <= 0.0f) return deviated(mutatedPianoNotes(lane, lane.pianoNotes, repeat, mutationEpoch, sourceLength));
@@ -2618,6 +2642,9 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     hash.add(lane.pianoScaleEnabled); hash.add(lane.pianoScaleMask); hash.add(lane.pianoScaleSnap);
     hash.add(lane.randomOctave); hash.add(lane.randomOctaveRange); hash.add(lane.randomOctaveDirection);
     hash.add(lane.randomPitch); hash.add(lane.randomPitchRange); hash.add(lane.randomPitchDirection);
+    hash.add(lane.randomOffset); hash.add(lane.randomOffsetRange); hash.add(lane.randomOffsetDirection);
+    hash.add(lane.randomLength); hash.add(lane.randomLengthRange); hash.add(lane.randomLengthDirection);
+    hash.add(lane.randomVelocity); hash.add(lane.randomVelocityRange); hash.add(lane.randomVelocityDirection);
     auto hashRules = [&](const ofxOceanodeTimelineMutationRules& rules) {
         hash.add(rules.pitchStrength); hash.add(rules.pitchRange); hash.add(rules.pitchDirection); hash.add(rules.scaleMask);
         hash.add(rules.offsetStrength); hash.add(rules.offsetSteps); hash.add(rules.lengthStrength); hash.add(rules.lengthSteps); hash.add(rules.lengthQuantum); hash.add(rules.lengthDirection);

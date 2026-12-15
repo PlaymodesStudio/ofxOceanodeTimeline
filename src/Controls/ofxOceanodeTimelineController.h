@@ -838,6 +838,11 @@ private:
     std::string pianoWindowFocusedLaneId;   // what its editor reads as the lane in focus: its own
     ofxOceanodeTimelineManager::TimelineRef pianoWindowRef;
     float pianoWindowZoom = 1.0f, pianoWindowScrollX = 0.0f;
+    // Space in it loops the clip: the timeline's loop as it was before, put
+    // back when Space stops it there or the window closes.
+    bool pianoWindowLoopSaved = false, pianoWindowPrevLoopEnabled = false;
+    double pianoWindowPrevLoopStart = 0.0, pianoWindowPrevLoopEnd = 4.0;
+    double pianoWindowSetLoopStart = 0.0, pianoWindowSetLoopEnd = 0.0;   // the clip's range, as set
     bool clipSettingsOpen = false;
     bool clipSettingsFocus = false;
     std::string clipSettingsTrackId, clipSettingsClipId;

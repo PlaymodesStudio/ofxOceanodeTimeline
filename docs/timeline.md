@@ -108,12 +108,14 @@ appearance. Both views keep the same clip selection and open editor.
 
 Double-click a clip to open its editor. A piano roll clip opens instead in a
 big floating **Piano roll** window: the keyboard, the notes, the VEL / PROB /
-MUT and note handle strips, and the lane's Lane, Mutate and Rndm tabs (and its
+MUT and note handle strips, and the lane's Lane, Targets, Mutate and Rndm tabs (and its
 tools) beside them. The window has its own zoom (x1 fits the clip; Cmd/Ctrl +
 wheel zooms at the mouse, Shift + wheel or the bar under the roll scrolls) and
-keeps its size and place. It is a window of its own, always in front of the
+keeps its size and place. **Space** in it plays the clip's range in a loop,
+from its start; Space again pauses and puts the timeline's loop back as it was
+(so does closing the window), unless the loop was changed by hand meanwhile. It is a window of its own, always in front of the
 application's (canvas and timeline included) until it is closed. The track stays as it was: its arrow still
-unfolds the inline editor, where targets are assigned, and while the window is
+unfolds the inline editor, and while the window is
 open the lane's inline roll only shows the notes. The hamburger button before the
 track header's **+** opens a floating **Clip settings** window for shared timing. Lane headers show user names and editor types;
 **Content** contains the lane's name, editor type and settings,
@@ -1384,9 +1386,21 @@ amount and no groups:
 - **Pitch Deviation** (0-100%): the chance a note plays semitones away;
   **Range** (1-24 st) is up to how many. With the lane's scale overlay on and
   **Snap to scale**, it lands only on scale keys.
+- **Position Deviation** (0-100%): the chance a note starts earlier or later;
+  **Range** (1-400% of a grid step) is up to how far. The start stays inside
+  the clip's content.
+- **Duration Deviation** (0-100%): the chance a note plays longer or shorter;
+  **Range** (1-400% of a grid step) is up to how much.
+- **Velocity Deviation** (0-100%): the chance a note plays louder or softer;
+  **Range** (1-100% of the full range) is up to how much.
+
+Position, duration and velocity move by any amount up to their range, not in
+grid steps (Mutate does those). On a lane whose mutation is monophonic, a
+note that then runs into a later one ends there.
 
 Right-click either slider of a deviation (Deviation or Range) for its
-direction: **+/-** (up or down), **+** (up only) or **-** (down only); the
+direction: **+/-** (up or down; earlier or later; longer or shorter; louder
+or softer), **+** only or **-** only; the
 sliders show it. That menu belongs to the slider: right-clicking anywhere
 else on the pad still opens the lane's menu. A move that would leave MIDI
 0..127 goes the other way when both directions are allowed, else the note

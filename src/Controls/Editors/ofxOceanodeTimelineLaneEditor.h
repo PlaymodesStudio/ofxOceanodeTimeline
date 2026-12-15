@@ -33,6 +33,9 @@ struct ofxOceanodeTimelineLaneEditorContext {
     // out to one. The shell asks for the file after the frame's editors.
     enum class MidiFile { None, Import, Export };
     MidiFile midiFileRequest = MidiFile::None;
+    // Output request (piano roll): the playhead to this timeline beat, where
+    // the roll was clicked. Negative: none.
+    double requestedSeekBeat = -1.0;
 };
 
 // The parameters of a target picker, inside its open combo. A macro's
