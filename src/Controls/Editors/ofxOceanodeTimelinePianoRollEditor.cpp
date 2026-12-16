@@ -25,6 +25,20 @@ const char* mutationGroupName(int group) {
     static const char* names[] = {"A", "B", "C", "D"};
     return names[std::clamp(group, 0, kMaxMutationGroups - 1)];
 }
+// The pitch range scaled by factor (more keys above 1), the pitch at
+// `anchor` (fractional) staying where it is on screen.
+void zoomPianoPitchRange(ofxOceanodeTimelineLane& lane, float factor, float anchor) {
+    const int low = ofClamp(lane.pianoLowPitch, 0, 127);
+    const int high = ofClamp(lane.pianoHighPitch, low, 127);
+    const int span = high - low + 1;
+    int newSpan = std::clamp(static_cast<int>(std::lround(span * factor)), 1, 128);
+    if(newSpan == span) newSpan = std::clamp(span + (factor > 1.0f ? 1 : -1), 1, 128);   // (always a step)
+    const float at = ofClamp((anchor - low) / static_cast<float>(span), 0.0f, 1.0f);
+    const int newLow = std::clamp(static_cast<int>(std::lround(anchor - at * newSpan)), 0, 128 - newSpan);
+    lane.pianoLowPitch = newLow;
+    lane.pianoHighPitch = newLow + newSpan - 1;
+}
+
 bool inPianoScale(const ofxOceanodeTimelineLane& lane, int pitch) {
     return !lane.pianoScaleEnabled || ((lane.pianoScaleMask >> (((pitch % 12) + 12) % 12)) & 1);
 }
@@ -709,6 +723,33 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         lane->pianoLowPitch = low;
         lane->pianoHighPitch = low + span - 1;
     }
+    // The note height with the mouse: the wheel over the keyboard (or its
+    // scrollbar), or Alt + wheel over the notes, zooms the pitch range
+    // around the key under the mouse. The timeline does not also take that
+    // wheel (pianoPitchWheelClaimed: it looks before the lanes are drawn).
+    {
+        const auto& io = ImGui::GetIO();
+        const bool overKeys = withinLane && hoverRect(ImVec2(pianoScrollbarLeft, rollTop), ImVec2(keyboardRight, rollBottom));
+        const bool overNotes = withinLane && io.KeyAlt && hoverRect(ImVec2(left, rollTop), ImVec2(right, rollBottom));
+        if(overKeys || overNotes) {
+            ofxOceanodeTimelineLaneEditorUi::claimPianoPitchWheel();
+            if(std::abs(io.MouseWheel) > 0.001f) {
+                // A trackpad sends small steps: one zoom step per notch's worth.
+                if(pianoPitchWheelLaneId != lane->id) { pianoPitchWheelLaneId = lane->id; pianoPitchWheelTravel = 0.0f; }
+                pianoPitchWheelTravel += io.MouseWheel;
+                while(std::abs(pianoPitchWheelTravel) >= 1.0f) {
+                    const float step = pianoPitchWheelTravel > 0.0f ? 1.0f : -1.0f;
+                    pianoPitchWheelTravel -= step;
+                    const int low = ofClamp(lane->pianoLowPitch, 0, 127);
+                    const int high = ofClamp(lane->pianoHighPitch, low, 127);
+                    const float span = static_cast<float>(high - low + 1);
+                    const float rowHeight = (rollBottom - rollTop) / span;
+                    const float anchor = low + (rollBottom - io.MousePos.y) / std::max(0.01f, rowHeight);
+                    zoomPianoPitchRange(*lane, step > 0.0f ? 1.0f / 1.15f : 1.15f, anchor);
+                }
+            }
+        }
+    }
     const int lowPitch = ofClamp(lane->pianoLowPitch, 0, 127);
     const int highPitch = ofClamp(lane->pianoHighPitch, lowPitch, 127);
     // Global Pitch: notes are drawn where the lane's instrument will play them
@@ -727,6 +768,9 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     dl->AddRectFilled(ImVec2(keyboardLeft, rollTop), ImVec2(keyboardRight, rollBottom),
                       IM_COL32(205, 205, 200, 255));
     const float pitchHeight = (rollBottom - rollTop) / static_cast<float>(highPitch - lowPitch + 1);
+    // The -/+ buttons sit across the top of the keyboard (drawn over it, below).
+    const bool zoomButtonsShown = rollBottom - rollTop >= 3.0f * (kPianoZoomButtonHeight + 2.0f);
+    const float zoomButtonsBottom = rollTop + kPianoZoomButtonHeight + 1.0f;
     const float noteInset = std::min(1.0f, pitchHeight * 0.2f);
     // Black keys are drawn on the side away from the note grid (like the
     // shank of a real key, which doesn't reach all the way to the front
@@ -745,7 +789,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         // writing anything into the clip.
         const bool keyPressedHere = pianoKeyboardPreviewActive && pianoKeyboardPreviewTrackId == track.id &&
             pianoKeyboardPreviewPitch == keyboardPitch;
-        const bool keyHovered = withinLane && hoverRect(ImVec2(keyboardLeft, keyTop), ImVec2(keyboardRight, keyBottom));
+        const bool keyHovered = withinLane && hoverRect(ImVec2(keyboardLeft, keyTop), ImVec2(keyboardRight, keyBottom)) &&
+            !(zoomButtonsShown && ImGui::GetIO().MousePos.y < zoomButtonsBottom);
         if(keyHovered) ImGui::SetTooltip("Left-click to audition. Right-click to select all notes at this pitch.\nShift+right-click adds this pitch to the selection.");
         if(keyHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             editorLaneId = lane->id;
@@ -823,11 +868,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     if(rollBottom - rollTop >= 2.0f * (kPianoZoomButtonHeight + 2.0f)) {
         const int scrollRangeSize = highPitch - lowPitch + 1;
         const int maxLowPitch = std::max(0, 128 - scrollRangeSize);
-        // The zoom buttons below occupy a strip at the top and bottom of
-        // the scrollbar's own column; the draggable track fills what's
-        // left between them.
-        const float pianoTrackTop = std::min(rollBottom, rollTop + kPianoZoomButtonHeight + 2.0f);
-        const float pianoTrackBottom = std::max(pianoTrackTop, rollBottom - kPianoZoomButtonHeight - 2.0f);
+        const float pianoTrackTop = rollTop;
+        const float pianoTrackBottom = rollBottom;
         const float scrollTrackHeight = std::max(1.0f, pianoTrackBottom - pianoTrackTop);
         const float pianoThumbHeight = std::min(scrollTrackHeight,
             std::max(16.0f, scrollTrackHeight * static_cast<float>(scrollRangeSize) / 128.0f));
@@ -865,45 +907,30 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                           pianoThumbActive ? IM_COL32(150, 150, 160, 255)
                                             : pianoThumbHovered ? IM_COL32(120, 120, 130, 255) : IM_COL32(90, 90, 100, 255), 3.0f);
 
-        // "+"/"-" buttons flanking the scrollbar zoom the visible pitch
-        // range (i.e. change note height) around its current center.
-        // This replaces an earlier Ctrl+wheel zoom gesture: the piano
-        // roll canvas is drawn inside the same ImGui window as the rest
-        // of the timeline, so any wheel motion over it also triggered
-        // the timeline's own horizontal zoom regardless of modifier
-        // keys, and the two clashed instead of resizing the notes.
-        const float pianoZoomButtonWidth = pianoScrollbarRight - pianoScrollbarLeft;
-        const int pianoZoomCenterPitch = (lowPitch + highPitch) / 2;
-        const auto applyPianoZoom = [&](float factor) {
-            const int newRangeSize = std::clamp(static_cast<int>(std::lround(scrollRangeSize * factor)), 1, 128);
-            int newHigh = pianoZoomCenterPitch + newRangeSize / 2;
-            newHigh = ofClamp(newHigh, newRangeSize - 1, 127);
-            lane->pianoLowPitch = newHigh - newRangeSize + 1;
-            lane->pianoHighPitch = newHigh;
-        };
-        // Drawn by hand (InvisibleButton + manual fill/text) rather
-        // than ImGui::Button, matching every other absolutely-positioned
-        // control on this canvas -- a themed Button here came out
-        // invisible: it's added to the same window draw list as the
-        // hand-drawn scrollbar, and at this 10x14 size ImGui's own
-        // frame padding could make it decide there was nothing worth
-        // submitting.
-        const auto drawPianoZoomButton = [&](const std::string& idSuffix, const ImVec2& buttonMin, const char* glyph, float factor) {
-            const ImVec2 buttonMax(buttonMin.x + pianoZoomButtonWidth, buttonMin.y + kPianoZoomButtonHeight);
+    }
+    // "-" and "+" across the top of the keyboard zoom the pitch range (the
+    // note height) around its middle, as the wheel over the keys does
+    // around the mouse. Drawn by hand (InvisibleButton + fill and text), as
+    // every other control placed on this canvas.
+    if(zoomButtonsShown) {
+        const float buttonWidth = (keyboardRight - keyboardLeft) * 0.5f;
+        const auto zoomButton = [&](const std::string& idSuffix, float x, const char* glyph, float factor, const char* tip) {
+            const ImVec2 buttonMin(x, rollTop);
+            const ImVec2 buttonMax(x + buttonWidth, zoomButtonsBottom);
             ImGui::SetCursorScreenPos(buttonMin);
-            ImGui::InvisibleButton(("##pianoZoom" + idSuffix + lane->id).c_str(), ImVec2(pianoZoomButtonWidth, kPianoZoomButtonHeight));
-            const bool zoomHovered = ImGui::IsItemHovered();
-            const bool zoomActive = ImGui::IsItemActive();
+            ImGui::InvisibleButton(("##pianoZoom" + idSuffix + lane->id).c_str(), ImVec2(buttonWidth, buttonMax.y - buttonMin.y));
+            const bool hovered = ImGui::IsItemHovered();
+            const bool active = ImGui::IsItemActive();
             dl->AddRectFilled(buttonMin, buttonMax,
-                              zoomActive ? IM_COL32(150, 150, 160, 255) : zoomHovered ? IM_COL32(110, 110, 120, 255) : IM_COL32(60, 60, 66, 255), 2.0f);
+                              active ? IM_COL32(150, 150, 160, 255) : hovered ? IM_COL32(110, 110, 120, 255) : IM_COL32(60, 60, 66, 235));
             const ImVec2 textSize = ImGui::CalcTextSize(glyph);
-            dl->AddText(ImVec2(buttonMin.x + (pianoZoomButtonWidth - textSize.x) * 0.5f,
-                               buttonMin.y + (kPianoZoomButtonHeight - textSize.y) * 0.5f),
-                       IM_COL32(230, 230, 235, 255), glyph);
-            if(ImGui::IsItemClicked()) applyPianoZoom(factor);
+            dl->AddText(ImVec2(buttonMin.x + (buttonWidth - textSize.x) * 0.5f, buttonMin.y + (buttonMax.y - buttonMin.y - textSize.y) * 0.5f),
+                        IM_COL32(230, 230, 235, 255), glyph);
+            if(hovered) ImGui::SetTooltip("%s", tip);
+            if(ImGui::IsItemClicked()) zoomPianoPitchRange(*lane, factor, 0.5f * (lowPitch + highPitch + 1));
         };
-        drawPianoZoomButton("In", ImVec2(pianoScrollbarLeft, rollTop), "+", 1.0f / 1.2f);
-        drawPianoZoomButton("Out", ImVec2(pianoScrollbarLeft, rollBottom - kPianoZoomButtonHeight), "-", 1.2f);
+        zoomButton("Out", keyboardLeft, "-", 1.2f, "Smaller notes: more keys in view.\nWheel over the keys, or Alt + wheel over the notes, zooms at the mouse.");
+        zoomButton("In", keyboardLeft + buttonWidth, "+", 1.0f / 1.2f, "Taller notes: fewer keys in view.\nWheel over the keys, or Alt + wheel over the notes, zooms at the mouse.");
     }
 
     // The strips are lighter than the roll, to tell them from the notes above.

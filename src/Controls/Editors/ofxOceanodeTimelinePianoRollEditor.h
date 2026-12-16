@@ -79,6 +79,10 @@ private:
     std::set<std::string> pianoChanceCurveEditLanes;
     // The rolls already shown this session: their key range was centred on their notes once.
     std::set<std::string> pianoViewCentered;
+    // The wheel over the keyboard zooms the pitch range: what a trackpad has
+    // sent towards the next step, and the lane it was sent over.
+    float pianoPitchWheelTravel = 0.0f;
+    std::string pianoPitchWheelLaneId;
     int pianoChanceDragPoint = -1;
     std::string pianoChanceDragLaneId;
     // The note handle (binding id) whose strip the current value drag or

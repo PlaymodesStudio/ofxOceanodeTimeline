@@ -27,6 +27,12 @@ constexpr float kPianoKeyboardWidth = 38.0f;
 constexpr float kPianoScrollbarWidth = 10.0f;
 constexpr float kPianoZoomButtonHeight = 14.0f;
 constexpr float kLaneResizeHandleHeight = 10.0f;
+// A piano roll whose keyboard (or, with Alt, notes) has the mouse takes the
+// wheel to zoom its pitch range. The lanes are drawn after the timeline has
+// read the wheel, so it asks about the frame before: claimed then or now.
+inline int pianoPitchWheelFrame = -10;
+inline void claimPianoPitchWheel() { pianoPitchWheelFrame = ImGui::GetFrameCount(); }
+inline bool pianoPitchWheelClaimed() { return ImGui::GetFrameCount() - pianoPitchWheelFrame <= 1; }
 // One header line, the pad's top/bottom inset and the bottom resize grip.
 inline float laneEditorMinHeight() {
     return ImGui::GetTextLineHeight() + 8.0f + kLaneResizeHandleHeight;

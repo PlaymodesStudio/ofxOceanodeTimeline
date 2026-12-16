@@ -2876,7 +2876,8 @@ void ofxOceanodeTimelineController::draw() {
     const bool wheelMoved = std::abs(wheelIO.MouseWheel) > 0.001f || std::abs(wheelIO.MouseWheelH) > 0.001f;
     // Shift + vertical swipe scrolls the tracks, applied in the viewport below.
     float wheelScrollY = 0.0f;
-    if(timelineHovered && !ImGui::IsAnyItemActive() && wheelMoved) {
+    // (Not over a piano roll's keyboard, or its notes with Alt: that wheel zooms its keys.)
+    if(timelineHovered && !ImGui::IsAnyItemActive() && wheelMoved && !pianoPitchWheelClaimed()) {
         // A pause between wheel events ends the gesture (macOS momentum
         // keeps sending them, so it stays on the locked axis).
         if(ImGui::GetTime() - lastWheelTime > kWheelGestureGap) {
@@ -3026,7 +3027,7 @@ void ofxOceanodeTimelineController::draw() {
     fileDropMainViewport = ImGui::GetWindowViewport() == ImGui::GetMainViewport();
     bindNativeFileDrops();
     if(ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemActive() &&
-       wheelIO.MousePos.x < zoneLeft && std::abs(wheelIO.MouseWheel) > 0.001f)
+       wheelIO.MousePos.x < zoneLeft && std::abs(wheelIO.MouseWheel) > 0.001f && !pianoPitchWheelClaimed())
         wheelScrollY = wheelIO.MouseWheel;
     if(wheelScrollY != 0.0f)
         ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - wheelScrollY * 55.0f));
@@ -10324,13 +10325,16 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
     const std::string title = "Piano roll - " + track->name + " / " + clip->name +
         (clip->lanes.size() > 1 ? " / " + lane->name : std::string()) + "###timelinePianoRoll" + ofToString(windowId);
     bool open = true;
-    // Always in front, as the morph windows are: an OS window of its own kept
-    // above the application's, so a click on the canvas or the timeline does
-    // not send it behind them. Only closing it hides it.
+    // Floating, always in front, as the morph windows are: an OS window of its
+    // own kept above the application's, so a click on the canvas or the
+    // timeline does not send it behind them. Only closing it hides it. It also
+    // docks, like any other window: dragged by its title onto a dock target,
+    // it joins that dock node (the class's flags then no longer apply), and
+    // dragged out again it floats on top as before.
     static ImGuiWindowClass floating;
     floating.ViewportFlagsOverrideSet = ImGuiViewportFlags_TopMost | ImGuiViewportFlags_NoAutoMerge;
     ImGui::SetNextWindowClass(&floating);
-    if(ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+    if(ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         // Space plays the clip's range in a loop, from its start; again, it
         // pauses and the timeline's loop is back as it was. (Before the edit
         // lock's guard, which hides the keys: a locked timeline still plays.)
