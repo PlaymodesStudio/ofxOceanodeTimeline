@@ -1574,7 +1574,8 @@ void ofxOceanodeTimelineController::beginHistoryGesture(ofxOceanodeTimelineManag
        ImGui::IsAnyItemActive() || ImGui::IsKeyPressed(ImGuiKey_Delete, false) ||
        ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_S, false) ||
        ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
-       ((io.KeyCtrl || io.KeySuper) && ImGui::IsKeyPressed(ImGuiKey_V, false)))) {
+       ImGui::IsKeyPressed(ImGuiKey_G, false) ||
+       ((io.KeyCtrl || io.KeySuper) && (ImGui::IsKeyPressed(ImGuiKey_V, false) || ImGui::IsKeyPressed(ImGuiKey_X, false))))) {
         // The global transport's settings, and each timeline open in the
         // editor or unfolded in it (each keeps its own history).
         timeline.beginGlobalEdit();
@@ -3723,9 +3724,7 @@ void ofxOceanodeTimelineController::draw() {
                 : timeline.morphSourceName(outer, morphSource) + (timeline.morphSourceDirty(outer, morphSource) ? " *" : "");
             const double visibleFrom = beatAtOffset(zoneLeft - unfoldedOriginX);
             const double visibleTo = beatAtOffset(windowRight - unfoldedOriginX);
-            // Reversed clips show the mirrored timeline (one per clip, kept for this call).
-            std::deque<ofxOceanodeTimelineSequence> mirrors;
-            std::unordered_map<const ofxOceanodeTimelineClip*, ofxOceanodeTimelineSequence*> mirrorOf;
+            // Reversed clips show the mirrored timeline (made once a frame).
             // Where the macro track's clips play this timeline inside `outers`,
             // among the repeats overlapping [fromBeat, toBeat] of the timeline shown.
             auto placementsOf = [&](const std::vector<RowPlacement>& outers, double fromBeat, double toBeat) {
@@ -3738,12 +3737,7 @@ void ofxOceanodeTimelineController::draw() {
                         ofxOceanodeTimelineSequence* shown = inner;
                         double mirrorShift = 0.0;
                         if(clip.reversed) {
-                            auto& mirror = mirrorOf[&clip];
-                            if(mirror == nullptr) {
-                                mirrors.push_back(timeline.reversedMacroTimeline(*inner));
-                                mirror = &mirrors.back();
-                            }
-                            shown = mirror;
+                            shown = &mirroredTimeline(timeline, *inner);
                             mirrorShift = timeline.macroTimelineLength(*inner) - sourceDuration(clip);
                         }
                         for(const auto& placement : macroClipPlacements(clip, mirrorShift, outerMap.toSequence(fromBeat),
@@ -6029,12 +6023,10 @@ void ofxOceanodeTimelineController::draw() {
                 for(auto* inner : carried) {
                     // A reversed clip plays each timeline mirrored, read from
                     // the end of this clip's content.
-                    ofxOceanodeTimelineSequence mirrored;
                     ofxOceanodeTimelineSequence* shown = inner;
                     double mirrorShift = 0.0;
                     if(clip.reversed) {
-                        mirrored = timeline.reversedMacroTimeline(*inner);
-                        shown = &mirrored;
+                        shown = &mirroredTimeline(timeline, *inner);
                         mirrorShift = timeline.macroTimelineLength(*inner) - content;
                     }
                     const auto placements = macroClipPlacements(clip, mirrorShift, beatAtOffset(left - min.x), beatAtOffset(right - min.x));
@@ -6452,7 +6444,6 @@ void ofxOceanodeTimelineController::draw() {
                     draggingTrackId = track.id;
                     draggingClipId = clip.id;
                     dragOffsetBeats = clickedBeat - clip.startBeat;
-                    dragInitialContentDuration = clip.contentDurationBeats;
                     dragInitialContentStretch = ofxOceanodeTimelineClipTime::effectiveStretch(clip);
                     dragInitialClip = clip;
                     dragInitialTrackId = track.id;
@@ -7227,7 +7218,6 @@ void ofxOceanodeTimelineController::draw() {
                 editorScreenSpans.emplace_back(editorScreenTop, editorScreenBottom);
             }
         } else {
-            int index = 0;
             // Rows sharing a clip.id (a clip with more than one lane,
             // combining e.g. a curve and a step pattern on this track) are
             // bracketed together below so it reads as one entity rather
@@ -7774,7 +7764,6 @@ void ofxOceanodeTimelineController::draw() {
                 const float px = laneMin.x + beatOffset(transportState.beatPosition);
                 if(px >= zoneLeft && px <= max.x) dl->AddLine(ImVec2(px, min.y), ImVec2(px, max.y), kPlayhead, 2);
                 dl->PopClipRect();
-                ++index;
                 if(noteGroup == nullptr || lastGroupMember) dockEditorHere();
             }
             // Clip context menus (opened from any row's clip), once per track
@@ -9489,6 +9478,8 @@ void ofxOceanodeTimelineController::draw() {
     }
     drawRenamePopup(timeline);
     drawTrackMarkerPopup(timeline);
+    drawMarkerRenamePopup(timeline);
+    servicePendingJump(timeline);
     drawClipImportPopup(timeline);
     drawPasteNoticePopup();
     drawClipSettingsWindow(timeline, endBeat);
@@ -9624,7 +9615,7 @@ void ofxOceanodeTimelineController::serviceClipFileRequest(ofxOceanodeTimelineMa
         if(!result.bSuccess) return;
         std::string path = result.filePath;
         if(ofFilePath::getFileExt(path).empty()) path += ".oceanodeclip";
-        if(!timeline.saveClipFile(clipFileTrackId, clipFileClipId, path, &clipFileErrorMessage))
+        if(!timeline.saveClipFile(scope(timeline), clipFileTrackId, clipFileClipId, path, &clipFileErrorMessage))
             requestClipFileErrorPopup = true;
     } else {
         const auto result = ofSystemLoadDialog("Load reusable Oceanode clip", false);
@@ -9774,14 +9765,14 @@ void ofxOceanodeTimelineController::drawClipImportPopup(ofxOceanodeTimelineManag
     }
     if(!clipFileErrorMessage.empty()) ImGui::TextWrapped("%s", clipFileErrorMessage.c_str());
     if(ImGui::Button("Load clip")) {
-        const auto imported = timeline.importClip(clipImportDocument, clipFileTrackId, clipImportBeat,
+        const auto imported = timeline.importClip(scope(timeline), clipImportDocument, clipFileTrackId, clipImportBeat,
             clipImportTargetPaths, &clipFileErrorMessage);
         if(!imported.second.empty()) {
             selectedTracks.clear(); selectedClips = {imported};
             editorState.editorTrackId = imported.first;
             editorState.editorClipId = imported.second;
             const auto* added = timeline.getClip(scope(timeline), imported.first, imported.second);
-            editorState.editorLaneId = added->lanes.empty() ? std::string() : added->lanes.front().id;
+            editorState.editorLaneId = added == nullptr || added->lanes.empty() ? std::string() : added->lanes.front().id;
             editorRowScope = {};
             editorState.clipEditorOpen = true;
             clipImportDocument = ofJson();
@@ -9938,6 +9929,31 @@ void ofxOceanodeTimelineController::jumpToBeat(double beat) {
     }
     pendingJump = false;
     transport->seekToBeat(std::max(0.0, beat));
+}
+
+ofxOceanodeTimelineSequence& ofxOceanodeTimelineController::mirroredTimeline(const ofxOceanodeTimelineManager& timeline,
+                                                                            const ofxOceanodeTimelineSequence& inner) const {
+    // (ImGui's frame: the one being drawn, also where the app's frame count stands still.)
+    const uint64_t frame = static_cast<uint64_t>(ImGui::GetFrameCount());
+    if(frame != mirroredTimelinesFrame) { mirroredTimelines.clear(); mirroredTimelinesFrame = frame; }
+    const auto found = mirroredTimelines.find(&inner);
+    if(found != mirroredTimelines.end()) return found->second;
+    return mirroredTimelines.emplace(&inner, timeline.reversedMacroTimeline(inner)).first->second;
+}
+
+void ofxOceanodeTimelineController::servicePendingJump(ofxOceanodeTimelineManager& timeline) {
+    if(!pendingJump) return;
+    auto transport = timeline.transportFor(scopeRef());
+    if(transport == nullptr || transport->hasExternalClock()) { pendingJump = false; return; }
+    const auto state = transport->getState();
+    // Stopped since: the jump is dropped, as a click while stopped seeks at once.
+    if(!state.isPlaying) { pendingJump = false; return; }
+    const bool wrapped = state.loopCount != pendingJumpLoopCount;
+    if(!wrapped && state.beatPosition < pendingJumpAt - 1e-6) return;
+    // On the bar line: whatever this frame ran past it goes on from the target.
+    const double late = wrapped ? 0.0 : std::max(0.0, state.beatPosition - pendingJumpAt);
+    pendingJump = false;
+    transport->seekToBeat(pendingJumpTarget + late);
 }
 
 void ofxOceanodeTimelineController::drawMarkerRenamePopup(ofxOceanodeTimelineManager& timeline) {
@@ -10396,10 +10412,9 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         const float fitPixels = std::max(1.0f, fitView.beatToPixels(clipEnd) - fitView.beatToPixels(clip->startBeat));
         const double ratio = std::max(1e-6, static_cast<double>(rollWidth) * pianoWindowZoom / fitPixels);
         const ofxOceanodeTimelineEditorView view(timeline, fallbackBpm, endBeat, snapEnabled, effectiveRulerSnapBeats, 0.0, ratio);
+        const auto& targets = patchTargets();
         ofxOceanodeTimelineLaneEditorContext context{timeline, *container, scope(timeline), *track, *clip, *lane,
-                                                   view, pianoWindowFocusedLaneId, true, {}};
-        context.targetPaths = patchTargetPaths();
-        context.targetGroups = patchTargets().groups;
+                                                   view, pianoWindowFocusedLaneId, true, {}, targets.paths, targets.groups};
         laneEditor.drawToolWindows(context);
 
         // The lane's tabs, as in its inline editor (Lane first: the one it opens on).
@@ -11101,9 +11116,8 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
 
     if(clip->lanes.empty()) return;
 
-    const auto& availableTargets = patchTargetPaths();
     // (A macro's timeline: the list's branches, one per canvas it reaches.)
-    const auto targetGroups = patchTargets().groups;
+    const auto& targets = patchTargets();
     const auto* targetBase = timeline.resolverFor(scope(timeline)).base;
     const std::string targetCanvas = targetBase == nullptr ? std::string() : targetBase->getCanvasID();
     for(size_t laneIndex = 0; laneIndex < clip->lanes.size(); ++laneIndex) {
@@ -11128,9 +11142,7 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
     const bool isFocused = focusedTrack && lane->id == editorState.editorLaneId && !inPianoWindow;
     const auto view = editorView(timeline, fallbackBpm, endBeat);
     ofxOceanodeTimelineLaneEditorContext context{timeline, *container, scope(timeline), track, *clip, *lane,
-                                               view, editorState.editorLaneId, isFocused, {}};
-    context.targetPaths = availableTargets;
-    context.targetGroups = targetGroups;
+                                               view, editorState.editorLaneId, isFocused, {}, targets.paths, targets.groups};
     auto& laneEditor = laneEditors.forType(lane->type);
     // (Here, not with the canvas: folded, or scrolled out of sight, the lane keeps its tool windows.)
     if(!inPianoWindow) laneEditor.drawToolWindows(context);

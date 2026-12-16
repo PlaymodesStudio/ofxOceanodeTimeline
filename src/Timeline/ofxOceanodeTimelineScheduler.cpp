@@ -289,8 +289,12 @@ void ofxOceanodeTimelineManager::runScheduler(const ofxOceanodeTransportState& t
     // (In schedulablePaths' order: targets[i] is schedulablePaths[i]'s.)
     std::vector<PathTarget> targets;
     targets.reserve(schedulablePaths.size());
-    for(const auto& path : schedulablePaths)
-        targets.push_back({findParameterCached(path), &bindingsByPathCache.at(path)});
+    for(const auto& path : schedulablePaths) {
+        // (Indexes cleared since the paths were selected: nothing to schedule.)
+        const auto bindings = bindingsByPathCache.find(path);
+        if(bindings == bindingsByPathCache.end()) targets.push_back({nullptr, nullptr});
+        else targets.push_back({findParameterCached(path), &bindings->second});
+    }
     if(schedulablePaths.empty()) {
         // Same rule as every other invalidation path: events already handed
         // to a backend cannot be recalled, so correct them before forgetting
@@ -492,6 +496,7 @@ void ofxOceanodeTimelineManager::runScheduler(const ofxOceanodeTransportState& t
             const auto& path = schedulablePaths[pathIndex];
             if(activePaths.count(path) == 0) continue;
             auto& target = targets[pathIndex];
+            if(target.bindings == nullptr) continue;
             std::string value;
             if(!computeParameterValue(*target.bindings, futureValues, target.parameter, value)) continue;
             auto& state = scheduledPaths[path];

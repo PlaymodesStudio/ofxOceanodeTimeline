@@ -101,7 +101,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawTargets(ofxOceanodeTimelineLaneEdit
             std::vector<std::string> paths = context.targetPaths;
             if(paths.empty()) for(const auto& binding : track.bindings) paths.push_back(binding.parameterPath);
             // (A macro's timeline: a branch per canvas it reaches.)
-            if(ofxOceanodeTimelineTargetList(paths, context.targetPaths.empty() ? decltype(context.targetGroups){} : context.targetGroups,
+            if(ofxOceanodeTimelineTargetList(paths, context.targetPaths.empty() ? ofxOceanodeTimelineTargetGroups{} : context.targetGroups,
                                              targetSearch, currentBinding == nullptr ? std::string() : currentBinding->parameterPath,
                                              context.requestedTargetPath))
                 context.requestedTargetRole = &roleId == &lane->pianoPitchBindingId ? ofxOceanodeTimelineTargetRole::Pitch
@@ -162,7 +162,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawTargets(ofxOceanodeTimelineLaneEdit
         ImGui::InputText("Search parameters",targetSearch,sizeof(targetSearch));
         auto paths=context.targetPaths;
         if(paths.empty())for(const auto& b:track.bindings)paths.push_back(b.parameterPath);
-        if(ofxOceanodeTimelineTargetList(paths,context.targetPaths.empty()?decltype(context.targetGroups){}:context.targetGroups,
+        if(ofxOceanodeTimelineTargetList(paths,context.targetPaths.empty()?ofxOceanodeTimelineTargetGroups{}:context.targetGroups,
                                         targetSearch,std::string(),context.requestedTargetPath))
             context.requestedTargetRole=ofxOceanodeTimelineTargetRole::Expression;
         ImGui::EndCombo();
@@ -614,7 +614,6 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     const auto& editorMax = canvas.max;
     const auto& timelineMin = canvas.timelineOrigin;
     const float zoneLeft = canvas.zoneLeft, left = canvas.left, right = canvas.right;
-    const bool editorCanvasHovered = canvas.hovered;
     const float canvasHeight = editorMax.y - editorMin.y;
     const bool withinLane = ImGui::GetIO().MousePos.y >= editorMin.y &&
         ImGui::GetIO().MousePos.y < editorMax.y - (canvasHeight < 90.0f ? kLaneResizeHandleHeight : 0.0f);

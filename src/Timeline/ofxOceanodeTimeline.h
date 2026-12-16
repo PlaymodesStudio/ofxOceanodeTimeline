@@ -2022,9 +2022,6 @@ public:
     // Every timeline as kept here, with its reference (the root canvas's,
     // then each macro's), for callers outside the manager.
     std::vector<std::pair<TimelineRef, ofxOceanodeTimelineSequence*>> allTimelineSequences() const;
-    template<typename Fn> void forEachTimeline(Fn&& fn) {
-        for(auto& [ref, sequence] : allTimelineSequences()) fn(ref, *sequence);
-    }
 
     // ---- Macro Morphing Track: macro sources in time, overlaps as transitions ----
     // (ofxOceanodeTimelineTrack::isMorphTrack. The model only: the engine
@@ -2174,7 +2171,6 @@ public:
     bool morphSourceAlone(const ofxOceanodeTimelineSequence& host, const std::string& sourceId) const;
     // Two sources are live on the track (a crossfade, or one loaded ahead).
     bool morphInTransition(const ofxOceanodeTimelineSequence& host) const;
-    bool morphSourceCanvasOpen(const ofxOceanodeTimelineSequence& host, const std::string& sourceId) const;
     bool openMorphSourceCanvas(const ofxOceanodeTimelineSequence& host, const std::string& sourceId);
     // The source's patch was opened on the graph playing now, so it may have
     // been changed: saveMorphSource then writes the patch too.
@@ -3196,8 +3192,6 @@ public:
     bool isMetronomeEnabled() const { return metronome != nullptr; }
     bool isMetronomeEnabled(const TimelineRef& ref) const { return metronome != nullptr && normalizedRef(ref) == metronomeRef; }
     bool setMetronomeEnabled(bool enabled, const TimelineRef& ref = TimelineRef());
-    double getLoopStartBeat() const { return loopStartBeat; }
-    double getLoopEndBeat() const { return loopEndBeat; }
     void setLoopRange(double startBeat, double endBeat);
 
     // The timeline isn't always 4/4: numerator/denominator are stored and
@@ -3288,8 +3282,13 @@ public:
     ofJson exportClip(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId) const;
     bool saveClipFile(const std::string& trackId, const std::string& clipId,
                       const std::string& path, std::string* error = nullptr) const;
+    bool saveClipFile(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                      const std::string& clipId, const std::string& path, std::string* error = nullptr) const;
     static ofJson readClipFile(const std::string& path, std::string* error = nullptr);
     std::pair<std::string, std::string> importClip(const ofJson& document,
+        const std::string& trackId, double startBeat,
+        const std::map<std::string, std::string>& targetPaths = {}, std::string* error = nullptr);
+    std::pair<std::string, std::string> importClip(ofxOceanodeTimelineSequence& sequence, const ofJson& document,
         const std::string& trackId, double startBeat,
         const std::map<std::string, std::string>& targetPaths = {}, std::string* error = nullptr);
     bool savePreset(const std::string& presetFolderPath) const;
@@ -3470,7 +3469,6 @@ private:
         std::shared_ptr<ofxOceanodeTransport> transport;
         std::unique_ptr<ofxOceanodeTimelineManager> engine;
         std::weak_ptr<ofxOceanodeContainer> canvas; // a macro's container (empty at the root)
-        const ofxOceanodeContainer* canvasAddress = nullptr;
         uint64_t sourceSignature = 0;
         const ofxOceanodeTimelineSequence* sourceSequence = nullptr;
         bool overridesCanvas = false;
@@ -3669,6 +3667,9 @@ private:
     std::vector<MacroSequenceEntry>& sequenceEntries() const { return primary != nullptr ? primary->macroSequences : macroSequences; }
     bool replayingTimelineEdit = false;
     ofJson timelineEditData() const;
+    // toJson's project settings (tempo lane, markers, meter, grid,
+    // scheduling): no timeline, window or view.
+    ofJson globalSettingsToJson() const;
     TimelineState captureTimelineEdit() const;
     void restoreTimelineState(const TimelineState& state);
     bool stepTimelineHistory(bool backwards);

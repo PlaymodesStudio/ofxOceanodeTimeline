@@ -1122,8 +1122,10 @@ int ofxOceanodeTimelineManager::copyClips(const ofxOceanodeTimelineSequence& seq
         for(auto& clip : portable.clips) {
             clip.isStateCapture = false; // never a capture's destination where it lands
             first = std::min(first, clip.startBeat);
-            for(auto& lane : clip.lanes)
+            for(auto& lane : clip.lanes) {
                 for(auto* slot : laneBindingSlots(lane)) if(!slot->empty()) used.insert(*slot);
+                used.insert(lane.expressionIds.begin(), lane.expressionIds.end()); // per-note handles
+            }
         }
         portable.bindings.erase(std::remove_if(portable.bindings.begin(), portable.bindings.end(),
             [&](const auto& binding) { return used.count(binding.id) == 0; }), portable.bindings.end());
@@ -1326,6 +1328,7 @@ std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::pas
         }
         for(auto& clip : track.clips) {
             for(auto& lane : clip.lanes) {
+                lane.remapExpression(mapped);
                 for(auto* slot : laneBindingSlots(lane)) *slot = mapped(*slot);
                 for(auto* list : {&lane.bindingIds, &lane.hiddenBindingIds}) {
                     std::vector<std::string> unique;

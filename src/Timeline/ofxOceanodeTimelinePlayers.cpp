@@ -483,7 +483,21 @@ void ofxOceanodeTimelineManager::reapplyTransients(Player& player) {
     // path-keyed state (last applied values, sounding gates) stays, so a
     // stopped state-capture edit is found again on the next pass.
     engine.stateCaptureManualOverrideKeys.clear();
-    engine.playback.drivenSolo.clear();
+    // A solo a Toggle lane set holds after its clips: kept while its track
+    // still has a lane driving its solo (none left: the track's own again).
+    auto& driven = engine.playback.drivenSolo;
+    const auto drivesSolo = [](const ofxOceanodeTimelineTrack& track) {
+        return std::any_of(track.clips.begin(), track.clips.end(), [](const auto& clip) {
+            return std::any_of(clip.lanes.begin(), clip.lanes.end(), [](const auto& lane) { return lane.drivesTrackSolo; });
+        });
+    };
+    for(auto it = driven.begin(); it != driven.end();) {
+        const auto& tracks = engine.playedSequence.tracks;
+        const bool kept = std::any_of(tracks.begin(), tracks.end(), [&](const auto& track) {
+            return track.id == it->first.second && drivesSolo(track);
+        });
+        it = kept ? std::next(it) : driven.erase(it);
+    }
     const auto found = liveOverrides.find(player.ref);
     if(found == liveOverrides.end()) return;
     for(const auto& [key, value] : found->second) engine.setLiveOverride(key.first, key.second, value);
@@ -762,6 +776,8 @@ void ofxOceanodeTimelineManager::syncPlayer(Player& player) {
         engine.playedSequence.base = nullptr;
         makeAbsolute(engine.playedSequence, rootCanvas(player.ref.canvas) ? std::string() : player.ref.canvas);
         engine.invalidateEvaluationIndexes();
+        // Another timeline altogether (a load): none of its solos are driven yet.
+        if(player.sourceSequence != sequence) engine.playback.drivenSolo.clear();
         player.sourceSequence = sequence;
         player.sourceSignature = signature;
         reapplyTransients(player);

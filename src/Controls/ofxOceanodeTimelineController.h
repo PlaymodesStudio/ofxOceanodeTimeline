@@ -18,6 +18,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -315,7 +316,6 @@ private:
     ofxOceanodeTimelineCurveTension fadeTensionDragInitial;
     float labelWidthDragStart = 0.0f; // left-column resize handle in the ruler
     double dragOffsetBeats = 0.0;
-    double dragInitialContentDuration = 4.0;
     double dragInitialContentStretch = 1.0;
     // The clip as it was when an edge drag began: a Stretch drag back past
     // its start restores it each frame and reverses it from there.
@@ -492,8 +492,6 @@ private:
     }
     // A macro's canvas is shown (its timeline, or its empty state).
     bool inMacroScope() const { return !scopes.empty(); }
-    // The canvas shown ("" the main canvas).
-    std::string shownCanvas() const { return shownRef.canvas; }
     // A canvas: its first timeline, else its empty state.
     void showCanvas(ofxOceanodeTimelineManager& timeline, const std::string& canvas);
     void enterMacroScope(ofxOceanodeTimelineManager& timeline, ofxOceanodeContainer& macroContainer);
@@ -780,6 +778,14 @@ private:
     uint64_t pendingJumpLoopCount = 0;
     void jumpToBeat(double beat);
     void drawMarkerRenamePopup(ofxOceanodeTimelineManager& timeline);
+    // Carries out a jump waiting for the next bar line (quantizeJumps).
+    void servicePendingJump(ofxOceanodeTimelineManager& timeline);
+    // A macro timeline mirrored, as its reversed clips show it: made once a
+    // frame (drawn for every clip and repeat).
+    ofxOceanodeTimelineSequence& mirroredTimeline(const ofxOceanodeTimelineManager& timeline,
+                                                  const ofxOceanodeTimelineSequence& inner) const;
+    mutable std::unordered_map<const ofxOceanodeTimelineSequence*, ofxOceanodeTimelineSequence> mirroredTimelines;
+    mutable uint64_t mirroredTimelinesFrame = std::numeric_limits<uint64_t>::max();
 
     // ---- Marker Track (ofxOceanodeTimelineTrack::isMarkerTrack) ----
     // Its markers are edited in the timeline shown (scope()), found by uid:

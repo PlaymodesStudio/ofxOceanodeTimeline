@@ -166,22 +166,5 @@ inline bool drawClipTiming(ofxOceanodeTimelineManager& timeline, ofxOceanodeTime
     ImGui::PopID();
     return changed;
 }
-inline void drawClipPropertiesPanel(ofxOceanodeTimelineManager& timeline, ofxOceanodeTimelineSequence& sequence,
-        const ofxOceanodeTimelineTrack& track, ofxOceanodeTimelineClip& clip,
-        const ofxOceanodeTimelineEditorView& view, ofxOceanodeTimelineEndEdit operation) {
-    ImGui::PushID(clip.id.c_str());
-    const float width = std::max(40.0f, ImGui::GetContentRegionAvail().x);
-    // drawClipTiming: a checkbox row, five fields (in 4, 2 or 1 columns) and a note.
-    const float fieldRows = width >= 650.0f ? 2.0f : width >= 400.0f ? 3.0f : 5.0f;
-    const float height = ImGui::GetTextLineHeightWithSpacing() * (3.0f + (width >= 400.0f ? fieldRows : 0.0f)) +
-        ImGui::GetFrameHeightWithSpacing() * (1.0f + fieldRows) + 18.0f;
-    if(ImGui::BeginChild("##clipTimingPanel", ImVec2(width, height), true)) {
-        ImGui::TextWrapped("Track: %s > Clip: %s", track.name.c_str(), clip.name.c_str());
-        ImGui::TextDisabled("%s | Timing applies to the whole clip", clipSummary(clip, track.isWaveTrack).c_str());
-        drawClipTiming(timeline, sequence, track, clip, view, operation);
-    }
-    ImGui::EndChild();
-    ImGui::PopID();
-}
 
 }

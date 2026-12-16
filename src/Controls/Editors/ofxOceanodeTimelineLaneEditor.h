@@ -10,6 +10,11 @@
 
 class ofxOceanodeContainer;
 
+using ofxOceanodeTimelineTargetGroups = std::vector<std::pair<size_t, std::string>>;
+// The target list of a context given none.
+inline const std::vector<std::string>& ofxOceanodeTimelineNoTargetPaths() { static const std::vector<std::string> none; return none; }
+inline const ofxOceanodeTimelineTargetGroups& ofxOceanodeTimelineNoTargetGroups() { static const ofxOceanodeTimelineTargetGroups none; return none; }
+
 // Borrowed only for this draw call. The shell owns focus and structural edits.
 struct ofxOceanodeTimelineLaneEditorContext {
     ofxOceanodeTimelineManager& timeline;
@@ -23,10 +28,12 @@ struct ofxOceanodeTimelineLaneEditorContext {
     bool focused;
     // Output request; the shell opens the instrument dialog after properties.
     std::string noteGroupToEdit;
-    std::vector<std::string> targetPaths;
+    // What a lane can target (borrowed from the shell's cached list, read
+    // only inside open pickers).
+    const std::vector<std::string>& targetPaths = ofxOceanodeTimelineNoTargetPaths();
     // A macro's timeline: where each canvas it reaches starts in targetPaths
     // (its own first, then every canvas above it), with that canvas's heading.
-    std::vector<std::pair<size_t, std::string>> targetGroups;
+    const ofxOceanodeTimelineTargetGroups& targetGroups = ofxOceanodeTimelineNoTargetGroups();
     std::string requestedTargetPath;
     ofxOceanodeTimelineTargetRole requestedTargetRole = ofxOceanodeTimelineTargetRole::Lane;
     // Output request (piano roll): a MIDI file into this lane, or its notes

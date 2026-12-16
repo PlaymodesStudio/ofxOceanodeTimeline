@@ -112,9 +112,12 @@ int main(int argc, char** argv) {
         assert(resolver.find("Automation_Probe_1/Value") == &innerParameter);
         assert(resolver.pathOf(parameter).empty()); // the root's probe is outside Inner
         const auto patternTrack = timeline.createTrack(pattern, "Pattern");
-        assert(timeline.addBinding(pattern, patternTrack, parameter).empty());
+        // The root's probe is above Inner: bound as an outside target ("../"
+        // for each canvas up), kept by the canvas it lives in.
+        assert(!timeline.addBinding(pattern, patternTrack, parameter).empty());
+        assert(pattern.tracks.front().bindings.front().parameterPath.rfind("../", 0) == 0);
         assert(!timeline.addBinding(pattern, patternTrack, innerParameter).empty());
-        assert(pattern.tracks.front().bindings.front().parameterPath == "Automation_Probe_1/Value");
+        assert(pattern.tracks.front().bindings.back().parameterPath == "Automation_Probe_1/Value");
         // The main timeline keeps absolute paths.
         assert(timeline.resolverFor(timeline.editSequence()).pathOf(innerParameter) == "Inner::Automation_Probe_1/Value");
     }

@@ -331,7 +331,7 @@ void drawRoleCombo(ofxOceanodeTimelineLaneEditorContext& context, const char* la
         std::vector<std::string> paths = context.targetPaths;
         if(paths.empty()) for(const auto& binding : track.bindings) paths.push_back(binding.parameterPath);
         // (A macro's timeline: a branch per canvas it reaches.)
-        if(ofxOceanodeTimelineTargetList(paths, context.targetPaths.empty() ? decltype(context.targetGroups){} : context.targetGroups,
+        if(ofxOceanodeTimelineTargetList(paths, context.targetPaths.empty() ? ofxOceanodeTimelineTargetGroups{} : context.targetGroups,
                                          search, currentBinding == nullptr ? std::string() : currentBinding->parameterPath,
                                          context.requestedTargetPath))
             context.requestedTargetRole = role;
@@ -456,7 +456,6 @@ void ofxOceanodeTimelineDrumGridEditor::drawTargets(ofxOceanodeTimelineLaneEdito
 
 void ofxOceanodeTimelineDrumGridEditor::drawProperties(ofxOceanodeTimelineLaneEditorContext& context) {
     auto& timeline = context.timeline;
-    auto& sequence = context.sequence;
     auto& lane = context.lane;
     // The grid: where new hits snap and which columns are drawn. Hits already
     // placed keep their positions whatever it becomes.

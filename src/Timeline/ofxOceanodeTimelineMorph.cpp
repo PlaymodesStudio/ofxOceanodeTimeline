@@ -401,12 +401,6 @@ bool ofxOceanodeTimelineManager::morphInTransition(const ofxOceanodeTimelineSequ
     return engine != nullptr && engine->runtime != nullptr && engine->runtime->transitioning();
 }
 
-bool ofxOceanodeTimelineManager::morphSourceCanvasOpen(const ofxOceanodeTimelineSequence& host, const std::string& sourceId) const {
-    if(!morphSourceAlone(host, sourceId)) return false;
-    const auto* graph = findMorphEngine(host)->runtime->origin();
-    return graph->macro != nullptr && graph->macro->isWindowVisible();
-}
-
 bool ofxOceanodeTimelineManager::openMorphSourceCanvas(const ofxOceanodeTimelineSequence& host, const std::string& sourceId) {
     if(!morphSourceAlone(host, sourceId)) return false;
     const auto* graph = findMorphEngine(host)->runtime->origin();
@@ -1181,8 +1175,10 @@ void ofxOceanodeTimelineManager::presentMorphScenes() {
         if(track == nullptr || engine->runtime == nullptr) continue;
         presentMorphScene(ref, *sequence, *track, *engine);
     }
-    // Graphs may have come and gone since this pass's lookups began.
-    parameterCache.clear();
+    // Graphs may have come and gone since this pass's lookups began. (With
+    // no Macro Morphing Track none did: a released engine clears it itself,
+    // and the cache keeps what it found across frames.)
+    if(!hosts.empty()) parameterCache.clear();
 }
 
 bool ofxOceanodeTimelineManager::updateMorphEngineNow(MorphEngine& engine) {

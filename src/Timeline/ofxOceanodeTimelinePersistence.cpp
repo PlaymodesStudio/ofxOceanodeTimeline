@@ -484,10 +484,34 @@ void playSettingsFromJson(const ofJson& json, ofxOceanodeTimelinePlaySettings& p
 } // namespace
 
 ofJson ofxOceanodeTimelineManager::toJson() const {
+    ofJson json = globalSettingsToJson();
+    json["view"] = viewToJson(viewState);
+    // The root canvas's timelines.
+    {
+        const auto canvas = canvasToJson(rootTimelines);
+        json["timelines"] = canvas["timelines"];
+        json["nextTimelineNumber"] = canvas["nextTimelineNumber"];
+    }
+    // What the timelines of the macros in this patch drive out here (never
+    // saved with those macros).
+    if(const auto outside = outsideTargetsJson(std::string(), rootTimelines); !outside.empty())
+        json["outsideTargets"] = outside;
+    // A host's windows (a MacroMixer's) are its own, opened again by it.
+    if(std::any_of(timelineWindows.begin(), timelineWindows.end(), [](const auto& window) { return window.hostLabel.empty(); })) {
+        json["windows"] = ofJson::array();
+        for(const auto& window : timelineWindows)
+            if(window.hostLabel.empty())
+                json["windows"].push_back({{"id", window.id}, {"canvas", window.ref.canvas}, {"timeline", window.ref.timeline},
+                                           {"view", viewToJson(window.view)},
+                                           {"rightEdgeTool", endEditToString(window.rightEdgeTool)}});
+    }
+    return json;
+}
+
+ofJson ofxOceanodeTimelineManager::globalSettingsToJson() const {
     ofJson json;
     json["version"] = kPresetVersion;
     json["timebase"] = timebase == ofxOceanodeTimelineTimebase::Time ? "Time" : "Beats";
-    json["view"] = viewToJson(viewState);
     json["tempo"] = {
         {"enabled", bpmAutomationEnabled},
         {"collapsed", bpmLaneCollapsed},
@@ -517,25 +541,6 @@ ofJson ofxOceanodeTimelineManager::toJson() const {
         {"lookaheadMs", schedulingLookaheadMs},
         {"adaptive", schedulingLookaheadAdaptive}
     };
-    // The root canvas's timelines.
-    {
-        const auto canvas = canvasToJson(rootTimelines);
-        json["timelines"] = canvas["timelines"];
-        json["nextTimelineNumber"] = canvas["nextTimelineNumber"];
-    }
-    // What the timelines of the macros in this patch drive out here (never
-    // saved with those macros).
-    if(const auto outside = outsideTargetsJson(std::string(), rootTimelines); !outside.empty())
-        json["outsideTargets"] = outside;
-    // A host's windows (a MacroMixer's) are its own, opened again by it.
-    if(std::any_of(timelineWindows.begin(), timelineWindows.end(), [](const auto& window) { return window.hostLabel.empty(); })) {
-        json["windows"] = ofJson::array();
-        for(const auto& window : timelineWindows)
-            if(window.hostLabel.empty())
-                json["windows"].push_back({{"id", window.id}, {"canvas", window.ref.canvas}, {"timeline", window.ref.timeline},
-                                           {"view", viewToJson(window.view)},
-                                           {"rightEdgeTool", endEditToString(window.rightEdgeTool)}});
-    }
     return json;
 }
 
@@ -1960,17 +1965,22 @@ ofJson ofxOceanodeTimelineManager::exportClip(const ofxOceanodeTimelineSequence&
 
 bool ofxOceanodeTimelineManager::saveClipFile(const std::string& trackId, const std::string& clipId,
     const std::string& path, std::string* error) const {
+    return saveClipFile(editSequence(), trackId, clipId, path, error);
+}
+
+bool ofxOceanodeTimelineManager::saveClipFile(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+    const std::string& clipId, const std::string& path, std::string* error) const {
     clipFileError(error, "");
     std::filesystem::path copiedMedia;
     try {
-        auto document = exportClip(trackId, clipId);
+        auto document = exportClip(sequence, trackId, clipId);
         if(document.is_null() || path.empty()) {
             clipFileError(error, "The clip or save path is no longer available."); return false;
         }
         const auto destination = std::filesystem::absolute(path);
         auto& audio = document["track"]["clips"][0]["waveFilePath"];
         if(audio.is_string() && !audio.get<std::string>().empty()) {
-            const auto source = std::filesystem::path(ofToDataPath(audio.get<std::string>(), true));
+            const auto source = std::filesystem::path(ofToDataPath(ofxOceanodeTimelineSamples::resolveAudioPath(audio.get<std::string>()), true));
             const auto folder = destination.parent_path() / (destination.filename().string() + ".media");
             std::filesystem::create_directories(folder);
             copiedMedia = folder / (ofToString(ofGetSystemTimeMicros()) + "-" + source.filename().string());
@@ -2020,6 +2030,12 @@ ofJson ofxOceanodeTimelineManager::readClipFile(const std::string& path, std::st
 std::pair<std::string, std::string> ofxOceanodeTimelineManager::importClip(const ofJson& document,
     const std::string& trackId, double startBeat, const std::map<std::string, std::string>& targetPaths,
     std::string* error) {
+    return importClip(editSequence(), document, trackId, startBeat, targetPaths, error);
+}
+
+std::pair<std::string, std::string> ofxOceanodeTimelineManager::importClip(ofxOceanodeTimelineSequence& sequence,
+    const ofJson& document, const std::string& trackId, double startBeat,
+    const std::map<std::string, std::string>& targetPaths, std::string* error) {
     clipFileError(error, "");
     try {
         if(!validClipDocument(document) || document.value("timelineVersion", kPresetVersion) > kPresetVersion ||
@@ -2040,7 +2056,7 @@ std::pair<std::string, std::string> ofxOceanodeTimelineManager::importClip(const
         auto copy = std::move(source.clips.front());
         copy.waveFilePath = audioPath;
         copy.isStateCapture = false;
-        auto* destination = trackId.empty() ? nullptr : getTrack(trackId);
+        auto* destination = trackId.empty() ? nullptr : getTrack(sequence, trackId);
         if(!trackId.empty() && (destination == nullptr || destination->isWaveTrack != source.isWaveTrack)) {
             clipFileError(error, "Choose an audio track for audio clips, or an automation track for other clips."); return {};
         }
@@ -2074,8 +2090,8 @@ std::pair<std::string, std::string> ofxOceanodeTimelineManager::importClip(const
             }
         }
         const std::string destinationId = destination ? trackId : (source.isWaveTrack
-            ? createWaveTrack(source.name) : createTrack(source.name));
-        destination = getTrack(destinationId);
+            ? createWaveTrack(sequence, source.name) : createTrack(sequence, source.name));
+        destination = getTrack(sequence, destinationId);
         if(trackId.empty()) destination->color = source.color;
         std::map<std::string, std::string> remap;
         std::set<std::string> newBindingIds;
@@ -2087,9 +2103,9 @@ std::pair<std::string, std::string> ofxOceanodeTimelineManager::importClip(const
                 if(existing.parameterPath == mapping->second) id = existing.id;
             if(id.empty()) {
                 auto* parameter = container->findTimelineParameter(mapping->second);
-                id = addBinding(destinationId, *parameter, binding.mode);
+                id = addBinding(sequence, destinationId, *parameter, binding.mode);
                 newBindingIds.insert(id);
-                if(auto* added = getBinding(destinationId, id)) {
+                if(auto* added = getBinding(sequence, destinationId, id)) {
                     added->clampToParameterRange = binding.clampToParameterRange;
                     added->bypass = binding.bypass;
                 }
@@ -2134,7 +2150,7 @@ std::pair<std::string, std::string> ofxOceanodeTimelineManager::importClip(const
                 auto added = group;
                 size_t number = 1;
                 do { added.id = "timeline_notes_" + ofToString(number++); }
-                while(getNoteGroup(destinationId, added.id) != nullptr);
+                while(getNoteGroup(sequence, destinationId, added.id) != nullptr);
                 added.pitchBindingId = pitch;
                 added.gateBindingId = gate;
                 added.velocityBindingId = velocity;
@@ -2144,27 +2160,27 @@ std::pair<std::string, std::string> ofxOceanodeTimelineManager::importClip(const
                 destination->noteGroups.push_back(std::move(added));
             }
         }
-        const auto id = createClip(destinationId, copy.name, std::max(0.0, startBeat), copy.durationBeats);
-        if(getClip(destinationId, id) == nullptr) {
+        const auto id = createClip(sequence, destinationId, copy.name, std::max(0.0, startBeat), copy.durationBeats);
+        if(getClip(sequence, destinationId, id) == nullptr) {
             // (A Macro Morphing Track places a clip by its overlap rules, or not at all.)
             clipFileError(error, "There is no room for the clip there."); return {};
         }
         copy.id = id;
-        copy.name = getClip(destinationId, id)->name;
+        copy.name = getClip(sequence, destinationId, id)->name;
         copy.startBeat = std::max(0.0, startBeat);
         if(source.isMorphTrack) {
-            copy.startBeat = getClip(destinationId, id)->startBeat;
-            copy.durationBeats = getClip(destinationId, id)->durationBeats;
+            copy.startBeat = getClip(sequence, destinationId, id)->startBeat;
+            copy.durationBeats = getClip(sequence, destinationId, id)->durationBeats;
         }
         auto lanes = std::move(copy.lanes);
         copy.lanes.clear();
-        *getClip(destinationId, id) = std::move(copy);
+        *getClip(sequence, destinationId, id) = std::move(copy);
         for(auto& lane : lanes) {
-            lane.id = editSequence().makeUniqueLaneId(); ++editSequence().nextLaneNumber;
+            lane.id = sequence.makeUniqueLaneId(); ++sequence.nextLaneNumber;
             ofxOceanodeTimelineSyncLfoControlIds(lane);
-            getClip(destinationId, id)->lanes.push_back(std::move(lane));
+            getClip(sequence, destinationId, id)->lanes.push_back(std::move(lane));
         }
-        if(source.isWaveTrack && !audioPath.empty()) reloadWaveform(destinationId, id);
+        if(source.isWaveTrack && !audioPath.empty()) reloadWaveform(sequence, destinationId, id);
         invalidateEvaluationIndexes();
         invalidateSchedule();
         return {destinationId, id};

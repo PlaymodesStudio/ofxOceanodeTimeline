@@ -811,6 +811,10 @@ std::vector<ofxOceanodeTimelineManager::PlayedSequence> ofxOceanodeTimelineManag
                             key ^= std::hash<std::string>{}(clip.id) + 0x8cb92ba72f3d8dd7ULL + (key << 6) + (key >> 2);
                             if(!target->inheritsFrom.empty()) // a carried timeline: rolls of its own
                                 key ^= std::hash<std::string>{}(target->timeline) + 0x3c6ef372fe94f82bULL + (key << 6) + (key >> 2);
+                            else if(target != carried.front()) { // a morph source's further timelines too
+                                key ^= std::hash<std::string>{}(target->canvas) + 0x3c6ef372fe94f82bULL + (key << 6) + (key >> 2);
+                                key ^= std::hash<std::string>{}(target->timeline) + 0x3c6ef372fe94f82bULL + (key << 6) + (key >> 2);
+                            }
                             placement.instanceKey = key == 0 ? 1 : key;
                             placement.passMix = outer.passMix * 0xbf58476d1ce4e5b9ULL ^
                                                 (static_cast<uint64_t>(repeat) + 1) * 0xd6e8feb86659fd93ULL;

@@ -86,12 +86,6 @@ inline void forEachToken(const std::string& text, Visit&& visit) {
     }
 }
 
-inline size_t tokenCount(const std::string& text) {
-    size_t count = 0;
-    forEachToken(text, [&](const char*, const char*) { ++count; });
-    return count;
-}
-
 // The first token, when the text holds exactly one.
 inline bool singleToken(const std::string& text, const char*& begin, const char*& end) {
     size_t count = 0;

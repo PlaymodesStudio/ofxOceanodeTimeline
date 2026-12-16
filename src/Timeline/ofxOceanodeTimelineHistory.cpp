@@ -86,12 +86,10 @@ void ofxOceanodeTimelineManager::refreshTimelineFlag(const ofxOceanodeTimelineSe
 // patch or rewind live parameter values and the transport. Each timeline
 // keeps a history of its own (below).
 ofJson ofxOceanodeTimelineManager::timelineEditData() const {
-    auto state = toJson();
-    state.erase("view");
-    // The timelines (each with its own history) and the windows stay as
-    // they are across a global undo.
-    for(const char* key : {"timelines", "nextTimelineNumber", "windows"}) state.erase(key);
-    return state;
+    // The project's settings only: the timelines (each with its own history,
+    // and what they drive outside their macros), the windows and the view
+    // stay as they are across a global undo.
+    return globalSettingsToJson();
 }
 
 ofxOceanodeTimelineManager::TimelineState ofxOceanodeTimelineManager::captureTimelineEdit() const {

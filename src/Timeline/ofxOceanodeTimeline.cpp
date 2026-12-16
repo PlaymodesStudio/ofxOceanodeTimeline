@@ -254,15 +254,6 @@ std::string resolveTimelineAudioPath(const std::string& input) {
     return ofxOceanodeTimelineSamples::resolveAudioPath(input);
 }
 
-std::string sumAutomationValues(const std::vector<std::string>& values,
-                                const std::string& valueType) {
-    std::vector<std::pair<ofxOceanodeTimelineAutomationMode, std::string>> additions;
-    additions.reserve(values.size());
-    for(const auto& value : values)
-        additions.emplace_back(ofxOceanodeTimelineAutomationMode::Add, value);
-    return combineAutomationValues(additions, valueType);
-}
-
 // Reads a WAV file's channel count, duration and envelope cache (see
 // ofxOceanodeTimelineWaveform): PCM 8/16/24/32 and 32/64 bit float, first
 // fmt/data chunks used. Pure file IO with no SuperCollider dependency, safe
@@ -1367,8 +1358,8 @@ std::string ofxOceanodeTimelineManager::duplicateTrack(ofxOceanodeTimelineSequen
     const std::string sourceId = trackId; // caller may pass the track's own id by reference
     const auto* source = getTrack(sequence, sourceId);
     if(source == nullptr) return {};
-    // Its copy would be the timeline's second Macro Morphing (or Marker) Track.
-    if(source->isMorphTrack || source->isMarkerTrack) return {};
+    // Its copy would be the timeline's second Macro Morphing (Marker, Global) Track.
+    if(source->isMorphTrack || source->isMarkerTrack || source->isGlobalTrack) return {};
     const auto groups = sequence.clipGroups;
     std::vector<std::string> originals;
     for(const auto& clip : source->clips) originals.push_back(clip.id);
@@ -2891,7 +2882,6 @@ void appendCurveWindow(const ofxOceanodeTimelineLane& lane, double from, double 
     auto valueAt = [&](double beat) {
         return valueAtBeat(points, lane.curveTensions, lane.curveInterpolation, beat, fallback);
     };
-    const auto mode = curveInterpolationMode(lane.curveInterpolation);
     auto fitTension = [&](double x0, double x1) {
         return ofxOceanodeTimelineCurve::fitSegmentShape(points, lane.curveTensions, lane.curveInterpolation, x0, x1);
     };
@@ -5661,10 +5651,18 @@ void ofxOceanodeTimelineManager::joinHiddenStart(ofxOceanodeTimelineClip& clip) 
     const ofxOceanodeTimelineLane none{};
     const std::vector<ofxOceanodeTimelineValueRegion> noValues;
     const std::vector<ofxOceanodeTimelineGateRegion> noGates;
-    for(auto& lane : clip.lanes) {
-        const auto found = std::find_if(head->lanes.begin(), head->lanes.end(), [&](const auto& other) {
+    // A copy of the clip (duplicated, pasted, imported) has new lane ids and
+    // the head of the one it was copied from: its lanes match by position.
+    const bool copied = std::none_of(head->lanes.begin(), head->lanes.end(), [&](const auto& other) {
+        return std::any_of(clip.lanes.begin(), clip.lanes.end(), [&](const auto& lane) { return lane.id == other.id; });
+    });
+    for(size_t laneIndex = 0; laneIndex < clip.lanes.size(); ++laneIndex) {
+        auto& lane = clip.lanes[laneIndex];
+        auto found = std::find_if(head->lanes.begin(), head->lanes.end(), [&](const auto& other) {
             return other.id == lane.id && other.type == lane.type;
         });
+        if(found == head->lanes.end() && copied && laneIndex < head->lanes.size() && head->lanes[laneIndex].type == lane.type)
+            found = head->lanes.begin() + static_cast<std::ptrdiff_t>(laneIndex);
         const bool known = found != head->lanes.end();
         const ofxOceanodeTimelineLane& headLane = known ? *found : none;
         auto headCurve = [&](const std::vector<ofxOceanodeTimelineLane>& curves, size_t index) -> const ofxOceanodeTimelineLane& {
