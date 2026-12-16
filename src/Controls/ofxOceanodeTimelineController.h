@@ -320,6 +320,7 @@ private:
     // The clip as it was when an edge drag began: a Stretch drag back past
     // its start restores it each frame and reverses it from there.
     ofxOceanodeTimelineClip dragInitialClip;
+    std::string dragInitialTrackId; // the track dragInitialClip was on
     float dragTimelineOriginX = 0.0f;
     // A clip drag near a side of the view scrolls it that way.
     // dragScrollCarry: the part of a pixel still to scroll. dragScrollXSeen:
@@ -378,6 +379,9 @@ private:
         // Each lane's in and out points: a stretch scales them, so every
         // frame of the drag starts from these.
         std::vector<std::pair<double, double>> laneWindows;
+        // Its lanes when the drag began: a move to another track points them
+        // at its parameters from these (see moveClipToTrack).
+        std::vector<ofxOceanodeTimelineLane> lanes;
         // A Wave clip's slice start and loop offset (a Trim moves them).
         double waveSourceStartBeat = 0.0;
         double contentOffsetBeats = 0.0;

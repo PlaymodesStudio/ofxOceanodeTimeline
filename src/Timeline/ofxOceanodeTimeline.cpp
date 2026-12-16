@@ -3791,6 +3791,182 @@ std::string ofxOceanodeTimelineManager::splitClip(ofxOceanodeTimelineSequence& s
     return rightId;
 }
 
+namespace {
+
+// A clip only goes to a track of its own kind.
+int clipTrackKind(const ofxOceanodeTimelineTrack& track) {
+    if(track.isWaveTrack) return 1;
+    if(track.isMorphTrack) return 2;
+    if(track.isGlobalTrack) return 3;
+    if(track.isMarkerTrack) return 4;
+    if(track.isFolder) return 5;
+    if(track.isMacroTrack()) return 6;
+    return 0; // drives parameters through its bindings
+}
+
+// A parameter path in parts: "Macro 5::SC_WaspBox*_2/Pitch" is the node
+// "Macro 5::SC_WaspBox*_2", of type "SC_WaspBox*", and the parameter "Pitch".
+struct ParameterPathParts {
+    std::string node, nodeType, parameter;
+};
+
+ParameterPathParts parameterPathParts(const std::string& path) {
+    ParameterPathParts parts;
+    const auto slash = path.rfind('/');
+    parts.parameter = slash == std::string::npos ? path : path.substr(slash + 1);
+    parts.node = slash == std::string::npos ? std::string() : path.substr(0, slash);
+    const auto scope = parts.node.rfind("::");
+    std::string type = scope == std::string::npos ? parts.node : parts.node.substr(scope + 2);
+    size_t end = type.size();
+    while(end > 0 && std::isdigit(static_cast<unsigned char>(type[end - 1]))) --end;
+    if(end < type.size() && end > 0 && type[end - 1] == '_') type.resize(end - 1);
+    parts.nodeType = std::move(type);
+    return parts;
+}
+
+// Finds a track's binding for each binding of another track: the same
+// parameter path; else the same parameter of a node of the same type (another
+// instance, in another macro); else a parameter of the same name. Where
+// several fit, one on a node already matched goes first, then the track's
+// order. Each answer is kept, so one binding always gets the same target.
+class ClipBindingMatcher {
+public:
+    ClipBindingMatcher(const ofxOceanodeTimelineTrack& from, const ofxOceanodeTimelineTrack& to) : from(from), to(to) {}
+
+    std::string operator()(const std::string& bindingId) {
+        if(bindingId.empty()) return std::string();
+        const auto known = matched.find(bindingId);
+        if(known != matched.end()) return known->second;
+        const auto* binding = find(from, bindingId);
+        const std::string target = binding == nullptr ? std::string() : match(binding->parameterPath);
+        matched[bindingId] = target;
+        if(const auto* chosen = find(to, target)) nodes.insert(parameterPathParts(chosen->parameterPath).node);
+        return target;
+    }
+
+    // The parameter path the target track uses for one of the other's ("": none).
+    std::string mapPath(const std::string& path) {
+        for(const auto& binding : from.bindings) {
+            if(binding.parameterPath != path) continue;
+            const auto* target = find(to, (*this)(binding.id));
+            return target == nullptr ? std::string() : target->parameterPath;
+        }
+        return std::string();
+    }
+
+private:
+    static const ofxOceanodeTimelineParameterBinding* find(const ofxOceanodeTimelineTrack& track, const std::string& id) {
+        if(id.empty()) return nullptr;
+        for(const auto& binding : track.bindings)
+            if(binding.id == id) return &binding;
+        return nullptr;
+    }
+
+    std::string match(const std::string& path) const {
+        for(const auto& candidate : to.bindings)
+            if(candidate.parameterPath == path) return candidate.id;
+        const auto wanted = parameterPathParts(path);
+        for(const bool sameNodeType : {true, false}) {
+            const ofxOceanodeTimelineParameterBinding* first = nullptr;
+            for(const auto& candidate : to.bindings) {
+                const auto parts = parameterPathParts(candidate.parameterPath);
+                if(parts.parameter != wanted.parameter || (sameNodeType && parts.nodeType != wanted.nodeType)) continue;
+                if(nodes.count(parts.node) > 0) return candidate.id;
+                if(first == nullptr) first = &candidate;
+            }
+            if(first != nullptr) return first->id;
+        }
+        return std::string();
+    }
+
+    const ofxOceanodeTimelineTrack& from;
+    const ofxOceanodeTimelineTrack& to;
+    std::map<std::string, std::string> matched;
+    std::set<std::string> nodes;
+};
+
+// Points a piano roll or drum grid lane at a note group's roles.
+void driveTimelineNoteGroup(ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineNoteGroup& group) {
+    const bool drums = lane.type == ofxOceanodeTimelineLaneType::DrumGrid;
+    lane.pianoPitchBindingId = group.pitchBindingId;
+    lane.pianoGateBindingId = group.gateBindingId;
+    lane.pianoVelocityBindingId = group.velocityBindingId;
+    lane.drumDurationBindingId = drums ? group.durationBindingId : std::string();
+    lane.drumFilterBindingId = drums ? group.filterBindingId : std::string();
+    lane.drumStutterBindingId = drums ? group.stutterBindingId : std::string();
+    std::vector<std::string> ids = group.members();
+    // Its notes' expression targets stay targets.
+    for(const auto& id : lane.expressionIds)
+        if(std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    lane.bindingIds = std::move(ids);
+}
+
+// Points the lanes of a clip of track `from` at the parameters of track `to`
+// (tracks that drive parameters), matched by ClipBindingMatcher. A piano roll
+// or drum grid whose pitch or gate finds no match plays a note group of `to`
+// that no other lane drives, when there is one. Whatever finds no match is
+// left without a target: the lane stays, with its content, to be given one
+// on its Targets list.
+void retargetClipLanes(const ofxOceanodeTimelineTrack& from, const ofxOceanodeTimelineTrack& to,
+                       std::vector<ofxOceanodeTimelineLane>& lanes) {
+    ClipBindingMatcher map(from, to);
+    auto mapIds = [&](std::vector<std::string>& ids) {
+        std::vector<std::string> mapped;
+        for(const auto& id : ids) {
+            const std::string target = map(id);
+            if(!target.empty() && std::find(mapped.begin(), mapped.end(), target) == mapped.end()) mapped.push_back(target);
+        }
+        ids = std::move(mapped);
+    };
+    std::set<std::string> takenGroups; // note groups of `to` a lane already drives
+    std::vector<bool> lostNoteRole(lanes.size(), false);
+    for(size_t i = 0; i < lanes.size(); ++i) {
+        auto& lane = lanes[i];
+        mapIds(lane.bindingIds);
+        mapIds(lane.hiddenBindingIds);
+        std::map<std::string, float> probability;
+        for(const auto& [path, chance] : lane.targetProbability) {
+            const std::string target = map.mapPath(path);
+            if(!target.empty()) probability[target] = chance;
+        }
+        lane.targetProbability = std::move(probability);
+        if(!ofxOceanodeTimelineLaneUsesNoteRoles(lane.type)) continue;
+        for(auto* role : {&lane.pianoPitchBindingId, &lane.pianoGateBindingId}) {
+            if(role->empty()) continue;
+            *role = map(*role);
+            if(role->empty()) lostNoteRole[i] = true;
+        }
+        for(auto* role : {&lane.pianoVelocityBindingId, &lane.drumDurationBindingId,
+                          &lane.drumFilterBindingId, &lane.drumStutterBindingId})
+            *role = map(*role);
+        lane.remapExpression(map);
+        if(!lostNoteRole[i])
+            for(const auto& id : lane.bindingIds)
+                if(const auto* group = ofxOceanodeTimelineManager::findNoteGroupForBinding(to, id)) takenGroups.insert(group->id);
+    }
+    // Notes are not tied to one instrument.
+    for(size_t i = 0; i < lanes.size(); ++i) {
+        if(!lostNoteRole[i]) continue;
+        for(const auto& group : to.noteGroups) {
+            if(takenGroups.count(group.id) > 0 || group.members().empty()) continue;
+            driveTimelineNoteGroup(lanes[i], group);
+            takenGroups.insert(group.id);
+            break;
+        }
+    }
+}
+
+} // namespace
+
+bool ofxOceanodeTimelineManager::clipsChangeTrack(const ofxOceanodeTimelineTrack& track) {
+    const int kind = clipTrackKind(track);
+    return kind == 0 || kind == 1;
+}
+
+bool ofxOceanodeTimelineManager::canMoveClipBetween(const ofxOceanodeTimelineTrack& from, const ofxOceanodeTimelineTrack& to) {
+    return &from != &to && clipsChangeTrack(from) && clipTrackKind(from) == clipTrackKind(to);
+}
+
 std::string ofxOceanodeTimelineManager::duplicateClip(ofxOceanodeTimelineSequence& sequence, const std::string& srcTrackId, const std::string& clipId,
                                                       const std::string& dstTrackId, double newStartBeat,
                                                       const std::string& srcLaneId,
@@ -3799,12 +3975,13 @@ std::string ofxOceanodeTimelineManager::duplicateClip(ofxOceanodeTimelineSequenc
     const auto* dstTrack = getTrack(sequence, dstTrackId);
     const auto* sourceClip = getClip(sequence, srcTrackId, clipId);
     if(srcTrack == nullptr || dstTrack == nullptr || sourceClip == nullptr) return std::string();
-    if(srcTrack->isWaveTrack != dstTrack->isWaveTrack) return std::string();
+    if(clipTrackKind(*srcTrack) != clipTrackKind(*dstTrack)) return std::string();
     // A Macro Morphing Track's clip stays on its track (a source belongs to
-    // that track's engine), and nothing else comes onto it.
-    if(srcTrack->isMorphTrack != dstTrack->isMorphTrack) return std::string();
+    // that track's engine).
     const bool morphTrack = dstTrack->isMorphTrack;
     if(morphTrack && (srcTrackId != dstTrackId || !dstBindingId.empty())) return std::string();
+    // Macro, Global and marker clips stay on their track too.
+    if(srcTrackId != dstTrackId && !clipsChangeTrack(*srcTrack)) return std::string();
     // A value copy: createClip below may reallocate the source track's clips.
     ofxOceanodeTimelineClip copy = *sourceClip;
     // A duplicate is ordinary automation; otherwise the next capture would
@@ -3812,91 +3989,26 @@ std::string ofxOceanodeTimelineManager::duplicateClip(ofxOceanodeTimelineSequenc
     copy.isStateCapture = false;
     const bool sameTrack = srcTrackId == dstTrackId;
 
-    // The destination track's binding for the parameter a source binding drives.
-    auto mapBinding = [&](const std::string& bindingId) -> std::string {
-        if(bindingId.empty() || sameTrack) return bindingId;
-        const auto* binding = getBinding(sequence, srcTrackId, bindingId);
-        if(binding == nullptr) return std::string();
-        for(const auto& candidate : dstTrack->bindings)
-            if(candidate.parameterPath == binding->parameterPath) return candidate.id;
-        return std::string();
-    };
-    auto mapIds = [&](std::vector<std::string>& ids) {
-        std::vector<std::string> mapped;
-        for(const auto& id : ids) {
-            const std::string target = mapBinding(id);
-            if(!target.empty() && std::find(mapped.begin(), mapped.end(), target) == mapped.end()) mapped.push_back(target);
-        }
-        ids = std::move(mapped);
-    };
-
-    // Points a piano roll or drum grid lane at a note group's roles.
-    auto driveNoteGroup = [](ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineNoteGroup& group) {
-        const bool drums = lane.type == ofxOceanodeTimelineLaneType::DrumGrid;
-        lane.pianoPitchBindingId = group.pitchBindingId;
-        lane.pianoGateBindingId = group.gateBindingId;
-        lane.pianoVelocityBindingId = group.velocityBindingId;
-        lane.drumDurationBindingId = drums ? group.durationBindingId : std::string();
-        lane.drumFilterBindingId = drums ? group.filterBindingId : std::string();
-        lane.drumStutterBindingId = drums ? group.stutterBindingId : std::string();
-        lane.bindingIds = group.members();
-    };
-
     if(!dstBindingId.empty()) {
-        if(dstTrack->isWaveTrack || getBinding(sequence, dstTrackId, dstBindingId) == nullptr) return std::string();
-        {
-            const auto laneIt = std::find_if(copy.lanes.begin(), copy.lanes.end(),
-                                             [&](const auto& lane) { return lane.id == srcLaneId; });
-            if(laneIt == copy.lanes.end()) return std::string();
-            ofxOceanodeTimelineLane lane = *laneIt;
-            if(ofxOceanodeTimelineLaneUsesNoteRoles(lane.type)) {
-                const auto* group = findNoteGroupForBinding(*dstTrack, dstBindingId);
-                if(group == nullptr) return std::string();
-                driveNoteGroup(lane, *group);
-            } else {
-                lane.bindingIds = {dstBindingId};
+        if(clipTrackKind(*dstTrack) != 0 || getBinding(sequence, dstTrackId, dstBindingId) == nullptr) return std::string();
+        const auto laneIt = std::find_if(copy.lanes.begin(), copy.lanes.end(),
+                                         [&](const auto& lane) { return lane.id == srcLaneId; });
+        if(laneIt == copy.lanes.end()) return std::string();
+        ofxOceanodeTimelineLane lane = *laneIt;
+        if(ofxOceanodeTimelineLaneUsesNoteRoles(lane.type)) {
+            const auto* group = findNoteGroupForBinding(*dstTrack, dstBindingId);
+            if(group == nullptr) return std::string();
+            if(!sameTrack) {
+                ClipBindingMatcher map(*srcTrack, *dstTrack);
+                lane.remapExpression(map);
             }
-            copy.lanes = {lane};
+            driveTimelineNoteGroup(lane, *group);
+        } else {
+            lane.bindingIds = {dstBindingId};
         }
-    } else if(!sameTrack && !dstTrack->isWaveTrack) {
-        {
-            // Note groups of the destination already driven by a lane of the copy.
-            std::set<std::string> takenGroups;
-            auto takeGroupsOf = [&](const ofxOceanodeTimelineLane& lane) {
-                for(const auto& id : lane.bindingIds)
-                    if(const auto* group = findNoteGroupForBinding(*dstTrack, id)) takenGroups.insert(group->id);
-            };
-            for(auto& lane : copy.lanes) {
-                mapIds(lane.bindingIds);
-                if(ofxOceanodeTimelineLaneUsesNoteRoles(lane.type)) {
-                    lane.pianoPitchBindingId = mapBinding(lane.pianoPitchBindingId);
-                    lane.pianoGateBindingId = mapBinding(lane.pianoGateBindingId);
-                    lane.drumDurationBindingId = mapBinding(lane.drumDurationBindingId);
-                    lane.drumFilterBindingId = mapBinding(lane.drumFilterBindingId);
-                    lane.drumStutterBindingId = mapBinding(lane.drumStutterBindingId);
-                    lane.pianoVelocityBindingId = mapBinding(lane.pianoVelocityBindingId);
-                    lane.remapExpression(mapBinding);
-                }
-                takeGroupsOf(lane);
-            }
-            // Notes are not tied to one instrument: a piano roll or drum grid
-            // whose parameters the destination lacks plays that track's own
-            // note group instead (its first one no other lane of the copy drives).
-            std::vector<ofxOceanodeTimelineLane> kept;
-            for(auto& lane : copy.lanes) {
-                if(lane.bindingIds.empty() && ofxOceanodeTimelineLaneUsesNoteRoles(lane.type)) {
-                    for(const auto& group : dstTrack->noteGroups) {
-                        if(takenGroups.count(group.id) > 0 || group.members().empty()) continue;
-                        driveNoteGroup(lane, group);
-                        takenGroups.insert(group.id);
-                        break;
-                    }
-                }
-                if(!lane.bindingIds.empty()) kept.push_back(std::move(lane));
-            }
-            if(kept.empty()) return std::string();
-            copy.lanes = std::move(kept);
-        }
+        copy.lanes = {lane};
+    } else if(!sameTrack && clipTrackKind(*dstTrack) == 0) {
+        retargetClipLanes(*srcTrack, *dstTrack, copy.lanes);
     }
 
     const std::string newId = createClip(sequence, dstTrackId, copy.name, newStartBeat, copy.durationBeats);
@@ -4141,17 +4253,39 @@ bool ofxOceanodeTimelineManager::removeClip(ofxOceanodeTimelineSequence& sequenc
 }
 
 bool ofxOceanodeTimelineManager::moveClipToTrack(ofxOceanodeTimelineSequence& sequence, const std::string& srcTrackId,
-                                                 const std::string& clipId, const std::string& dstTrackId) {
+                                                 const std::string& clipId, const std::string& dstTrackId,
+                                                 const std::string& lanesTrackId,
+                                                 const std::vector<ofxOceanodeTimelineLane>* lanes) {
     const std::string from = srcTrackId, id = clipId, to = dstTrackId; // callers may pass ids that move
     auto* src = getTrack(sequence, from);
     auto* dst = getTrack(sequence, to);
-    if(src == nullptr || dst == nullptr || src == dst || !src->isWaveTrack || !dst->isWaveTrack) return false;
+    if(src == nullptr || dst == nullptr || !canMoveClipBetween(*src, *dst)) return false;
     const auto found = std::find_if(src->clips.begin(), src->clips.end(), [&](const auto& clip) { return clip.id == id; });
     if(found == src->clips.end()) return false;
+    const auto* lanesTrack = lanes != nullptr ? getTrack(sequence, lanesTrackId) : src;
+    if(lanesTrack == nullptr || (lanesTrack != dst && !canMoveClipBetween(*lanesTrack, *dst))) return false;
     // Its voice is keyed by the track it plays on: the next evaluation starts it on the new one.
-    if(auto* engine = enginePlaying(sequence)) engine->releaseWaveClipIfNeeded(from, id);
+    if(auto* engine = enginePlaying(sequence)) {
+        engine->releaseWaveClipIfNeeded(from, id);
+        if(found->isStateCapture) {
+            for(const auto& lane : found->lanes) {
+                for(const auto& bindingId : lane.bindingIds) {
+                    engine->dropStateCaptureOverride(from, bindingId);
+                    if(const auto* binding = getBinding(sequence, from, bindingId))
+                        engine->stateCaptureLastAppliedValues.erase(absolutePathOf(sequence, binding->parameterPath));
+                }
+            }
+        }
+    }
     ofxOceanodeTimelineClip clip = std::move(*found);
     src->clips.erase(found);
+    if(!dst->isWaveTrack) {
+        if(lanes != nullptr) clip.lanes = *lanes;
+        if(lanesTrack != dst) retargetClipLanes(*lanesTrack, *dst, clip.lanes);
+        // One clip per track takes the next capture.
+        if(std::any_of(dst->clips.begin(), dst->clips.end(), [](const auto& other) { return other.isStateCapture; }))
+            clip.isStateCapture = false;
+    }
     clip.name = ofxOceanodeTimelineSequence::makeUniqueClipName(*dst, clip.name);
     dst->clips.push_back(std::move(clip));
     for(auto& group : sequence.clipGroups)

@@ -43,20 +43,26 @@ int main() {
     const auto onRow=model.duplicateClip(wood,phrase,marimba,32,model.getClip(wood,phrase)->lanes.front().id,marPitch);
     assert(!onRow.empty() && model.getClip(marimba,onRow)->lanes.front().pianoGateBindingId==marGate);
 
-    // A second lane on a parameter the destination lacks is left behind; the notes still go.
+    // A second lane on a parameter the destination lacks comes along with no
+    // target (for its Targets list); the notes still go.
     const auto curve=model.createLane(wood,phrase,"Curve",ofxOceanodeTimelineLaneType::Curve);
     const auto woodCut=model.addBinding(wood,cu);
     model.addBindingToLane(wood,phrase,curve,woodCut);
     const auto mixed=model.duplicateClip(wood,phrase,marimba,48);
-    assert(!mixed.empty() && model.getClip(marimba,mixed)->lanes.size()==1 &&
-           model.getClip(marimba,mixed)->lanes.front().pianoPitchBindingId==marPitch);
+    assert(!mixed.empty() && model.getClip(marimba,mixed)->lanes.size()==2 &&
+           model.getClip(marimba,mixed)->lanes.front().pianoPitchBindingId==marPitch &&
+           model.getClip(marimba,mixed)->lanes.back().type==ofxOceanodeTimelineLaneType::Curve &&
+           model.getClip(marimba,mixed)->lanes.back().bindingIds.empty());
 
-    // A track with no note group still refuses piano notes, and nothing is created.
+    // A track with no note group takes the notes with no target.
     const auto plain=model.createTrack("Plain");
     model.addBinding(plain,pc); model.addBinding(plain,gc);
-    const auto clipsBefore=model.getTrack(plain)->clips.size();
     model.removeLane(wood,phrase,curve);
-    assert(model.duplicateClip(wood,phrase,plain,0).empty() && model.getTrack(plain)->clips.size()==clipsBefore);
+    const auto unbound=model.duplicateClip(wood,phrase,plain,0);
+    assert(!unbound.empty());
+    const auto& unboundLane=model.getClip(plain,unbound)->lanes.front();
+    assert(unboundLane.pianoNotes.size()==2 && unboundLane.bindingIds.empty() &&
+           unboundLane.pianoPitchBindingId.empty() && unboundLane.pianoGateBindingId.empty());
 
     // Same-parameter tracks keep mapping by parameter, as before.
     const auto twin=model.createTrack("Wood 2");
@@ -65,7 +71,7 @@ int main() {
     const auto same=model.duplicateClip(wood,phrase,twin,0);
     assert(!same.empty() && model.getClip(twin,same)->lanes.front().pianoPitchBindingId==twinPitch &&
            model.getClip(twin,same)->lanes.front().pianoGateBindingId==twinGate);
-    std::cout<<"Clip duplication across instruments passed: track row, group row, mixed lanes, no note group, same parameters.\n";
+    std::cout<<"Clip duplication across instruments passed: track row, group row, mixed lanes, unbound lanes, same parameters.\n";
 }
 '''
 if __name__=='__main__': fixture.main(cases=CASES)

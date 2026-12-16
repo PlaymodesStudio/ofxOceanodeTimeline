@@ -2804,13 +2804,16 @@ public:
     // Copies a clip, with fresh clip/lane ids, to dstTrackId at newStartBeat
     // and returns the new clip's id ("" when it cannot go there).
     //  - dstBindingId empty: the whole clip. On another track every binding is
-    //    remapped to that track's binding of the same parameter. A piano roll
-    //    or drum grid with no match plays that track's own note group (the
-    //    first one no other lane of the copy drives); other lanes with no
-    //    match are dropped (nothing left: refused).
+    //    remapped to that track's binding of the same parameter: the same
+    //    path, else the same parameter of the same type of node (another
+    //    instance, in another macro), else one of the same name. A piano roll
+    //    or drum grid whose pitch or gate finds none plays that track's own
+    //    note group (the first one no other lane of the copy drives); any
+    //    other target with no match is left out, and a lane left with none
+    //    stays, unbound, for its Targets list.
     //  - dstBindingId set: only the lane srcLaneId, now driving that binding (a
     //    piano roll needs a note group's row and takes its pitch/gate/velocity).
-    // Wave clips only go to Wave tracks.
+    // A clip only goes to a track of its kind (Wave clips to Wave tracks...).
     std::string duplicateClip(const std::string& srcTrackId, const std::string& clipId,
                               const std::string& dstTrackId, double newStartBeat,
                               const std::string& srcLaneId = std::string(),
@@ -2834,12 +2837,20 @@ public:
     // repeating content by whole cycles). Moving it later is a plain trim.
     bool extendClipStart(const std::string& trackId, const std::string& clipId, double newStartBeat);
     bool extendClipStart(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId, double newStartBeat);
-    // Moves a Wave clip to another Wave track, as it is: its id, timing,
-    // slice, fades and group stay. Refused between other kinds of track (their
-    // clips' lanes drive their own track's parameters: see duplicateClip).
+    // Moves a clip to another track of its kind, Wave or one that drives
+    // parameters: its id, timing and group stay. A Wave clip goes as it is;
+    // the lanes of another are pointed at the new track's parameters, matched
+    // as duplicateClip does (unmatched targets are left out, lanes stay).
+    // lanes, from lanesTrackId: the clip's lanes as they were on that track,
+    // matched from there instead -- a drag passing over other tracks loses
+    // nothing on the way, and back on that track they are as they were.
+    // (Clips of Wave tracks and of tracks that drive parameters change track.)
+    static bool clipsChangeTrack(const ofxOceanodeTimelineTrack& track);
+    static bool canMoveClipBetween(const ofxOceanodeTimelineTrack& from, const ofxOceanodeTimelineTrack& to);
     bool moveClipToTrack(const std::string& srcTrackId, const std::string& clipId, const std::string& dstTrackId);
     bool moveClipToTrack(ofxOceanodeTimelineSequence& sequence, const std::string& srcTrackId, const std::string& clipId,
-                         const std::string& dstTrackId);
+                         const std::string& dstTrackId, const std::string& lanesTrackId = std::string(),
+                         const std::vector<ofxOceanodeTimelineLane>* lanes = nullptr);
     bool removeClip(const std::string& trackId, const std::string& clipId);
     bool removeClip(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId);
     ofxOceanodeTimelineClip* getClip(const std::string& trackId, const std::string& clipId);

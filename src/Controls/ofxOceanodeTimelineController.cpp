@@ -6454,6 +6454,7 @@ void ofxOceanodeTimelineController::draw() {
                     dragInitialContentDuration = clip.contentDurationBeats;
                     dragInitialContentStretch = ofxOceanodeTimelineClipTime::effectiveStretch(clip);
                     dragInitialClip = clip;
+                    dragInitialTrackId = track.id;
                     dragTimelineOriginX = min.x;
 
                     // A clip that's grouped, or that's part of a multi-
@@ -6484,6 +6485,7 @@ void ofxOceanodeTimelineController::draw() {
                                     memberClip->repeatContent});
                                 groupDragSnapshot.back().waveSourceStartBeat = memberClip->waveSourceStartBeat;
                                 groupDragSnapshot.back().contentOffsetBeats = memberClip->contentOffsetBeats;
+                                groupDragSnapshot.back().lanes = memberClip->lanes;
                                 for(const auto& memberLane : memberClip->lanes)
                                     groupDragSnapshot.back().laneWindows.push_back({memberLane.windowInBeats, memberLane.windowOutBeats});
                                 anchorBeat = std::min(anchorBeat, memberClip->startBeat);
@@ -8977,10 +8979,11 @@ void ofxOceanodeTimelineController::draw() {
         // A duplicate can be dropped straight up or down onto another row,
         // so vertical movement starts that drag too.
         const float dragThreshold = std::max(3.0f, ImGui::GetIO().MouseDragThreshold);
-        // (So does a Wave clip's move: it goes to the Wave track it is dragged onto.)
+        // (So does a move, of a clip that goes to the track it is dragged onto.)
         const auto* pressedTrack = timeline.getTrack(scope(timeline), draggingTrackId);
         const bool verticalDrag = clipDragMode == ClipDragMode::Duplicate ||
-            (clipDragMode == ClipDragMode::Move && pressedTrack != nullptr && pressedTrack->isWaveTrack);
+            (clipDragMode == ClipDragMode::Move && pressedTrack != nullptr &&
+             ofxOceanodeTimelineManager::clipsChangeTrack(*pressedTrack));
         if(ImGui::IsMouseDown(ImGuiMouseButton_Left) && !clipDragCommitted &&
            (std::abs(ImGui::GetIO().MousePos.x - clipDragStartMouseX) >= dragThreshold ||
             (verticalDrag && std::abs(ImGui::GetIO().MousePos.y - clipDragStartMouseY) >= dragThreshold))) {
@@ -9079,8 +9082,7 @@ void ofxOceanodeTimelineController::draw() {
                     if(newClipId.empty()) {
                         ofLogWarning("ofxOceanodeTimelineController")
                             << "Cannot duplicate \"" << sourceClip->name << "\" there: "
-                            << "no matching parameter on that track, or a piano roll dropped on a track with no free note group, "
-                            << "or a Wave clip outside a Wave track";
+                            << "a track of another kind, or a piano roll dropped on a row with no note group";
                     } else {
                         selectedClips.clear();
                         selectedClips.insert({dropRow->trackId, newClipId});
@@ -9132,15 +9134,18 @@ void ofxOceanodeTimelineController::draw() {
                         return entry.trackId == draggingTrackId && entry.clipId == draggingClipId;
                     });
                 if(clipDragMode == ClipDragMode::Move) {
-                    // A Wave clip also goes to the Wave track under the mouse,
-                    // with the clips dragged along when they all sit on its track
-                    // (clips spread over several tracks only move in time).
+                    // A clip also goes to the track of its kind under the mouse
+                    // (Wave, or one that drives parameters: its lanes are pointed
+                    // at that track's), with the clips dragged along when they
+                    // all sit on its track (clips spread over several tracks
+                    // only move in time).
                     const auto* fromTrack = timeline.getTrack(scope(timeline), draggingTrackId);
                     const ClipDropRow* overRow = nullptr;
                     for(const auto& row : clipDropRows)
                         if(ImGui::GetIO().MousePos.y >= row.top && ImGui::GetIO().MousePos.y < row.bottom) { overRow = &row; break; }
                     const auto* toTrack = overRow != nullptr ? timeline.getTrack(scope(timeline), overRow->trackId) : nullptr;
-                    if(fromTrack != nullptr && fromTrack->isWaveTrack && toTrack != nullptr && toTrack != fromTrack && toTrack->isWaveTrack &&
+                    if(fromTrack != nullptr && toTrack != nullptr &&
+                       ofxOceanodeTimelineManager::canMoveClipBetween(*fromTrack, *toTrack) &&
                        std::all_of(groupDragSnapshot.begin(), groupDragSnapshot.end(),
                                    [&](const auto& entry) { return entry.trackId == draggingTrackId; })) {
                         const std::string from = draggingTrackId, to = overRow->trackId;
@@ -9148,9 +9153,16 @@ void ofxOceanodeTimelineController::draw() {
                         for(const auto& entry : groupDragSnapshot) moving.push_back(entry.clipId);
                         if(moving.empty()) moving.push_back(draggingClipId);
                         for(const auto& id : moving) {
-                            if(!timeline.moveClipToTrack(scope(timeline), from, id, to)) continue;
+                            // Matched from its lanes as the drag found them.
+                            const std::vector<ofxOceanodeTimelineLane>* lanes = nullptr;
+                            for(const auto& entry : groupDragSnapshot)
+                                if(entry.clipId == id) lanes = &entry.lanes;
+                            if(lanes == nullptr && id == draggingClipId) lanes = &dragInitialClip.lanes;
+                            if(!timeline.moveClipToTrack(scope(timeline), from, id, to, dragInitialTrackId, lanes)) continue;
                             if(selectedClips.erase({from, id}) > 0) selectedClips.insert({to, id});
                             if(editorState.editorTrackId == from && editorState.editorClipId == id) editorState.editorTrackId = to;
+                            if(pianoWindowTrackId == from && pianoWindowClipId == id) pianoWindowTrackId = to;
+                            if(clipSettingsTrackId == from && clipSettingsClipId == id) clipSettingsTrackId = to;
                         }
                         for(auto& entry : groupDragSnapshot) entry.trackId = to;
                         draggingTrackId = to;
