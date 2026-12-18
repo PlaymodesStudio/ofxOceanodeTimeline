@@ -499,10 +499,16 @@ double pianoNoteEnd(const ofxOceanodeTimelinePianoNote& note) {
 // kit's slot is fixed by the key.
 // sounding: when given, only those notes take a voice (the others play
 // nowhere, so they neither steal a slot nor set its pitch).
+// slotBusyUntil: per slot, the source beat (of this clip) where a note of an
+// earlier clip of the same instrument still sounding at this clip's start
+// ends (-inf: none). Such a slot is busy until then, and a note that has to
+// take it right where that note ends opens after the retrigger gap, as one
+// following a note of its own clip does.
 void computePianoVoicing(const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
                          int voices, bool kit, ofxOceanodeTimelinePianoVoicing& out,
                          const std::vector<double>* noteEnds = nullptr,
-                         const std::vector<uint8_t>* sounding = nullptr) {
+                         const std::vector<uint8_t>* sounding = nullptr,
+                         const std::vector<double>* slotBusyUntil = nullptr) {
     constexpr double eps = 1e-6;
     const auto& notes = lane.pianoNotes;
     const size_t count = notes.size();
@@ -533,6 +539,18 @@ void computePianoVoicing(const ofxOceanodeTimelineClip& clip, const ofxOceanodeT
         freeSince.resize(s + 1, -std::numeric_limits<double>::infinity());
     };
     if(voices > 0 && !kit) ensureSlot(voices - 1);
+    // Slots an earlier clip still holds where this one starts.
+    std::vector<double> inherited;
+    if(slotBusyUntil != nullptr && !kit) {
+        inherited = *slotBusyUntil;
+        if(!inherited.empty()) ensureSlot(static_cast<int>(inherited.size()) - 1);
+        inherited.resize(current.size(), -std::numeric_limits<double>::infinity());
+        for(size_t s = 0; s < inherited.size(); ++s) freeSince[s] = inherited[s];
+    }
+    auto inheritedUntil = [&](int s) {
+        return current[s] < 0 && s < static_cast<int>(inherited.size()) ? inherited[s]
+                                                                         : -std::numeric_limits<double>::infinity();
+    };
 
     for(const size_t n : order) {
         if(sounding != nullptr && !(*sounding)[n]) continue;
@@ -546,7 +564,8 @@ void computePianoVoicing(const ofxOceanodeTimelineClip& clip, const ofxOceanodeT
             chosen = s;
         } else {
             for(int s = 0; s < static_cast<int>(current.size()); ++s) {
-                const bool free = current[s] < 0 || out.end[current[s]] <= start + eps;
+                const bool free = current[s] < 0 ? inheritedUntil(s) <= start + eps
+                                                 : out.end[current[s]] <= start + eps;
                 if(!free) continue;
                 const double since = current[s] < 0 ? freeSince[s] : out.end[current[s]];
                 const double best = chosen < 0 ? 0.0
@@ -556,13 +575,20 @@ void computePianoVoicing(const ofxOceanodeTimelineClip& clip, const ofxOceanodeT
             if(chosen < 0 && voices <= 0) {
                 chosen = static_cast<int>(current.size());
                 ensureSlot(chosen);
+                inherited.resize(current.size(), -std::numeric_limits<double>::infinity());
             }
             if(chosen < 0) {
-                // Every slot busy: steal the one whose note started first.
+                // Every slot busy: steal the one whose note started first (an
+                // earlier clip's note before any of this one's).
+                auto startedAt = [&](int s) {
+                    return current[s] < 0 ? -std::numeric_limits<double>::infinity() : notes[current[s]].startBeat;
+                };
                 for(int s = 0; s < static_cast<int>(current.size()); ++s)
-                    if(chosen < 0 || notes[current[s]].startBeat < notes[current[chosen]].startBeat - eps) chosen = s;
+                    if(chosen < 0 || startedAt(s) < startedAt(chosen) - eps) chosen = s;
             }
         }
+        // Where an earlier clip's note still sounds in that slot: a gap first.
+        if(inheritedUntil(chosen) >= start - eps) out.retrigger[n] = 1;
         const long long previous = current[chosen];
         if(previous >= 0) {
             if(out.end[previous] > start) out.end[previous] = std::max(notes[previous].startBeat, start);
@@ -1194,7 +1220,15 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
         };
         for(const auto& binding : track.bindings)
             if(binding.hasLiveOverride) continuouslyEvaluatedPathsCache.emplace(binding.parameterPath);
-        for(const auto& clip : track.clips) {
+        // In start order: a piano lane's voices follow what the clips before it
+        // still sound where it starts (pianoSlotsHeldAtStart).
+        std::vector<const ofxOceanodeTimelineClip*> clipsInTime;
+        clipsInTime.reserve(track.clips.size());
+        for(const auto& clip : track.clips) clipsInTime.push_back(&clip);
+        std::stable_sort(clipsInTime.begin(), clipsInTime.end(),
+                         [](const auto* a, const auto* b) { return a->startBeat < b->startBeat; });
+        for(const auto* clipInTime : clipsInTime) {
+            const auto& clip = *clipInTime;
             if(clip.muted) continue;
             for(const auto& lane : clip.lanes) {
                 if(!laneAudible(clip, lane)) continue;
@@ -1325,7 +1359,9 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
                 int voices = 0, instrumentVoices = 0;
                 bool kit = false;
                 pianoLaneVoicesAndKit(track, playback->lane, voices, kit, &instrumentVoices);
-                computePianoVoicing(clip, playback->lane, voices, kit, playback->voicing, &ends);
+                const auto held = pianoSlotsHeldAtStart(track, clip, playback->lane);
+                computePianoVoicing(clip, playback->lane, voices, kit, playback->voicing, &ends, nullptr,
+                                    held.empty() ? nullptr : &held);
                 for(const auto* part : entry.second)
                     if(part->randomDeviates() || part->chance < 1.0f || ofxOceanodeTimelineHasPianoChanceCurve(*part))
                         playback->voicing.chance = true;
@@ -1387,9 +1423,62 @@ void ofxOceanodeTimelineManager::computeLaneVoicing(const ofxOceanodeTimelineTra
     int voices = 0, instrumentVoices = 0;
     bool kit = false;
     pianoLaneVoicesAndKit(track, lane, voices, kit, &instrumentVoices);
-    computePianoVoicing(clip, lane, voices, kit, out, nullptr, sounding);
+    const auto held = pianoSlotsHeldAtStart(track, clip, lane);
+    computePianoVoicing(clip, lane, voices, kit, out, nullptr, sounding, held.empty() ? nullptr : &held);
     out.outputWidth = std::max(out.width, instrumentVoices);
     out.instrument = instrumentVoices > 0;
+}
+
+std::vector<double> ofxOceanodeTimelineManager::pianoSlotsHeldAtStart(const ofxOceanodeTimelineTrack& track,
+                                                                       const ofxOceanodeTimelineClip& clip,
+                                                                       const ofxOceanodeTimelineLane& lane) const {
+    std::vector<double> held;
+    // A repeating clip's voicing serves every repeat, and a rotated one does
+    // not start at its first source beat: those keep their own allocation.
+    if(lane.pianoGateBindingId.empty() || clip.repeatContent ||
+       ofxOceanodeTimelineClipTime::contentOffset(clip) > 0.0) return held;
+    const auto trackIt = trackEvaluationIndexes.find(&track);
+    if(trackIt == trackEvaluationIndexes.end()) return held;
+    const auto& index = trackIt->second;
+    constexpr double eps = 1e-6;
+    const double start = clip.startBeat;
+    const double sourcePerTimeline = 1.0 / std::max(1e-9, ofxOceanodeTimelineClipTime::effectiveStretch(clip));
+    for(const auto& earlier : track.clips) {
+        if(&earlier == &clip || earlier.muted || earlier.startBeat >= start - eps) continue;
+        const double earlierEnd = earlier.startBeat + earlier.durationBeats;
+        if(earlierEnd < start - eps) continue;
+        const int64_t lastCycle = ofxOceanodeTimelineClipTime::cycleIndex(earlier, earlierEnd - eps);
+        for(const auto& other : earlier.lanes) {
+            if(other.type != ofxOceanodeTimelineLaneType::PianoRoll || !laneAudible(earlier, other) ||
+               other.pianoGateBindingId != lane.pianoGateBindingId) continue;
+            const ofxOceanodeTimelinePianoVoicing* voicing = nullptr;
+            const std::vector<ofxOceanodeTimelinePianoNote>* notes = &other.pianoNotes;
+            if(const auto it = index.sharedPiano.find(&other); it != index.sharedPiano.end() && it->second) {
+                voicing = &it->second->voicing;
+                notes = &it->second->lane.pianoNotes;
+            } else if(const auto it = index.pianoVoicing.find(&other); it != index.pianoVoicing.end())
+                voicing = &it->second;
+            if(voicing == nullptr || voicing->kit || voicing->slot.size() != notes->size() ||
+               voicing->end.size() != notes->size()) continue;
+            for(size_t n = 0; n < notes->size(); ++n) {
+                const int slot = voicing->slot[n];
+                if(slot < 0) continue;
+                // Its last play before that clip ends (a repeating clip's last repeat).
+                for(int64_t cycle = lastCycle; cycle >= std::max<int64_t>(0, lastCycle - 1); --cycle) {
+                    const double opens = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(earlier, (*notes)[n].startBeat, cycle);
+                    if(opens >= earlierEnd - eps || opens >= start - eps) continue;
+                    const double ends = std::min(earlierEnd,
+                        ofxOceanodeTimelineClipTime::sourceToTimelineBeat(earlier, voicing->end[n], cycle));
+                    if(ends < start - eps) break;
+                    if(held.size() <= static_cast<size_t>(slot))
+                        held.resize(slot + 1, -std::numeric_limits<double>::infinity());
+                    held[slot] = std::max(held[slot], (ends - start) * sourcePerTimeline);
+                    break;
+                }
+            }
+        }
+    }
+    return held;
 }
 
 const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManager::repeatPlayback(
@@ -1480,7 +1569,9 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
         int voices = 0, instrumentVoices = 0;
         bool kit = false;
         pianoLaneVoicesAndKit(track, shared->lane, voices, kit, &instrumentVoices);
-        computePianoVoicing(clip, out.mutated ? out.lane : shared->lane, voices, kit, out.voicing, &ends, &sounding);
+        const auto held = pianoSlotsHeldAtStart(track, clip, shared->lane);
+        computePianoVoicing(clip, out.mutated ? out.lane : shared->lane, voices, kit, out.voicing, &ends, &sounding,
+                            held.empty() ? nullptr : &held);
         out.voicing.outputWidth = std::max(out.voicing.width, instrumentVoices);
         out.voicing.instrument = instrumentVoices > 0;
     }
@@ -2433,11 +2524,19 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                 // (a mono lane on a 4-voice synth) is never broadcast
                                 // to every voice: the extra voices stay closed.
                                 size_t outputWidth = static_cast<size_t>(std::max(width, voicing->outputWidth));
+                                // What each voice holds now: a voice this clip plays no
+                                // note on keeps it (another clip's release still sounds
+                                // there, at its own pitch).
+                                std::vector<float> holding;
                                 if(auto* parameter = findParameterCached(binding->parameterPath)) {
-                                    if(type == typeid(std::vector<float>).name())
-                                        outputWidth = std::max(outputWidth, parameter->cast<std::vector<float>>().getParameter().get().size());
-                                    else if(type == typeid(std::vector<int>).name())
-                                        outputWidth = std::max(outputWidth, parameter->cast<std::vector<int>>().getParameter().get().size());
+                                    if(type == typeid(std::vector<float>).name()) {
+                                        holding = parameter->cast<std::vector<float>>().getParameter().get();
+                                        outputWidth = std::max(outputWidth, holding.size());
+                                    } else if(type == typeid(std::vector<int>).name()) {
+                                        const auto& values = parameter->cast<std::vector<int>>().getParameter().get();
+                                        holding.assign(values.begin(), values.end());
+                                        outputWidth = std::max(outputWidth, values.size());
+                                    }
                                 }
                                 std::vector<std::string> slotValues;
                                 slotValues.reserve(outputWidth);
@@ -2449,7 +2548,11 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                        slot < carried.size() && carried[slot])
                                         slotValue = role>=3 ? expressionValue(carriedValues[slot]) : role == 0 ? automationText::formatInt(carriedPitch[slot])
                                                               : automationText::formatFloat(carriedVelocity[slot]);
-                                    // A slot with no notes: like slot 0 (nothing sounds there).
+                                    // A slot with no notes: what it holds, else like slot 0.
+                                    if(slotValue.empty() && slot < holding.size())
+                                        slotValue = role == 0 && type == typeid(std::vector<int>).name()
+                                            ? automationText::formatInt(static_cast<int>(std::lround(holding[slot])))
+                                            : automationText::formatFloat(holding[slot]);
                                     if(slotValue.empty()) slotValue = slotValues.empty() ? (role == 0 ? "60" : "0") : slotValues.front();
                                     slotValues.push_back(std::move(slotValue));
                                 }

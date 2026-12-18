@@ -3910,6 +3910,14 @@ private:
     void computeLaneVoicing(const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip,
                             const ofxOceanodeTimelineLane& lane, ofxOceanodeTimelinePianoVoicing& out,
                             const std::vector<uint8_t>* sounding = nullptr) const;
+    // Per voice slot, the source beat (of clip) where a note of an earlier
+    // clip on the track, playing the same gate, ends when it still sounds at
+    // clip's start (-inf: none): adjacent clips then share the voices as one
+    // clip does, a chord taking the free voices instead of the sounding ones.
+    // From the indexed voicings of those clips (built in start order).
+    std::vector<double> pianoSlotsHeldAtStart(const ofxOceanodeTimelineTrack& track,
+                                              const ofxOceanodeTimelineClip& clip,
+                                              const ofxOceanodeTimelineLane& lane) const;
     // One repeat of a lane with chance or mutating notes: its notes (when
     // mutated: same order, changed pitch / start / length) and its voicing,
     // in which only the notes sounding in that repeat take a voice.
