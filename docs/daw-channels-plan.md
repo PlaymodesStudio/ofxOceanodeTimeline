@@ -333,7 +333,9 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     whose synth and effects sit loose in the Song beside the mixer, are
     wrapped into a macro the first time they need one (a macro control, or
     saving the graph): core's `encapsulateNodes`, which retargets the
-    timeline's paths. Channel tracks now follow their node through any
+    timeline's paths. The routers it makes for the notes' cables then take
+    the range of what they feed (a Pitch router would clamp to 0..1) and a
+    gate is kept out of the macro's snapshots. Channel tracks now follow their node through any
     such move (`retargetAllParameterPaths`, and its canvas undo/redo).
   - **Macro controls.** Right-click a knob on a pad > "Add to macro
     controls": a router of its type (`Router Dropdown` for a list) in the
@@ -377,6 +379,8 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     clip under where it began, or a new clip from that bar: one undo step.
     Notes are placed in the clip's content as the roll shows it (a looping
     clip: its first pass).
+  - A released voice is the timeline's again (gate, pitch and velocity);
+    the held ones are kept in the scheduler's timestamped events too.
   - Arm state is not saved. No count-in, quantise, overdub/replace choice or
     loop takes yet.
   - Test: `tests/live_input_regression.py`.
@@ -405,6 +409,11 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     are one step with the strip they add or take out (`StripOpRecord::kind`).
     Only the last bus or return can go (sends and outputs point at them by
     place); deleting another return track leaves its return in the mixer.
+  - The timeline sends a strip's output, mute and solo only when its own
+    state changes: routing or mutes set by hand in the Mixer Pro stay.
+  - Limits: bus and return indices go stale if buses or returns are added or
+    removed in the Mixer Pro window; "Delete folder" on a group leaves its
+    bus (its tracks go back to the master).
   - Track graph strips aren't automated by default; the Mixer Pro still
     owns the strips and its window shows everything else (EQ, inserts,
     sidechain).
@@ -419,6 +428,8 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     window, set up with the master and every Song Mixer Pro's "(all)" stems.
   - A timeline with no loop range renders the whole song (the top to its
     last clip's end); with one, its loop range as before.
+  - Stems are taken at the mixer's inputs: before the strip's fader, inserts
+    and sends, so they don't sum to the master.
   - Not run here: it needs scsynth. Check it in the app.
 
 - **Arp part 2 (2026-12-19).** The arp lives on the Timeline Piano Roll
@@ -434,8 +445,13 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     a correction (stop, seek, edit) silences it. The clip's own arp tool
     (part 1) is unchanged.
   - "Add to macro controls" on one of them makes a router in the track macro
-    whose pin is cabled out to the roll. Loading a saved track macro as a
-    track cables pins named like the roll's parameters to the new roll.
+    whose pin is cabled out to the roll (the router's edit, then the cable's
+    outside, so undo takes them back the other way round). Loading a saved
+    track macro as a track cables pins named like the roll's parameters to
+    the new roll, so these controls can't be renamed.
+  - It needs a synth input that takes timestamped events: a voice
+    SynthDef's own Gate plays on the frame, and there the chord plays as
+    written. It stops with the transport.
   - Test: the arp case in `tests/piano_roll_node_regression.py`. Not tried
     with scsynth: the step timing on a real server and the outward pins in
     the app are unverified.
