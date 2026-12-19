@@ -2061,9 +2061,12 @@ void ofxOceanodeTimelineController::draw() {
     // transport and toggles are drawn as icons.
     // The scope bar's frame padding is the toolbar's, so one height fits both.
     const float toolbarHeight = ImGui::GetFrameHeight();
-    enum class ToolIcon { Play, Pause, Stop, ToStart, Loop, Follow, Fit, FitLoop, Tap, Clock, Magnet, Metronome, Lock, Unlock };
+    enum class ToolIcon { Play, Pause, Stop, ToStart, Loop, Follow, Fit, FitLoop, Tap, Clock, Magnet, Metronome, Lock, Unlock, Record };
     auto drawIcon = [&](ImDrawList* dl, ToolIcon icon, ImVec2 c, float s, ImU32 col) {
         switch(icon) {
+            case ToolIcon::Record:
+                dl->AddCircleFilled(c, s * 0.36f, col);
+                break;
             case ToolIcon::Play:
                 dl->AddTriangleFilled(ImVec2(c.x - s * 0.35f, c.y - s * 0.45f), ImVec2(c.x - s * 0.35f, c.y + s * 0.45f),
                                       ImVec2(c.x + s * 0.45f, c.y), col);
@@ -2306,6 +2309,16 @@ void ofxOceanodeTimelineController::draw() {
                           on, IM_COL32(240, 185, 80, 255)))
                 timeline.setMetronomeEnabled(!on, shownRef);
         };
+        // Record: armed tracks record what the keyboard plays while it plays.
+        auto recordButton = [&]() {
+            const bool on = timeline.isRecording();
+            if(iconButton("##tbRecord", ToolIcon::Record,
+                          on ? (timeline.anyTrackArmed() ? "Recording the armed tracks while it plays (click to stop: the takes go into their clips)"
+                                                         : "Record is on, but no track is armed (the round button on an instrument track)")
+                             : "Record: armed tracks record what the keyboard plays into a piano roll clip while it plays",
+                          on, IM_COL32(230, 60, 55, 255)))
+                timeline.setRecording(!on);
+        };
         groupSeparator();
         if(own) {
             // Its own transport: Play and Stop land on its quantize instant.
@@ -2333,6 +2346,8 @@ void ofxOceanodeTimelineController::draw() {
             }
             swappedButtons = false;
             ImGui::SameLine(0.0f, 2.0f);
+            recordButton();
+            ImGui::SameLine(0.0f, 2.0f);
             metronomeButton();
         } else {
             // Linked to the global transport: these drive it.
@@ -2346,6 +2361,8 @@ void ofxOceanodeTimelineController::draw() {
                           externalClock ? lockedTip : (transportState.isPlaying ? "Pause (Space)" : "Play (Space)"),
                           transportState.isPlaying, IM_COL32(90, 205, 125, 255), !externalClock))
                 transport->setIsPlaying(!transportState.isPlaying);
+            ImGui::SameLine(0.0f, 2.0f);
+            recordButton();
             ImGui::SameLine(0.0f, 2.0f);
             metronomeButton();
         }
@@ -2900,6 +2917,9 @@ void ofxOceanodeTimelineController::draw() {
         if(const auto* selected = timeline.getTrack(scope(timeline), *selectedTracks.begin()))
             if((selected->isChannelTrack() || !selected->noteGroups.empty()) && trackInstrumentNode(timeline, *selected) != nullptr)
                 channelPanelTrack = selected->id;
+    // The keyboard plays the selected instrument track (while none is armed):
+    // the one in the window last focused.
+    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) timeline.setLiveTrack(scopeRef(), channelPanelTrack);
     const float channelPanelReserve = channelPanelTrack.empty() ? 0.0f : channelPanelHeight();
     const ImVec2 timelineAreaMin = ImGui::GetCursorScreenPos();
     const ImVec2 timelineAreaMax(timelineAreaMin.x + availableWidth,
@@ -5234,9 +5254,37 @@ void ofxOceanodeTimelineController::draw() {
         auto overPadButtons = [&](float x1, float x2, float y) {
             return ImGui::IsMouseHoveringRect(ImVec2(x1, y), ImVec2(x2, y + ImGui::GetFontSize()));
         };
+        // An instrument track's record arm (a keyboard plays and records it):
+        // on the second row under M, else on the first, before the meter.
+        const bool armable = !track.isMarkerTrack && !track.isFolder && !track.noteGroups.empty();
+        const float armSize = ImGui::GetFontSize();
+        const ImVec2 armAt = pad.hasSecondRow ? ImVec2(pad.muteX, pad.secondY)
+                                              : ImVec2(pad.muteX - 12.0f - armSize, pad.y);
+        const bool overArm = armable && ImGui::IsMouseHoveringRect(armAt, ImVec2(armAt.x + armSize, armAt.y + armSize));
         const bool overPadControl = overPadSwatch(pad) || overPadButtons(settingsX, leftGroupRight, pad.y) ||
-            overPadButtons(pad.muteX, pad.right, pad.y) ||
+            overPadButtons(pad.muteX, pad.right, pad.y) || overArm ||
             (keyButtons && overPadButtons(globalKeysX, globalKeysX + globalKeysWidth, keysY));
+        if(armable) {
+            const auto shownRef = scopeRef();
+            const bool armed = timeline.isTrackArmed(shownRef, track.id);
+            const bool takingNotes = timeline.isRecording() && armed;
+            const ImVec2 centre(armAt.x + armSize * 0.5f, armAt.y + armSize * 0.5f);
+            const float radius = armSize * 0.36f;
+            // Armed: red, pulsing while it records; else a grey ring.
+            ImU32 fill = IM_COL32(120, 30, 30, 255);
+            if(armed) {
+                const float pulse = takingNotes ? 0.65f + 0.35f * std::sin(static_cast<float>(ofGetElapsedTimef()) * 6.0f) : 1.0f;
+                fill = IM_COL32(static_cast<int>(230 * pulse), 50, 45, 255);
+            }
+            if(armed) dl->AddCircleFilled(centre, radius, fill);
+            dl->AddCircle(centre, radius, overArm ? IM_COL32(240, 240, 240, 255) : IM_COL32(150, 150, 150, 200), 0, 1.2f);
+            if(timeline.isLivePlaying(shownRef, track.id)) dl->AddCircleFilled(centre, radius * 0.35f, IM_COL32(255, 255, 255, 220));
+            if(overArm) {
+                ImGui::SetTooltip(armed ? "Armed: the keyboard plays this track, and Record (in the toolbar) records it into a piano roll clip.\nClick to disarm."
+                                        : "Arm for recording: the keyboard plays this track (several can be armed), and\nRecord in the toolbar records what you play into a piano roll clip.\nUnarmed, the keyboard plays the selected track.");
+                if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) timeline.setTrackArmed(shownRef, track.id, !armed);
+            }
+        }
         // The arrow's strip is the whole height of the pad.
         const bool editorArrowHovered = editorArrow &&
             hoverRect(ImVec2(headerMin.x + folderIndent, headerMin.y), ImVec2(headerMin.x + folderIndent + kPadArrowSlot, headerMax.y));

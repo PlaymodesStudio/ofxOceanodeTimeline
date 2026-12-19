@@ -10,6 +10,7 @@
 #include "ofxOceanodeTimelineAliases.h"
 #include "ofxOceanodeTimelineMetronome.h"
 #include "ofxOceanodeTimelineAudioGraph.h"
+#include "ofxOceanodeTimelineLiveInput.h"
 #include "Nodes/MacroMixerMixing.h"
 
 class ofxOceanodeTimelineManager {
@@ -981,6 +982,29 @@ public:
     // automation pointing at it. At the next update; each is one undo step
     // (timeline, canvas and strips together). Other tracks: as before.
     void requestDeleteChannelTrack(const TimelineRef& ref, const std::string& trackId);
+    // ---- Live input: a keyboard plays and records channel tracks ----
+    // A note played now, from any thread. With MIDI in the app, every input
+    // port of the root canvas pushes its notes here by itself.
+    void pushLiveNote(const ofxOceanodeTimelineLiveNote& note) { liveQueue->push(note); }
+    // The track the keyboard plays while no track is armed: the editor's
+    // selected channel track (an empty id: none).
+    void setLiveTrack(const TimelineRef& ref, const std::string& trackId);
+    // Record arm (not saved). Armed tracks play the keyboard (all of them,
+    // whatever is selected) and record it while Record is on and their
+    // timeline plays.
+    bool isTrackArmed(const TimelineRef& ref, const std::string& trackId) const;
+    void setTrackArmed(const TimelineRef& ref, const std::string& trackId, bool armed);
+    bool anyTrackArmed() const { return !armedTracks.empty(); }
+    // Record: armed tracks capture what is played while their timeline
+    // plays. Each take goes into the piano roll clip under the playhead where
+    // it began, or a new clip there, when Record goes off or the timeline
+    // stops: one undo step.
+    bool isRecording() const { return recording; }
+    void setRecording(bool on);
+    // The notes held now (for a "being played" light).
+    bool isLivePlaying(const TimelineRef& ref, const std::string& trackId) const;
+    // Plays, captures and commits takes. Called by the root update.
+    void serviceLiveInput();
     // A mixer strip a channel action added (present: there after it) or
     // took out, with its settings: kept with the action's undo step.
     struct StripOpRecord { std::string canvas, mixer; int index = -1; ofJson state; bool present = true; };
@@ -2130,6 +2154,38 @@ private:
     ofxOceanodeNodeMacro* wrapTrackGraph(const ofxOceanodeTimelineTrack& track, std::string& error);
     // The paths the last encapsulation moved (old -> new), as core told them.
     std::map<std::string, std::string> lastEncapsulatedPaths;
+    // Live input (serviceLiveInput). Tracks by key: canvas, timeline, id.
+    std::shared_ptr<ofxOceanodeTimelineLiveQueue> liveQueue = std::make_shared<ofxOceanodeTimelineLiveQueue>();
+    bool liveListening = false;
+    TimelineRef liveRef;
+    std::string liveTrackId;
+    std::set<std::string> armedTracks;
+    bool recording = false;
+    struct LiveTrack {
+        TimelineRef ref;
+        std::string trackId;
+        std::vector<int> slots;        // the note each voice plays (-1: free)
+        std::vector<uint64_t> ages;    // when each voice was taken (the oldest is stolen)
+        std::set<int> sustained;       // released while the pedal is down
+    };
+    std::map<std::string, LiveTrack> liveTracks;
+    std::map<int, std::vector<std::string>> liveHeld;   // a held note -> the tracks it sounds on
+    bool liveSustain = false;
+    uint64_t liveClock = 0;
+    struct Take {
+        TimelineRef ref;
+        std::string trackId;
+        double startBeat = 0.0;
+        std::map<int, std::pair<double, float>> open;   // pitch -> its start beat, velocity
+        std::vector<ofxOceanodeTimelinePianoNote> notes; // timeline beats
+    };
+    std::map<std::string, Take> takes;
+    static std::string liveKey(const TimelineRef& ref, const std::string& trackId) { return ref.canvas + "\x1f" + ref.timeline + "\x1f" + trackId; }
+    void liveNoteOn(LiveTrack& target, int pitch, float velocity);
+    void liveNoteOff(LiveTrack& target, int pitch);
+    void captureLive(const TimelineRef& ref, const std::string& trackId, int pitch, float velocity, bool on);
+    void commitTake(Take& take);
+    bool timelinePlaying(const TimelineRef& ref) const;
     // While retargetAllParameterPaths runs: the paths are nodes that moved.
     bool followChannelNodes = false;
     // `oldToNew` in every timeline whose automation uses one of them, each in

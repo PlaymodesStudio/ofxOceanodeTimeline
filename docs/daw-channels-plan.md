@@ -355,6 +355,28 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     As does: editing one copy and saving updates the others.
   - Test: `tests/macro_controls_regression.py`.
 
+- **Live input (phase 4's first part, 2026-12-19).** A MIDI keyboard plays
+  and records instrument tracks:
+  - With MIDI in the app, every input port of the root canvas feeds the
+    timeline's queue (`ofxOceanodeTimelineLiveInput.h`, a listener added with
+    core's `addNewMidiMessageListener`). Notes on and off, the sustain pedal
+    (CC 64) and all notes off (CC 120 / 123).
+  - Who plays: the armed tracks (the round button on an instrument track's
+    header, under M), else the selected instrument track of the timeline
+    window last focused. Notes go to the track's note inputs (its first note
+    group's pitch, gate and velocity), each on a free voice from the top (the
+    timeline's notes take them from the bottom), the oldest stolen when all
+    are held.
+  - Record (the toolbar's round button, beside play): while it is on and
+    their timeline plays, armed tracks capture what is played. A take ends
+    when Record goes off or the timeline stops, and goes into the piano roll
+    clip under where it began, or a new clip from that bar: one undo step.
+    Notes are placed in the clip's content as the roll shows it (a looping
+    clip: its first pass).
+  - Arm state is not saved. No count-in, quantise, overdub/replace choice or
+    loop takes yet.
+  - Test: `tests/live_input_regression.py`.
+
 ### Phase 2: a track behaves like a Reaper track (medium)
 
 - **Device panel** (below the timeline, Ableton/Bitwig style): the selected
