@@ -938,6 +938,44 @@ public:
     // channel track that played it plays the new one, and a track named
     // after the old instrument takes the new one's name.
     void requestReplaceNode(ofxOceanodeNodeModel& node, const std::string& model, const std::string& label);
+
+    // ---- Macro controls: a channel track's graph is a macro of its own ----
+    // The macro whose canvas `canvas` is; nullptr for the root (or none).
+    ofxOceanodeNodeMacro* macroAround(const ofxOceanodeContainer* canvas) const;
+    // The macro holding `track`'s graph (its synth and effects); nullptr when
+    // they sit loose in the Song macro beside its mixer (a track made before
+    // tracks had macros), or for an ordinary track.
+    ofxOceanodeNodeMacro* trackMacro(const ofxOceanodeTimelineTrack& track) const;
+    // A macro control: a router inside the track's macro that a hand sets
+    // (a number, a switch, a list; not the notes' pins, N Chan nor the audio),
+    // its pin on the macro, and what it drives inside (empty: nothing now,
+    // e.g. its effect was removed). In the macro's router order.
+    struct MacroControl {
+        ofxOceanodeAbstractParameter* pin = nullptr;
+        abstractRouter* router = nullptr;
+        std::vector<ofxOceanodeAbstractParameter*> drives;
+    };
+    std::vector<MacroControl> macroControls(ofxOceanodeNodeMacro& macro) const;
+    // Names a macro control can't take: what the channel code reads as the
+    // notes' pins, the channel count or the audio out.
+    static bool reservedControlName(const std::string& name);
+    // At the next update, as a channel is made. `parameter` of a node in
+    // `trackId`'s graph becomes a macro control: a router of its type in the
+    // track's macro, with its name, value and range, cabled to it; its
+    // automation moves to the new pin. A graph still loose in the Song is
+    // first wrapped into a macro of its own.
+    void requestMacroControl(const TimelineRef& ref, const std::string& trackId, ofxOceanodeAbstractParameter& parameter);
+    // A macro control (its pin) renamed (automation follows), or removed:
+    // what it drove keeps its value and takes its automation back.
+    void requestRenameMacroControl(ofxOceanodeAbstractParameter& pin, const std::string& name);
+    void requestRemoveMacroControl(ofxOceanodeAbstractParameter& pin);
+    // The track's macro saved to the Macro library as `name` (in
+    // Macros/AUDIO), with Oceanode's own macro saving: its routers become
+    // the saved macro's pins, and the track's macro then uses that library
+    // macro. A loose graph is wrapped first. overwrite: replace one there.
+    void requestSaveTrackMacro(const TimelineRef& ref, const std::string& trackId, const std::string& name, bool overwrite);
+    // Where requestSaveTrackMacro writes `name`.
+    static std::string trackMacroLibraryPath(const std::string& name);
     // Why the last ones failed, for the editor to show.
     bool consumeChannelError(std::string& error) {
         if(channelErrors.empty()) return false;
@@ -2061,6 +2099,26 @@ private:
     // (model: the effect's model to insert; for a move, the node it goes after)
     struct EffectEdit { std::string canvas, node, model; bool remove = false, move = false, replace = false; std::string label; };
     std::vector<EffectEdit> pendingEffectEdits;
+    // (path: the parameter's, or the control's pin's; text: a new name, or
+    // the name to save as)
+    struct MacroControlEdit {
+        enum class Kind { Add, Rename, Remove, Save } kind = Kind::Add;
+        TimelineRef ref;
+        std::string trackId, path, text;
+        bool overwrite = false;
+    };
+    std::vector<MacroControlEdit> pendingMacroControlEdits;
+    void serviceMacroControlEdits();
+    // A loose track graph wrapped into a macro of its own (core's
+    // encapsulation, which retargets the timeline's paths); nullptr with `error`.
+    ofxOceanodeNodeMacro* wrapTrackGraph(const ofxOceanodeTimelineTrack& track, std::string& error);
+    // The paths the last encapsulation moved (old -> new), as core told them.
+    std::map<std::string, std::string> lastEncapsulatedPaths;
+    // While retargetAllParameterPaths runs: the paths are nodes that moved.
+    bool followChannelNodes = false;
+    // `oldToNew` in every timeline whose automation uses one of them, each in
+    // its own timeline edit (closed and recorded by the editor).
+    void retargetEditedPaths(const std::map<std::string, std::string>& oldToNew);
     std::deque<std::string> channelErrors;
     mutable std::string failedLoadPath; // timeline.json that could not be read
     // Per-update cache of parameter lookups by path (see update()).

@@ -609,7 +609,11 @@ std::string relativeTo(const std::string& base, const std::string& path) {
 
 int ofxOceanodeTimelineManager::retargetAllParameterPaths(const std::map<std::string, std::string>& oldToNew) {
     int changed = 0;
+    // (Nodes moved, not parameters re-pointed: channel tracks follow their
+    // node. Their paths are the root's, absolute.)
+    followChannelNodes = true;
     for(auto& timeline : rootTimelines.timelines) changed += retargetParameterPaths(*timeline, oldToNew);
+    followChannelNodes = false;
     pruneMacroSequences();
     // A macro canvas's timelines hold paths relative to their macro.
     for(const auto& entry : macroSequences) {
@@ -792,6 +796,7 @@ ofJson ofxOceanodeTimelineManager::moveTracksIntoMacro(ofxOceanodeTimelineSequen
 
 ofJson ofxOceanodeTimelineManager::encapsulateParameters(ofxOceanodeContainer& canvas, ofxOceanodeContainer& macroContainer,
                                                          const std::map<std::string, std::string>& oldToNew, bool moveIntoMacro) {
+    lastEncapsulatedPaths = oldToNew;
     retargetAllParameterPaths(oldToNew);
     if(!moveIntoMacro) return ofJson();
     // From every timeline of the canvas, into the macro's first timeline
@@ -1740,6 +1745,7 @@ void ofxOceanodeTimelineManager::requestChannel(const TimelineRef& ref, const st
 }
 
 void ofxOceanodeTimelineManager::serviceChannelRequests() {
+    serviceMacroControlEdits();
     if(pendingChannels.empty() && pendingStripLooks.empty() && pendingEffectEdits.empty() &&
        pendingWaveChannels.empty() && pendingChannelWidth == 0) return;
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
@@ -1952,4 +1958,383 @@ void ofxOceanodeTimelineManager::syncChannelStrip(const ofxOceanodeTimelineTrack
             return;
         }
     pendingStripLooks.push_back({track.channelCanvas, track.channelSource, track.name, track.color});
+}
+
+// ---- Macro controls (docs/daw-channels-plan.md, "Macro controls") ----
+
+namespace {
+// The kinds of value a macro control takes: what the track graph's pads turn.
+bool controlType(const std::string& type) {
+    return type == typeid(float).name() || type == typeid(int).name() || type == typeid(bool).name() ||
+           type == typeid(std::vector<float>).name() || type == typeid(std::vector<int>).name();
+}
+// Letters only, lower case: "Pitch[]" and "N Chan" read as "pitch", "nchan".
+std::string letters(const std::string& name) {
+    std::string out;
+    for(char c : name) if(std::isalpha(static_cast<unsigned char>(c))) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+ofxOceanodeAbstractParameter* routerValueOf(abstractRouter& router) {
+    auto& group = router.getParameterGroup();
+    for(const char* name : {"Value", "Val"})
+        if(group.contains(name)) return dynamic_cast<ofxOceanodeAbstractParameter*>(&group.get(name));
+    return nullptr;
+}
+ofxOceanodeAbstractParameter* pinOf(ofxOceanodeNodeMacro& macro, const std::string& name) {
+    for(auto& entry : macro.getParameterGroup())
+        if(entry->getName() == name)
+            if(auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(entry.get())) return parameter;
+    return nullptr;
+}
+// `router` takes `parameter`'s range, then its value (a value set first would
+// be clamped to the router's default 0..1).
+void copyIntoRouter(abstractRouter& target, ofxOceanodeAbstractParameter& parameter) {
+    const std::string type = parameter.valueType();
+    auto copy = [&](auto* typed, auto& source) {
+        if(typed == nullptr) return;
+        typed->getMin().set(source.getMin());
+        typed->getMax().set(source.getMax());
+        typed->getValue().set(source.get());
+    };
+    if(type == typeid(float).name()) copy(dynamic_cast<::router<float>*>(&target), parameter.cast<float>().getParameter());
+    else if(type == typeid(std::vector<float>).name())
+        copy(dynamic_cast<::router<std::vector<float>>*>(&target), parameter.cast<std::vector<float>>().getParameter());
+    else if(type == typeid(std::vector<int>).name())
+        copy(dynamic_cast<::router<std::vector<int>>*>(&target), parameter.cast<std::vector<int>>().getParameter());
+    else if(type == typeid(bool).name()) {
+        if(auto* typed = dynamic_cast<::router<bool>*>(&target)) typed->getValue().set(parameter.cast<bool>().getParameter().get());
+    } else if(type == typeid(int).name()) {
+        auto& source = parameter.cast<int>().getParameter();
+        if(auto* list = dynamic_cast<::routerDropdown*>(&target)) list->getValue().set(source.get());
+        else copy(dynamic_cast<::router<int>*>(&target), source);
+    }
+}
+}
+
+bool ofxOceanodeTimelineManager::reservedControlName(const std::string& name) {
+    static const std::set<std::string> reserved = {
+        "pitch", "pitches", "pitchin", "note", "notes", "midinote", "gate", "gates", "gatein",
+        "velocity", "velocities", "vel", "velocityin", "nchan", "nch", "channels", "numchannels", "out", "in"};
+    const std::string plain = letters(name);
+    return plain.empty() || reserved.count(plain) > 0;
+}
+
+std::string ofxOceanodeTimelineManager::trackMacroLibraryPath(const std::string& name) {
+    std::string folder = ofTrim(name);
+    ofStringReplace(folder, " ", "_");
+    return ofToDataPath("Macros/AUDIO/" + folder, true);
+}
+
+ofxOceanodeNodeMacro* ofxOceanodeTimelineManager::macroAround(const ofxOceanodeContainer* canvas) const {
+    if(canvas == nullptr || container == nullptr || canvas == container) return nullptr;
+    // A macro's canvas id is its parent's, " / ", then its own: look only there.
+    const std::string id = canvas->getCanvasID();
+    const auto cut = id.rfind(" / ");
+    ofxOceanodeContainer* parent = cut == std::string::npos ? container : container->getContainerForCanvasID(id.substr(0, cut));
+    if(parent != nullptr)
+        for(auto* node : parent->getAllModules())
+            if(auto* macro = dynamic_cast<ofxOceanodeNodeMacro*>(&node->getNodeModel()))
+                if(macro->getContainer().get() == canvas) return macro;
+    // (A canvas id that doesn't follow the rule: search the whole patch.)
+    return owningMacro(*container, *canvas);
+}
+
+ofxOceanodeNodeMacro* ofxOceanodeTimelineManager::trackMacro(const ofxOceanodeTimelineTrack& track) const {
+    auto* source = channelNode(track);
+    auto* host = source == nullptr ? nullptr : source->getHostContainer();
+    if(host == nullptr || host == container) return nullptr;
+    // Beside its mixer: loose in the Song.
+    if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
+        if(auto* mixer = provider->channelMixer(*source); mixer != nullptr && mixer->getHostContainer() == host) return nullptr;
+    // A canvas other channels play from too is shared (the Song), not the track's.
+    for(const auto& entry : allTimelineSequences())
+        for(const auto& other : entry.second->tracks) {
+            if(!other.isChannelTrack() || (other.channelCanvas == track.channelCanvas && other.channelSource == track.channelSource)) continue;
+            if(auto* node = channelNode(other); node != nullptr && node->getHostContainer() == host) return nullptr;
+        }
+    return macroAround(host);
+}
+
+std::vector<ofxOceanodeTimelineManager::MacroControl> ofxOceanodeTimelineManager::macroControls(ofxOceanodeNodeMacro& macro) const {
+    std::vector<MacroControl> controls;
+    auto inside = macro.getContainer();
+    if(inside == nullptr) return controls;
+    std::map<std::string, MacroControl> byName;
+    for(auto* node : inside->getAllModules()) {
+        auto* router = dynamic_cast<abstractRouter*>(&node->getNodeModel());
+        auto* value = router == nullptr ? nullptr : routerValueOf(*router);
+        if(value == nullptr || !controlType(value->valueType())) continue;
+        const std::string name = router->getNameParam().get();
+        // Fed from inside: an output, not a control.
+        if(value->hasInConnection() || reservedControlName(name)) continue;
+        MacroControl control;
+        control.router = router;
+        control.pin = pinOf(macro, name);
+        if(control.pin == nullptr) continue;
+        for(auto* cable : value->getOutConnections()) control.drives.push_back(&cable->getSinkParameter());
+        byName[name] = control;
+    }
+    // In the macro's router order, then any it doesn't list.
+    for(const auto& name : macro.getRouterSortOrder()) {
+        const auto found = byName.find(name);
+        if(found == byName.end()) continue;
+        controls.push_back(found->second);
+        byName.erase(found);
+    }
+    for(auto& entry : byName) controls.push_back(entry.second);
+    return controls;
+}
+
+void ofxOceanodeTimelineManager::requestMacroControl(const TimelineRef& ref, const std::string& trackId,
+                                                     ofxOceanodeAbstractParameter& parameter) {
+    if(container == nullptr) return;
+    MacroControlEdit edit;
+    edit.kind = MacroControlEdit::Kind::Add;
+    edit.ref = normalizedRef(ref);
+    edit.trackId = trackId;
+    edit.path = container->getTimelineParameterPath(parameter);
+    pendingMacroControlEdits.push_back(std::move(edit));
+}
+
+void ofxOceanodeTimelineManager::requestRenameMacroControl(ofxOceanodeAbstractParameter& pin, const std::string& name) {
+    if(container == nullptr) return;
+    MacroControlEdit edit;
+    edit.kind = MacroControlEdit::Kind::Rename;
+    edit.path = container->getTimelineParameterPath(pin);
+    edit.text = ofTrim(name);
+    pendingMacroControlEdits.push_back(std::move(edit));
+}
+
+void ofxOceanodeTimelineManager::requestRemoveMacroControl(ofxOceanodeAbstractParameter& pin) {
+    if(container == nullptr) return;
+    MacroControlEdit edit;
+    edit.kind = MacroControlEdit::Kind::Remove;
+    edit.path = container->getTimelineParameterPath(pin);
+    pendingMacroControlEdits.push_back(std::move(edit));
+}
+
+void ofxOceanodeTimelineManager::requestSaveTrackMacro(const TimelineRef& ref, const std::string& trackId,
+                                                       const std::string& name, bool overwrite) {
+    MacroControlEdit edit;
+    edit.kind = MacroControlEdit::Kind::Save;
+    edit.ref = normalizedRef(ref);
+    edit.trackId = trackId;
+    edit.text = ofTrim(name);
+    edit.overwrite = overwrite;
+    pendingMacroControlEdits.push_back(std::move(edit));
+}
+
+void ofxOceanodeTimelineManager::retargetEditedPaths(const std::map<std::string, std::string>& oldToNew) {
+    if(oldToNew.empty()) return;
+    for(auto& [ref, sequence] : allTimelineSequences()) {
+        bool touches = false;
+        for(const auto& track : sequence->tracks) {
+            for(const auto& binding : track.bindings) if(oldToNew.count(binding.parameterPath) > 0) touches = true;
+            for(const auto& clip : track.clips) for(const auto& keyframe : clip.globalKeyframes) {
+                if(!keyframe.values) continue;
+                for(const auto& entry : *keyframe.values) if(oldToNew.count(entry.first) > 0) touches = true;
+            }
+        }
+        if(!touches) continue;
+        beginTimelineEdit(*sequence);   // (closed and recorded by the editor, with the click)
+        retargetParameterPaths(*sequence, oldToNew);
+    }
+}
+
+ofxOceanodeNodeMacro* ofxOceanodeTimelineManager::wrapTrackGraph(const ofxOceanodeTimelineTrack& track, std::string& error) {
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    auto* source = channelNode(track);
+    auto* host = source == nullptr ? nullptr : source->getHostContainer();
+    auto* mixer = source == nullptr || provider == nullptr ? nullptr : provider->channelMixer(*source);
+    if(host == nullptr || mixer == nullptr || mixer->getHostContainer() != host) {
+        error = "\"" + track.name + "\": its graph is not in a macro of its own and its sound reaches no mixer beside it. "
+                "Make its macro on the canvas (select its nodes, Encapsulate).";
+        return nullptr;
+    }
+    std::vector<ofxOceanodeNode*> nodes;
+    const auto& byName = host->getParameterGroupNodesMap();
+    for(auto* model : provider->channelChain(*source)) {
+        if(model == nullptr || model->getHostContainer() != host) continue;
+        const auto found = byName.find(model->getParameterGroup().getEscapedName());
+        if(found != byName.end() && found->second != nullptr) nodes.push_back(found->second);
+    }
+    if(nodes.empty()) {
+        error = "\"" + track.name + "\": nothing of its graph to put in a macro.";
+        return nullptr;
+    }
+    lastEncapsulatedPaths.clear();
+    auto* made = host->encapsulateNodes(nodes, track.name, false);
+    auto* macro = made == nullptr ? nullptr : dynamic_cast<ofxOceanodeNodeMacro*>(&made->getNodeModel());
+    if(macro == nullptr) error = "\"" + track.name + "\": its graph could not be put in a macro.";
+    return macro;
+}
+
+void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
+    if(pendingMacroControlEdits.empty() || container == nullptr) return;
+    auto edits = std::move(pendingMacroControlEdits);
+    pendingMacroControlEdits.clear();
+    auto fail = [&](const std::string& why) {
+        ofLogWarning("ofxOceanodeTimeline") << "Macro control: " << why;
+        channelErrors.push_back(why);
+    };
+    for(auto& edit : edits) {
+        using Kind = MacroControlEdit::Kind;
+        if(edit.kind == Kind::Add || edit.kind == Kind::Save) {
+            auto* sequence = timelineFor(edit.ref);
+            const auto* track = sequence == nullptr ? nullptr : getTrack(*sequence, edit.trackId);
+            if(track == nullptr || !track->isChannelTrack() || channelNode(*track) == nullptr) {
+                fail("That track is gone, or doesn't play a graph of its own.");
+                continue;
+            }
+            const std::string trackName = track->name;
+            auto* parameter = edit.kind == Kind::Add ? container->findTimelineParameter(edit.path) : nullptr;
+            if(edit.kind == Kind::Add) {
+                if(parameter == nullptr || parameter->getNodeModel() == nullptr) { fail("That parameter is gone."); continue; }
+                if(!controlType(parameter->valueType())) { fail("\"" + parameter->getName() + "\" can't be a macro control."); continue; }
+                if(parameter->hasInConnection()) {
+                    fail("\"" + parameter->getName() + "\" is already set by a cable.");
+                    continue;
+                }
+            }
+            // Its macro; a graph still loose in the Song gets one first.
+            auto* macro = trackMacro(*track);
+            if(macro == nullptr) {
+                std::string error;
+                macro = wrapTrackGraph(*track, error);
+                if(macro == nullptr) { fail(error); continue; }
+                if(edit.kind == Kind::Add) {
+                    const auto moved = lastEncapsulatedPaths.find(edit.path);
+                    parameter = moved == lastEncapsulatedPaths.end() ? nullptr : container->findTimelineParameter(moved->second);
+                    if(parameter == nullptr) { fail("\"" + trackName + "\": its graph went into a macro, but the parameter was lost."); continue; }
+                }
+            }
+            auto graph = macro->getContainer();
+            if(graph == nullptr) { fail("\"" + trackName + "\" has no macro canvas."); continue; }
+
+            if(edit.kind == Kind::Save) {
+                if(edit.text.empty()) { fail("Enter a name to save the track as."); continue; }
+                const std::string path = trackMacroLibraryPath(edit.text);
+                if(!edit.overwrite && ofDirectory::doesDirectoryExist(path)) {
+                    fail("\"" + edit.text + "\" is already in the Macro library: choose another name.");
+                    continue;
+                }
+                if(!macro->saveGlobalDefinitionAs(path)) fail("\"" + trackName + "\" could not be saved as \"" + edit.text + "\".");
+                continue;
+            }
+
+            if(parameter->getNodeModel()->getHostContainer() != graph.get()) {
+                fail("\"" + parameter->getName() + "\" is not in this track's macro.");
+                continue;
+            }
+            // Its router: a list keeps its labels through a Dropdown router.
+            const bool list = parameter->valueType() == typeid(int).name() && !parameter->getDropdownOptions().empty();
+            const std::string routerModel = list ? std::string("Router Dropdown")
+                                                 : "Router " + container->getTypesRegistry()->getTypeNameFromTypeDescription(parameter->valueType());
+            // Its name: the parameter's, or with its node's in front when that is
+            // taken or means something else here ("Filter Cutoff").
+            auto taken = [&](const std::string& name) {
+                if(reservedControlName(name) || pinOf(*macro, name) != nullptr) return true;
+                for(auto* node : graph->getAllModules())
+                    if(auto* router = dynamic_cast<abstractRouter*>(&node->getNodeModel()))
+                        if(router->getNameParam().get() == name) return true;
+                return false;
+            };
+            std::string name = parameter->getName();
+            if(taken(name)) {
+                // (Its type, as the pads show it: "Analog", not "SC Analog* 2".)
+                std::string node = parameter->getNodeModel()->nodeName();
+                if(node.rfind("SC ", 0) == 0) node = node.substr(3);
+                if(!node.empty() && node.back() == '*') node.pop_back();
+                name = node + " " + parameter->getName();
+            }
+            for(int n = 2; taken(name); ++n) name = parameter->getName() + " " + std::to_string(n);
+
+            graph->beginCanvasEdit();
+            auto* routerNode = graph->createNodeFromName(routerModel);
+            auto* router = routerNode == nullptr ? nullptr : dynamic_cast<abstractRouter*>(&routerNode->getNodeModel());
+            auto* value = router == nullptr ? nullptr : routerValueOf(*router);
+            if(value == nullptr) {
+                if(routerNode != nullptr) routerNode->deleteSelf();
+                graph->endCanvasEdit();
+                fail("No \"" + routerModel + "\" in this app.");
+                continue;
+            }
+            // In a column left of the graph, under the routers already there.
+            float left = 0.0f, below = 330.0f;
+            bool anyNode = false;
+            for(auto* node : graph->getAllModules())
+                if(dynamic_cast<abstractRouter*>(&node->getNodeModel()) == nullptr) {
+                    left = anyNode ? std::min(left, node->getNodeGui().getPosition().x) : node->getNodeGui().getPosition().x;
+                    anyNode = true;
+                }
+            for(auto* node : graph->getAllModules())
+                if(node != routerNode && dynamic_cast<abstractRouter*>(&node->getNodeModel()) != nullptr &&
+                   node->getNodeGui().getPosition().x < left - 100.0f)
+                    below = std::max(below, node->getNodeGui().getPosition().y + 70.0f);
+            routerNode->getNodeGui().setPosition(glm::vec2(left - 260.0f, below));
+            router->getNameParam().set(name);
+            copyIntoRouter(*router, *parameter);
+            const bool cabled = graph->createConnection(*value, *parameter) != nullptr;
+            if(!cabled) routerNode->deleteSelf();
+            graph->endCanvasEdit();
+            auto* pin = cabled ? pinOf(*macro, router->getNameParam().get()) : nullptr;
+            if(pin == nullptr) { fail("\"" + parameter->getName() + "\" could not be cabled to a macro control."); continue; }
+            // Its automation moves to the control (from where it is now: inside
+            // the macro, when the graph was just wrapped).
+            retargetEditedPaths({{container->getTimelineParameterPath(*parameter), container->getTimelineParameterPath(*pin)}});
+            continue;
+        }
+
+        // Rename or remove: by its pin.
+        auto* pin = container->findTimelineParameter(edit.path);
+        auto* macro = pin == nullptr ? nullptr : dynamic_cast<ofxOceanodeNodeMacro*>(pin->getNodeModel());
+        MacroControl control;
+        if(macro != nullptr)
+            for(const auto& candidate : macroControls(*macro)) if(candidate.pin == pin) control = candidate;
+        if(control.router == nullptr) { fail("That macro control is gone."); continue; }
+        if(edit.kind == Kind::Rename) {
+            if(edit.text == pin->getName()) continue;
+            bool clash = reservedControlName(edit.text) || pinOf(*macro, edit.text) != nullptr;
+            if(auto inside = macro->getContainer())
+                for(auto* node : inside->getAllModules())
+                    if(auto* router = dynamic_cast<abstractRouter*>(&node->getNodeModel()))
+                        if(router->getNameParam().get() == edit.text) clash = true;
+            if(clash) { fail("\"" + edit.text + "\" is taken, or names the notes, the channels or the audio."); continue; }
+            control.router->getNameParam().set(edit.text);
+            if(auto* renamed = pinOf(*macro, control.router->getNameParam().get()))
+                retargetEditedPaths({{edit.path, container->getTimelineParameterPath(*renamed)}});
+            continue;
+        }
+        // Remove: what it drove keeps its value, and its automation when it
+        // drove one parameter.
+        std::map<std::string, std::string> back;
+        if(control.drives.size() == 1) back[edit.path] = container->getTimelineParameterPath(*control.drives.front());
+        auto inside = macro->getContainer();
+        ofxOceanodeNode* routerNode = nullptr;
+        if(inside != nullptr)
+            for(auto* node : inside->getAllModules()) if(&node->getNodeModel() == control.router) routerNode = node;
+        if(routerNode == nullptr) { fail("That macro control is gone."); continue; }
+        // (A cable taken away gives its sink back the value it had before the
+        // cable: each keeps the one it has now instead.)
+        std::vector<std::function<void()>> keep;
+        for(auto* driven : control.drives) {
+            const std::string type = driven->valueType();
+            if(type == typeid(float).name()) {
+                auto& p = driven->cast<float>().getParameter(); const auto v = p.get(); keep.push_back([&p, v] { p.set(v); });
+            } else if(type == typeid(int).name()) {
+                auto& p = driven->cast<int>().getParameter(); const auto v = p.get(); keep.push_back([&p, v] { p.set(v); });
+            } else if(type == typeid(bool).name()) {
+                auto& p = driven->cast<bool>().getParameter(); const auto v = p.get(); keep.push_back([&p, v] { p.set(v); });
+            } else if(type == typeid(std::vector<float>).name()) {
+                auto& p = driven->cast<std::vector<float>>().getParameter(); const auto v = p.get(); keep.push_back([&p, v] { p.set(v); });
+            } else if(type == typeid(std::vector<int>).name()) {
+                auto& p = driven->cast<std::vector<int>>().getParameter(); const auto v = p.get(); keep.push_back([&p, v] { p.set(v); });
+            }
+        }
+        inside->beginCanvasEdit();
+        routerNode->deleteSelf();
+        inside->endCanvasEdit();
+        for(auto& restore : keep) restore();
+        retargetEditedPaths(back);
+    }
 }

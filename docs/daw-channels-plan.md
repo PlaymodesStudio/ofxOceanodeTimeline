@@ -310,6 +310,33 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
   - **Track meter.** Instrument tracks have a small VU meter left of M. It
     reads their Mixer Pro strip (`stripLevel`, which keeps the strip's
     meters read while asked).
+  - **Track macros (decided 2026-12-19).** A track's graph is a macro from
+    its creation (the provider builds it in one). Tracks made before that,
+    whose synth and effects sit loose in the Song beside the mixer, are
+    wrapped into a macro the first time they need one (a macro control, or
+    saving the graph): core's `encapsulateNodes`, which retargets the
+    timeline's paths. Channel tracks now follow their node through any
+    such move (`retargetAllParameterPaths`, and its canvas undo/redo).
+  - **Macro controls.** Right-click a knob on a pad > "Add to macro
+    controls": a router of its type (`Router Dropdown` for a list) in the
+    track's macro, named after the parameter (with its node's type in front
+    when the name is taken or means notes, channels or audio), with its range
+    and value, cabled to it. Automation of the parameter moves to the new
+    pin. The **Macro pad**, first in the Track graph, shows the macro's
+    controls as knobs; right-click one for Rename (automation follows) and
+    Remove (what it drove keeps its value and takes its automation back).
+    A control is read from the saved patch: a router inside the macro that a
+    hand sets (a number, switch or list, not fed from inside, not named as
+    notes, N Chan or audio). A control whose node was removed or replaced
+    stays, driving nothing, until it is removed.
+  - **Save track graph as macro** (the Macro pad's title menu, or the
+    Track graph's empty space): a name prompt, then core's
+    `saveGlobalDefinitionAs` into `Macros/AUDIO/<name>`. The routers become
+    the saved macro's pins, so + Track > Instrument > Macros lists it (when it
+    has Pitch and Gate pins: a kit's graph is saved, but not listed). The
+    track's macro then uses that library macro, as any macro saved with Save
+    As does: editing one copy and saving updates the others.
+  - Test: `tests/macro_controls_regression.py`.
 
 ### Phase 2: a track behaves like a Reaper track (medium)
 

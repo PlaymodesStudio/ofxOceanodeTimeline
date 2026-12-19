@@ -38,6 +38,7 @@ class ofxOceanodeContainer;
 class ofxOceanodeNode;
 class ofxOceanodeNodeModel;
 class ofxOceanodeNodeMacro;
+class abstractRouter;
 class MacroMixerRuntime;
 namespace MacroMixerGui { struct Action; struct State; }
 struct ofxOceanodeTimelineInstrument;

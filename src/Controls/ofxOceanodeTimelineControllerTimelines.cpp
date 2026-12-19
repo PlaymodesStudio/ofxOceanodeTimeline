@@ -1651,8 +1651,12 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
     auto* extension = container->getAutomationExtension();
     auto& io = ImGui::GetIO();
 
-    // One control of a pad, in a column-wide cell.
-    auto control = [&](ofxOceanodeAbstractParameter& parameter) {
+    const auto shownRef = scopeRef();
+    const std::string trackId = track->id;
+    const bool channel = track->isChannelTrack();
+    // One control of a pad, in a column-wide cell. macroControl: a pin of the
+    // track's macro (the Macro pad), renamed and removed from its menu.
+    auto control = [&](ofxOceanodeAbstractParameter& parameter, bool macroControl) {
         const std::string name = parameter.getName();
         const std::string type = parameter.valueType();
         const bool driven = bound.count(&parameter) > 0 || parameter.hasInConnection();
@@ -1756,9 +1760,39 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
                 ImGui::EndPopup();
             }
         }
-        // The parameter's own menu (Add to Timeline, ...), as on the canvas.
-        if(extension != nullptr && ImGui::BeginPopupContextItem("##parameterMenu")) {
-            extension->drawParameterMenu(parameter);
+        // The parameter's own menu (Add to Timeline, ...), as on the canvas;
+        // above it, the macro control's own items.
+        if(ImGui::BeginPopupContextItem("##parameterMenu")) {
+            if(macroControl) {
+                if(ImGui::BeginMenu("Rename")) {
+                    if(ImGui::IsWindowAppearing()) {
+                        std::snprintf(macroControlName, sizeof(macroControlName), "%s", name.c_str());
+                        ImGui::SetKeyboardFocusHere();
+                    }
+                    ImGui::SetNextItemWidth(160.0f * scale);
+                    if(ImGui::InputText("##macroControlName", macroControlName, sizeof(macroControlName),
+                                        ImGuiInputTextFlags_EnterReturnsTrue)) {
+                        timeline.requestRenameMacroControl(parameter, macroControlName);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::TextDisabled("Enter to rename; its automation follows.");
+                    ImGui::EndMenu();
+                }
+                if(ImGui::MenuItem("Remove")) timeline.requestRemoveMacroControl(parameter);
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("What it drives keeps its value and takes its automation back.");
+                ImGui::Separator();
+            } else if(channel) {
+                const bool cabled = parameter.hasInConnection();
+                ImGui::BeginDisabled(cabled);
+                if(ImGui::MenuItem("Add to macro controls")) timeline.requestMacroControl(shownRef, trackId, parameter);
+                ImGui::EndDisabled();
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip(cabled ? "A cable sets it already."
+                                             : "A knob on the track's Macro pad (a router in its macro) drives it; its automation moves there.");
+                ImGui::Separator();
+            }
+            if(extension != nullptr) extension->drawParameterMenu(parameter);
             ImGui::EndPopup();
         }
         ImGui::PopID();
@@ -1857,7 +1891,7 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             for(size_t i = 0; i < controls.size(); ++i) {
                 ImGui::SetCursorScreenPos(ImVec2(base.x + static_cast<float>(i / 2) * columnWidth,
                                                  base.y + static_cast<float>(i % 2) * rowHeight));
-                control(*controls[i]);
+                control(*controls[i], false);
             }
         }
         ImGui::EndChild();
@@ -1902,6 +1936,61 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
         ImGui::SetCursorPosY(y);
     };
     const float top = ImGui::GetCursorPosY();
+    // The Macro pad, first: the track macro's controls (routers), and its menu.
+    if(channel) {
+        auto* macro = timeline.trackMacro(*track);
+        const auto controls = macro != nullptr ? timeline.macroControls(*macro) : std::vector<ofxOceanodeTimelineManager::MacroControl>{};
+        const int columns = static_cast<int>((controls.size() + 1) / 2);
+        const float width = std::max(150.0f * scale, columns * columnWidth + 14.0f * scale);
+        ImGui::SetCursorPosY(top);
+        ImGui::PushID("##macroPad");
+        ImGui::BeginChild("##pad", ImVec2(width, padHeight), true, ImGuiWindowFlags_NoScrollbar);
+        const ImVec2 barMin = ImGui::GetWindowPos();
+        const ImVec2 barMax(barMin.x + width, barMin.y + ImGui::GetStyle().WindowPadding.y + ImGui::GetFrameHeight() + 1.0f * scale);
+        {
+            ImVec4 wash = ImGui::ColorConvertU32ToFloat4(accent);
+            wash.w = 0.45f;
+            ImGui::GetWindowDrawList()->AddRectFilled(barMin, barMax, ImGui::ColorConvertFloat4ToU32(wash),
+                                                      ImGui::GetStyle().ChildRounding, ImDrawFlags_RoundCornersTop);
+        }
+        if(ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+           ImGui::IsMouseHoveringRect(barMin, barMax) && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+            ImGui::OpenPopup("##macroPadMenu");
+        if(ImGui::BeginPopup("##macroPadMenu")) {
+            if(ImGui::MenuItem("Save track graph as macro...")) openSaveTrackMacro = true;
+            if(ImGui::IsItemHovered())
+                ImGui::SetTooltip("Into the Macro library (Macros/AUDIO): its macro controls become the saved macro's inputs. "
+                                  "+ Track > Instrument > Macros makes it again.");
+            if(macro != nullptr && ImGui::MenuItem("Show macro in canvas"))
+                if(auto* outer = macro->getHostContainer()) {
+                    const auto& byName = outer->getParameterGroupNodesMap();
+                    const auto found = byName.find(macro->getParameterGroup().getEscapedName());
+                    if(found != byName.end() && found->second != nullptr) outer->showNodeInCanvas(*found->second);
+                }
+            ImGui::EndPopup();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y - 1.0f * scale));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Macro");
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("The track's macro controls. Right-click a knob on another pad: Add to macro controls. "
+                              "Right-click this title to save the track's graph as a macro.");
+        if(controls.empty()) {
+            ImGui::TextDisabled("No controls yet:\nright-click a knob,\nAdd to macro controls.");
+        } else {
+            const ImVec2 base(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + 2.0f * scale);
+            for(size_t i = 0; i < controls.size(); ++i) {
+                ImGui::SetCursorScreenPos(ImVec2(base.x + static_cast<float>(i / 2) * columnWidth,
+                                                 base.y + static_cast<float>(i % 2) * rowHeight));
+                control(*controls[i].pin, true);
+                if(controls[i].drives.empty() && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s drives nothing now (its node was removed or replaced).", controls[i].pin->getName().c_str());
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopID();
+        ImGui::SameLine(0.0f, 6.0f * scale);
+    }
     // The node the roll plays, when it is not the synth (a Piano Roll node
     // the notes go through first): its pad leads.
     ofxOceanodeNodeModel* played = nullptr;
@@ -1971,6 +2060,33 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             }
         }
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Selects this track's nodes (its notes, synth, effects and mixer) and centres the canvas on them");
+        if(channel && ImGui::MenuItem("Save track graph as macro...")) openSaveTrackMacro = true;
+        ImGui::EndPopup();
+    }
+    if(std::exchange(openSaveTrackMacro, false)) {
+        std::snprintf(trackMacroName, sizeof(trackMacroName), "%s", track->name.c_str());
+        trackMacroOverwrite = false;
+        ImGui::OpenPopup("##saveTrackMacro");
+    }
+    if(ImGui::BeginPopup("##saveTrackMacro")) {
+        ImGui::TextUnformatted("Save track graph as macro");
+        ImGui::TextDisabled("Into the Macro library, Macros/AUDIO. Its macro controls\n"
+                            "become the macro's inputs; the track then uses it.");
+        if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(240.0f * scale);
+        const bool enter = ImGui::InputText("##trackMacroName", trackMacroName, sizeof(trackMacroName),
+                                            ImGuiInputTextFlags_EnterReturnsTrue);
+        const std::string wanted = ofTrim(std::string(trackMacroName));
+        const bool exists = !wanted.empty() && ofDirectory::doesDirectoryExist(ofxOceanodeTimelineManager::trackMacroLibraryPath(wanted));
+        if(exists) ImGui::Checkbox("Replace the one with this name", &trackMacroOverwrite);
+        ImGui::BeginDisabled(wanted.empty() || (exists && !trackMacroOverwrite));
+        if(ImGui::Button("Save") || (enter && !wanted.empty() && (!exists || trackMacroOverwrite))) {
+            timeline.requestSaveTrackMacro(shownRef, trackId, wanted, exists && trackMacroOverwrite);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::EndChild();

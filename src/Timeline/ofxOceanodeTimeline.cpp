@@ -2554,6 +2554,34 @@ int ofxOceanodeTimelineManager::retargetParameterPaths(ofxOceanodeTimelineSequen
             break;
         }
     }
+    // Channel tracks follow their node when it moves (encapsulated into a
+    // macro, by hand or as a track's graph is wrapped, and back by undo):
+    // any of its parameters' paths says where it went. Only for moves of
+    // nodes (retargetAllParameterPaths), not a parameter's automation
+    // re-pointed elsewhere.
+    for(auto& track : sequence.tracks) {
+        if(!followChannelNodes || !track.isChannelTrack()) continue;
+        // (A parameter path names its canvas unless it is the root's, as
+        // ofxOceanodeContainer::getTimelineParameterPath writes it.)
+        const std::string& canvasId = track.channelCanvas;
+        const bool root = canvasId.empty() || canvasId == "Canvas" || canvasId == "0" ||
+                          (container != nullptr && canvasId == container->getCanvasID());
+        const std::string prefix = (root ? std::string() : canvasId + "::") + track.channelSource + "/";
+        const auto found = oldToNew.lower_bound(prefix);
+        if(found == oldToNew.end() || found->first.compare(0, prefix.size(), prefix) != 0 || found->second.empty()) continue;
+        const std::string& moved = found->second;
+        const auto cut = moved.find("::");
+        const std::string local = cut == std::string::npos ? moved : moved.substr(cut + 2);
+        const auto slash = local.find('/');
+        if(slash == std::string::npos) continue;
+        const std::string canvas = cut == std::string::npos ? (container != nullptr ? container->getCanvasID() : track.channelCanvas)
+                                                            : moved.substr(0, cut);
+        const std::string source = local.substr(0, slash);
+        if(canvas == track.channelCanvas && source == track.channelSource) continue;
+        track.channelCanvas = canvas;
+        track.channelSource = source;
+        ++changed;
+    }
     if(changed > 0) {
         invalidateEvaluationIndexes();
         invalidateSchedule();

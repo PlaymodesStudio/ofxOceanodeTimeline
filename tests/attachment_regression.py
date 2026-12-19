@@ -46,9 +46,16 @@ def production():
     # (The track graph's "View graph on canvas" and "Show in canvas"; never reached headless.)
     if 'ofxOceanodeContainer::showNodesInCanvas' not in result:
         result += 'bool ofxOceanodeContainer::showNodesInCanvas(const vector<ofxOceanodeNode*>&, bool) { assert(false); return false; }\n'
+    # (Wrapping a channel track's graph into a macro; the encapsulation test
+    # splices the real one in place of this.)
+    if 'ofxOceanodeContainer::encapsulateNodes(' not in result:
+        result += ENCAPSULATE_STUB
     if 'ofxOceanodeContainer::showNodeInCanvas' not in result:
         result += 'bool ofxOceanodeContainer::showNodeInCanvas(ofxOceanodeNode&, const vector<ofxOceanodeNode*>&, bool, bool) { assert(false); return false; }\n'
     return result
+
+ENCAPSULATE_STUB = ('ofxOceanodeNode* ofxOceanodeContainer::encapsulateNodes(const vector<ofxOceanodeNode*>&, const string&, '
+                    'bool, bool, bool) { assert(false); return nullptr; }\n')
 
 fixture.native_production = production
 fixture.CASES = r'''

@@ -133,7 +133,7 @@ int main(int, char**) {
 # The core's encapsulation, spliced in as its own macro undo test does.
 _production = native.fixture.native_production
 def production():
-    result = _production()
+    result = _production().replace(native.ENCAPSULATE_STUB, '')
     source = native.container_source()
     for signature in ['void ofxOceanodeContainer::encapsulateSelectedNodes(',
                       'bool ofxOceanodeContainer::hasAutomatedParameters(',

@@ -1101,6 +1101,13 @@ private:
     // Channel tracks ("+ Track > Instrument"): the menu's search, and what a
     // request made (the new track selected and its clip opened) or why not.
     char channelFilter[64] = "";
+    // The Track graph's Macro pad: a control's new name, the name to save the
+    // track's macro as (and whether to replace one there), and a request to
+    // open that prompt.
+    char macroControlName[64] = "";
+    char trackMacroName[64] = "";
+    bool trackMacroOverwrite = false;
+    bool openSaveTrackMacro = false;
     std::string channelErrorMessage;
     bool requestChannelErrorPopup = false;
     void drawInstrumentMenu(ofxOceanodeTimelineManager& timeline, double playheadBeat);
