@@ -745,6 +745,17 @@ void ofxOceanodeTimelineController::drawTimelineActions(ofxOceanodeTimelineManag
                 range.inBeat = play->loopStartBeat;
                 range.outBeat = play->loopEndBeat;
                 range.beatsPerBar = play->timeSignatureNumerator * (4.0 / std::max(1, play->timeSignatureDenominator));
+                // No loop range: the whole song, from the top to its last clip's end.
+                if(!range.hasRange) {
+                    double end = 0.0;
+                    for(const auto& track : scope(timeline).tracks)
+                        for(const auto& clip : track.clips) end = std::max(end, clip.startBeat + clip.durationBeats);
+                    if(end > 1e-6) {
+                        range.hasRange = true;
+                        range.inBeat = 0.0;
+                        range.outBeat = end;
+                    }
+                }
             }
             range.bpm = container->getTransportState().bpm;
             const auto shownTransport = timeline.transportFor(shown);

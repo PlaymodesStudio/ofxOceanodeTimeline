@@ -410,6 +410,17 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     sidechain).
   - Test: `tests/mixer_tracks_regression.py`.
 
+- **Bounce (phase 5's stems, 2026-12-19).** Built on ofxOceanodeSuperCollider's
+  Timeline Render Audio (offline NRT, master plus stems, one stem per input of
+  the chosen mixer):
+  - Stems into a Mixer Pro strip are named after the strip (the timeline's
+    track name), not the node at the head of the chain.
+  - The timeline's actions menu has "Bounce song and stems...": the Render
+    window, set up with the master and every Song Mixer Pro's "(all)" stems.
+  - A timeline with no loop range renders the whole song (the top to its
+    last clip's end); with one, its loop range as before.
+  - Not run here: it needs scsynth. Check it in the app.
+
 ### Phase 2: a track behaves like a Reaper track (medium)
 
 - **Device panel** (below the timeline, Ableton/Bitwig style): the selected
