@@ -18,6 +18,8 @@
 #include "ofxOceanodeMenu.h"
 #include "ofxOceanodeColors.h"
 #include "ofxOceanodeTimelineRender.h"
+#include "Timeline/ofxOceanodeTimelineHarmony.h"
+#include "Editors/ofxOceanodeTimelineEditorView.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -799,6 +801,17 @@ void ofxOceanodeTimelineController::drawAddTrackMenu(ofxOceanodeTimelineManager&
     // An instrument made for this track, with its mixer strip (channel tracks;
     // only when an audio addon builds them).
     drawInstrumentMenu(timeline, playheadBeat);
+    {
+        auto& harmony = scope(timeline).harmony;
+        if(ImGui::MenuItem("Harmony", nullptr, harmony.shown)) {
+            timeline.beginTimelineEdit(scope(timeline));
+            harmony.shown = !harmony.shown;
+            if(harmony.shown && harmony.keys.empty()) harmony.keys.push_back({0.0, 0, 0});
+        }
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("The song's keys and chords, under the tempo lane: type or pick chords, and let\n"
+                              "Global Pitch nodes follow them. One per timeline (click again to hide it).");
+    }
     if(ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
         // The Song mixer's other strips, as tracks.
         if(ImGui::MenuItem("Return (shared reverb)")) timeline.requestMixerTrack(scopeRef(), "return");
@@ -2266,4 +2279,269 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
     }
     ImGui::EndChild();
     ImGui::EndChild();
+}
+
+// ---- The Harmony track ----
+
+void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineEditorView& view,
+                                                   float contentWidth, double playheadBeat, bool playing) {
+    namespace theory = ofxOceanodeTimelineHarmonyTheory;
+    auto& sequence = scope(timeline);
+    auto& harmony = sequence.harmony;
+    const float scale = ImGui::GetFontSize() / 13.0f;
+    const float keyHeight = ImGui::GetFrameHeight() * 0.85f, chordHeight = ImGui::GetFrameHeight() * 1.7f;
+    const float height = keyHeight + chordHeight + 6.0f * scale;
+    ImGui::Dummy(ImVec2(contentWidth, height));
+    const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+    const float zoneLeft = min.x + ofxOceanodeTimelineLaneEditorUi::kLabelWidth;
+    const float scrollX = timeline.getViewState().scrollX;
+    const double bar = std::max(1.0 / 24.0, timeline.beatsPerBarOf(sequence));
+    auto xOf = [&](double beat) { return zoneLeft - scrollX + view.beatToPixels(beat); };
+    auto beatOf = [&](float x) { return std::max(0.0, view.pixelsToBeat(x - (zoneLeft - scrollX))); };
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(min, max, IM_COL32(26, 26, 30, 255));
+    dl->AddRectFilled(min, ImVec2(zoneLeft, max.y), IM_COL32(150, 110, 60, 70));
+    dl->AddLine(ImVec2(zoneLeft - 1.0f, min.y), ImVec2(zoneLeft - 1.0f, max.y), IM_COL32(220, 170, 90, 190));
+    const float keyTop = min.y + 2.0f * scale, chordTop = keyTop + keyHeight + 2.0f * scale;
+    auto edit = [&]() { timeline.beginTimelineEdit(sequence); };   // (closed by the editor's gesture)
+    // Where a chord written now goes: the playhead's bar (while playing, the next bar).
+    const double writeBeat = std::max(0.0, playing ? (std::floor(playheadBeat / bar + 1e-9) + 1.0) * bar
+                                                   : std::floor(playheadBeat / bar + 1e-9) * bar);
+
+    // ---- The left column: title, follow, type, palette ----
+    ImGui::PushClipRect(min, ImVec2(zoneLeft, max.y), true);
+    ImGui::SetCursorScreenPos(ImVec2(min.x + 5.0f, keyTop));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Harmony");
+    ImGui::SameLine();
+    if(ImGui::SmallButton("Type##harmonyType")) {
+        harmonyTypeBeat = writeBeat;
+        openHarmonyType = true;
+    }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Type chords from the playhead's bar: \"Dm7 G7 | Cmaj7\" (bars split by |,\none chord a bar without), or numerals in the key: \"ii7 V7 | I\"");
+    ImGui::SameLine();
+    if(ImGui::SmallButton("Follow##harmonyFollow")) ImGui::OpenPopup("##harmonyFollowMenu");
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Global Pitch nodes that follow the harmony (%d)", static_cast<int>(harmony.followers.size()));
+    if(ImGui::BeginPopup("##harmonyFollowMenu")) {
+        ImGui::TextDisabled("They take:");
+        static const char* modes[3] = {"The key's scale", "The chord's scale", "The chord's tones"};
+        for(int m = 0; m < 3; ++m)
+            if(ImGui::RadioButton(modes[m], harmony.follow == m)) { edit(); harmony.follow = m; }
+        ImGui::Separator();
+        const auto nodes = timeline.globalPitchNodes();
+        if(nodes.empty()) ImGui::TextDisabled("No Global Pitch node in the patch.");
+        for(const auto& [key, name] : nodes) {
+            const auto found = std::find(harmony.followers.begin(), harmony.followers.end(), key);
+            bool following = found != harmony.followers.end();
+            if(ImGui::Checkbox((name + "##" + key).c_str(), &following)) {
+                edit();
+                if(following) harmony.followers.push_back(key);
+                else harmony.followers.erase(std::find(harmony.followers.begin(), harmony.followers.end(), key));
+            }
+        }
+        ImGui::TextDisabled("While following, its Scale Root and Scale change with the\nchords at the playhead (set by hand, they hold until the next change).");
+        ImGui::EndPopup();
+    }
+    // The palette: the key's chords at the playhead, written for a bar at the playhead's bar.
+    ImGui::SetCursorScreenPos(ImVec2(min.x + 5.0f, chordTop + 2.0f * scale));
+    const auto key = theory::keyAt(harmony, writeBeat);
+    const auto palette = theory::diatonicChords(key, harmonySevenths);
+    for(size_t i = 0; i < palette.size(); ++i) {
+        if(i > 0) ImGui::SameLine(0.0f, 2.0f * scale);
+        const std::string numeral = harmonybox::roman(palette[i], key);
+        if(ImGui::SmallButton((numeral + "##palette" + std::to_string(i)).c_str())) {
+            edit();
+            theory::putChord(harmony, theory::fromChord(palette[i], writeBeat, bar));
+        }
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s: a bar of it at %s", palette[i].name(key.flats()).c_str(),
+                              playing ? "the next bar" : "the playhead's bar");
+    }
+    ImGui::SameLine(0.0f, 4.0f * scale);
+    if(ImGui::SmallButton(harmonySevenths ? "7##paletteSize" : "3##paletteSize")) harmonySevenths = !harmonySevenths;
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip(harmonySevenths ? "Sevenths (click for triads)" : "Triads (click for sevenths)");
+    ImGui::PopClipRect();
+
+    // ---- The timeline side: keys, then chords ----
+    ImGui::PushClipRect(ImVec2(zoneLeft, min.y), max, true);
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool hoverZone = ImGui::IsWindowHovered() && mouse.x >= zoneLeft && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y &&
+                           !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    // Keys: each to the next.
+    for(size_t i = 0; i < harmony.keys.size(); ++i) {
+        const double from = harmony.keys[i].beat;
+        const double to = i + 1 < harmony.keys.size() ? harmony.keys[i + 1].beat : std::max(view.endBeat, from + bar);
+        const float x0 = xOf(from), x1 = xOf(to);
+        dl->AddRectFilled(ImVec2(x0, keyTop), ImVec2(x1 - 1.0f, keyTop + keyHeight), IM_COL32(70, 60, 45, 255), 2.0f);
+        harmonybox::Key k; k.tonic = harmony.keys[i].tonic; k.mode = harmony.keys[i].mode;
+        dl->AddText(ImVec2(x0 + 4.0f, keyTop + 1.0f), IM_COL32(235, 210, 160, 255), theory::keyName(k).c_str());
+    }
+    const bool overKeys = hoverZone && mouse.y < keyTop + keyHeight;
+    if(overKeys && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        harmonyKeyBeat = view.snapBeat(beatOf(mouse.x));
+        ImGui::OpenPopup("##harmonyKeyMenu");
+    }
+    if(overKeys && !ImGui::IsAnyItemActive()) ImGui::SetTooltip("Right-click: a key from here");
+    if(ImGui::BeginPopup("##harmonyKeyMenu")) {
+        const auto here = theory::keyAt(harmony, harmonyKeyBeat);
+        ImGui::TextDisabled("Key from beat %.2f", harmonyKeyBeat);
+        if(ImGui::BeginMenu("Tonic")) {
+            for(int t = 0; t < 12; ++t)
+                if(ImGui::MenuItem(harmonybox::pcName(t, here.flats()).c_str(), nullptr, here.tonic == t)) {
+                    edit(); theory::putKey(harmony, harmonyKeyBeat, t, here.mode);
+                }
+            ImGui::EndMenu();
+        }
+        if(ImGui::BeginMenu("Mode")) {
+            for(int m = 0; m < harmonybox::NUM_MODES; ++m)
+                if(ImGui::MenuItem(harmonybox::modeNames()[m].c_str(), nullptr, here.mode == m)) {
+                    edit(); theory::putKey(harmony, harmonyKeyBeat, here.tonic, m);
+                }
+            ImGui::EndMenu();
+        }
+        const bool onKey = std::any_of(harmony.keys.begin(), harmony.keys.end(), [&](const auto& k) { return std::abs(k.beat - harmonyKeyBeat) < 1e-6; });
+        if(ImGui::MenuItem("Remove the key starting here", nullptr, false, onKey && harmonyKeyBeat > 1e-6)) {
+            edit();
+            harmony.keys.erase(std::remove_if(harmony.keys.begin(), harmony.keys.end(),
+                                              [&](const auto& k) { return std::abs(k.beat - harmonyKeyBeat) < 1e-6; }), harmony.keys.end());
+        }
+        ImGui::EndPopup();
+    }
+
+    // Chords: blocks with the symbol and, small, the numeral in the key.
+    int hovered = -1, hoveredEdge = 0;
+    const float edgeGrab = 5.0f * scale;
+    for(size_t i = 0; i < harmony.chords.size(); ++i) {
+        const auto& chord = harmony.chords[i];
+        const float x0 = xOf(chord.beat), x1 = xOf(chord.beat + chord.length);
+        const auto k = theory::keyAt(harmony, chord.beat);
+        const auto c = theory::toChord(chord);
+        // Coloured by function: the tonic, dominants, others.
+        const int degree = harmonybox::pc(c.root - k.tonic);
+        ImU32 fill = IM_COL32(60, 80, 110, 255);
+        if(degree == 0) fill = IM_COL32(60, 110, 80, 255);
+        else if(c.isDominant() || degree == 7) fill = IM_COL32(120, 70, 60, 255);
+        else if(degree == 5 || degree == 2) fill = IM_COL32(95, 85, 125, 255);
+        if(!k.contains(c.root)) fill = IM_COL32(110, 90, 50, 255);   // borrowed or secondary
+        const bool dragged = harmonyDrag.index == static_cast<int>(i);
+        dl->AddRectFilled(ImVec2(x0 + 1.0f, chordTop), ImVec2(x1 - 1.0f, chordTop + chordHeight), fill, 3.0f);
+        if(dragged) dl->AddRect(ImVec2(x0 + 1.0f, chordTop), ImVec2(x1 - 1.0f, chordTop + chordHeight), IM_COL32(255, 255, 255, 200), 3.0f);
+        dl->PushClipRect(ImVec2(x0, chordTop), ImVec2(x1 - 2.0f, chordTop + chordHeight), true);
+        dl->AddText(ImVec2(x0 + 5.0f, chordTop + 2.0f), IM_COL32(245, 245, 245, 255), theory::symbol(chord, k).c_str());
+        dl->AddText(ImVec2(x0 + 5.0f, chordTop + chordHeight * 0.5f + 1.0f), IM_COL32(200, 200, 210, 200), theory::roman(chord, k).c_str());
+        dl->PopClipRect();
+        if(hoverZone && mouse.y >= chordTop && mouse.x >= x0 && mouse.x < x1) {
+            hovered = static_cast<int>(i);
+            hoveredEdge = mouse.x < x0 + edgeGrab ? 1 : mouse.x > x1 - edgeGrab ? 2 : 0;
+        }
+    }
+    const bool overChords = hoverZone && mouse.y >= chordTop;
+    if(hovered >= 0 && harmonyDrag.index < 0 && !ImGui::IsAnyItemActive()) {
+        if(hoveredEdge != 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        ImGui::SetTooltip("Drag to move, its edges to resize. Wheel: root by a fifth; Shift+wheel: quality.\nRight-click: change, delete. Double-click empty space: type chords from there.");
+    }
+    // Drag: move or resize, on the grid.
+    if(hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        const auto& chord = harmony.chords[hovered];
+        harmonyDrag = {hovered, hoveredEdge, beatOf(mouse.x), chord.beat, chord.length};
+    }
+    if(harmonyDrag.index >= 0) {
+        if(harmonyDrag.index < static_cast<int>(harmony.chords.size()) && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            auto& chord = harmony.chords[harmonyDrag.index];
+            const double delta = beatOf(mouse.x) - harmonyDrag.grabBeat;
+            const double minimum = std::max(1.0 / 24.0, view.editIncrement());
+            if(harmonyDrag.mode == 0) chord.beat = std::max(0.0, view.snapBeat(harmonyDrag.beat + delta));
+            else if(harmonyDrag.mode == 2) chord.length = std::max(minimum, view.snapBeat(harmonyDrag.beat + harmonyDrag.length + delta) - chord.beat);
+            else {
+                const double end = harmonyDrag.beat + harmonyDrag.length;
+                chord.beat = std::clamp(view.snapBeat(harmonyDrag.beat + delta), 0.0, end - minimum);
+                chord.length = end - chord.beat;
+            }
+        } else {
+            // Released: it takes its place (what it covers of the others goes).
+            if(harmonyDrag.index < static_cast<int>(harmony.chords.size())) {
+                const auto moved = harmony.chords[harmonyDrag.index];
+                harmony.chords.erase(harmony.chords.begin() + harmonyDrag.index);
+                theory::putChord(harmony, moved);
+            }
+            harmonyDrag = {};
+        }
+    }
+    // Wheel: the root by a fifth; with Shift, the quality.
+    if(hovered >= 0 && std::abs(ImGui::GetIO().MouseWheel) > 0.001f) {
+        static const char* qualities[] = {"", "m", "7", "maj7", "m7", "sus4", "sus2", "dim", "m7b5", "add9", "m9", "9"};
+        constexpr int count = sizeof(qualities) / sizeof(qualities[0]);
+        edit();
+        auto& chord = harmony.chords[hovered];
+        auto c = theory::toChord(chord);
+        const int step = ImGui::GetIO().MouseWheel > 0.0f ? 1 : -1;
+        if(ImGui::GetIO().KeyShift) {
+            int at = 0;
+            for(int q = 0; q < count; ++q) if(c.quality == qualities[q]) at = q;
+            c = harmonybox::makeChord(c.root, qualities[((at + step) % count + count) % count], c.bass);
+        } else {
+            c = harmonybox::makeChord(c.root + 7 * step, c.quality.empty() || harmonybox::findQuality(c.quality) != nullptr ? c.quality : "", -1);
+        }
+        chord = theory::fromChord(c, chord.beat, chord.length);
+        ImGui::GetIO().MouseWheel = 0.0f;   // (the view doesn't scroll as well)
+    }
+    // Right-click a chord: change it, delete it.
+    if(hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        harmonyMenuIndex = hovered;
+        std::snprintf(harmonyText, sizeof(harmonyText), "%s", theory::symbol(harmony.chords[hovered], theory::keyAt(harmony, harmony.chords[hovered].beat)).c_str());
+        ImGui::OpenPopup("##harmonyChordMenu");
+    }
+    if(ImGui::BeginPopup("##harmonyChordMenu")) {
+        if(harmonyMenuIndex >= 0 && harmonyMenuIndex < static_cast<int>(harmony.chords.size())) {
+            auto& chord = harmony.chords[harmonyMenuIndex];
+            ImGui::TextDisabled("Chord (a symbol or a numeral; Enter):");
+            if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            ImGui::SetNextItemWidth(160.0f * scale);
+            if(ImGui::InputText("##harmonyChordText", harmonyText, sizeof(harmonyText), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                harmonybox::Chord c;
+                if(theory::parseToken(harmonyText, theory::keyAt(harmony, chord.beat), c)) {
+                    edit();
+                    chord = theory::fromChord(c, chord.beat, chord.length);
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            if(ImGui::MenuItem("Delete")) {
+                edit();
+                harmony.chords.erase(harmony.chords.begin() + harmonyMenuIndex);
+                harmonyMenuIndex = -1;
+            }
+        } else ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    // Double-click empty space: type chords from there.
+    if(overChords && hovered < 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        harmonyTypeBeat = view.snapBeat(beatOf(mouse.x));
+        openHarmonyType = true;
+    }
+    if(std::exchange(openHarmonyType, false)) {
+        harmonyText[0] = '\0';
+        ImGui::OpenPopup("##harmonyTypeMenu");
+    }
+    if(ImGui::BeginPopup("##harmonyTypeMenu")) {
+        ImGui::TextDisabled("Chords from beat %.2f (Enter):", harmonyTypeBeat);
+        if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(320.0f * scale);
+        if(ImGui::InputTextWithHint("##harmonyTyped", "Dm7 G7 | Cmaj7 Am7 |  or  ii7 V7 | I vi", harmonyText, sizeof(harmonyText),
+                                    ImGuiInputTextFlags_EnterReturnsTrue)) {
+            int unread = 0;
+            const auto typed = theory::typeChords(harmony, harmonyText, harmonyTypeBeat, bar, &unread);
+            if(!typed.empty()) {
+                edit();
+                for(const auto& chord : typed) theory::putChord(harmony, chord);
+            }
+            if(unread == 0) ImGui::CloseCurrentPopup();
+        }
+        ImGui::TextDisabled("Bars split by |; without, one chord a bar.");
+        ImGui::EndPopup();
+    }
+    // The playhead.
+    const float px = xOf(playheadBeat);
+    if(px >= zoneLeft) dl->AddLine(ImVec2(px, min.y), ImVec2(px, max.y), IM_COL32(255, 255, 255, 150));
+    ImGui::PopClipRect();
+    ImGui::SetCursorScreenPos(ImVec2(min.x, max.y));
 }

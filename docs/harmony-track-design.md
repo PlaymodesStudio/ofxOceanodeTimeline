@@ -1,6 +1,6 @@
 # The harmony track: design
 
-Status: proposal for discussion, nothing built. Written 2026-12-19.
+Status: phase 1 built (2026-12-19, see "Phase 1 as built" at the end). Written 2026-12-19.
 
 The song's chords live in one place on the timeline, and everything that plays
 pitches can follow them without being rewired: synths through Global Pitch,
@@ -288,4 +288,38 @@ the last sounding value, so older builds still open the file.
 3. Follow (degree-relative notes, phase 3) is worth building.
 4. A palette click while playing lands on the next bar.
 5. 12-TET only for now; cents later.
+
+## Phase 1 as built (2026-12-19)
+
+- **The theory** moved, unchanged, out of HarmonyBox's engine into core:
+  `ofxOceanode/src/ofxOceanodeHarmonyTheory.h` (header only). HarmonyBox
+  includes it (its own tests pass: 5361 checks). The timeline reads it
+  through `src/Timeline/ofxOceanodeTimelineHarmony.h`.
+- **Data**: `sequence.harmony` (shown, keys, chords, followers, follow),
+  saved under "harmony" only when used, undone with the timeline.
+- **The track**: "+ Track > Harmony" shows it under the tempo lane.
+  - Key row: right-click for a key from there (tonic, mode) or to remove it.
+  - Chord row: blocks with the symbol and the numeral, coloured by function.
+    Drag to move, edges to resize (on the grid); a chord written or dropped
+    over others cuts them. Wheel: the root by a fifth; Shift+wheel: the
+    quality. Right-click: change (a symbol or a numeral) or delete.
+  - Typing: "Type" (from the playhead's bar) or a double-click on empty
+    space: "Dm7 G7 | Cmaj7" (bars split by |, one chord a bar without), or
+    numerals in the key ("ii7 V7 | I").
+  - Palette: the key's seven chords (triads or sevenths) in the left column;
+    a click writes a bar of it at the playhead's bar, or the next bar while
+    playing (Santi's answer).
+  - Not yet: audition, substitutions, generate (phase 4).
+- **Rolls**: a lane's Harmony setting (Off, Show, Snap). Show: chord names
+  along the top, rows shaded per chord over time (its tones bright, its
+  scale mid, the rest dark; the key's scale between chords). Snap: a note
+  drawn or moved lands on the scale sounding there, Shift on a chord tone.
+- **Global Pitch follows** without a core change: the harmony row's
+  "Follow" lists the patch's Global Pitch nodes; those ticked get Scale
+  Root and Scale (and Scale Bypass off) from the harmony at their
+  timeline's playhead: the key's scale, the chord's scale (default) or its
+  tones. Only when that changes, so a hand edit holds until the next chord.
+  It lands on the frame, not exactly on the beat (Global Pitch's parameters
+  take no timestamped events).
+- Test: `tests/harmony_regression.py`.
 

@@ -4,6 +4,7 @@
 #include "ofxOceanodeContainer.h"
 #include "ofxOceanodeParameter.h"
 #include "Nodes/ofxOceanodeGlobalPitch.h"
+#include "Timeline/ofxOceanodeTimelineHarmony.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -227,6 +228,17 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Transpose up a semitone");
     pitchClassKeyboard("##pianoScaleKeys", lane->pianoScaleMask, IM_COL32(120, 175, 235, 255), 28.0f);
     ImGui::EndDisabled();
+    // The timeline's harmony track over the roll.
+    propertyLabel("Harmony");
+    static const char* harmonyModes[3] = {"Off", "Show", "Snap"};
+    ImGui::SetNextItemWidth(90.0f);
+    if(ImGui::BeginCombo("##pianoHarmony", harmonyModes[std::clamp(lane->pianoHarmony, 0, 2)])) {
+        for(int m = 0; m < 3; ++m) if(ImGui::Selectable(harmonyModes[m], lane->pianoHarmony == m)) lane->pianoHarmony = m;
+        ImGui::EndCombo();
+    }
+    if(ImGui::IsItemHovered())
+        ImGui::SetTooltip("The timeline's Harmony track (+ Track > Harmony) over the roll.\nShow: chord names, and the rows shaded per chord (its tones bright, its scale mid).\n"
+                          "Snap: as Show, and drawn or moved notes land on the scale sounding there (Shift: on a chord tone).");
     propertyLabel("Seed", smallButtonReserve("New##pianoSeed"));
     ImGui::DragInt("##Seed", &lane->probabilitySeed, 1.0f, 0, 99999);
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Which notes a probability below 100%% lets through.\nChange it for another pattern.");
@@ -637,6 +649,23 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     }
     auto beatOffset = [&](double beat) { return view.beatToPixels(beat); };
     auto beatAtOffset = [&](float pixels) { return view.pixelsToBeat(pixels); };
+    // Harmony snap: a note at `sourceBeat` onto the scale sounding there
+    // (Shift: a chord tone), the nearest pitch (the lower on a tie).
+    const auto& harmony = sequence.harmony;
+    const bool harmonyShown = lane->pianoHarmony > 0 && (!harmony.chords.empty() || !harmony.keys.empty());
+    auto harmonySnap = [&](double sourceBeat, int pitch) {
+        if(lane->pianoHarmony != 2 || !harmonyShown) return pitch;
+        uint16_t tones = 0, scaleMask = 0;
+        ofxOceanodeTimelineHarmonyTheory::masksAt(harmony, ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, sourceBeat, 0),
+                                                  tones, scaleMask);
+        const uint16_t mask = ImGui::GetIO().KeyShift && tones != 0 ? tones : scaleMask;
+        if(mask == 0) return pitch;
+        for(int distance = 0; distance <= 11; ++distance) {
+            if(pitch - distance >= 0 && ((mask >> ((pitch - distance) % 12)) & 1)) return pitch - distance;
+            if(pitch + distance <= 127 && ((mask >> ((pitch + distance) % 12)) & 1)) return pitch + distance;
+        }
+        return pitch;
+    };
     const auto& editorMin = canvas.min;
     const auto& editorMax = canvas.max;
     const auto& timelineMin = canvas.timelineOrigin;
@@ -1026,6 +1055,51 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         // 11) -- not the top edge of C's row (that would be the C/C#
         // boundary, one semitone too high).
         dl->AddLine(ImVec2(left, y), ImVec2(right, y), noteClass == 11 ? IM_COL32(125, 125, 125, 165) : IM_COL32(65, 65, 65, 100));
+    }
+    // The harmony over the roll: per chord over time, its tones bright, its
+    // scale mid, the rest dark; its name along the top.
+    if(harmonyShown) {
+        auto span = [&](double from, double to, uint16_t tones, uint16_t scaleMask, const std::string& name) {
+            const float x0 = std::max(left, timelineMin.x + beatOffset(from));
+            const float x1 = std::min(right, timelineMin.x + beatOffset(to));
+            if(x1 <= x0) return;
+            for(int pitch = lowPitch; pitch <= highPitch; ++pitch) {
+                const float y = rollBottom - (pitch - lowPitch + 1) * pitchHeight;
+                const int pc = pitch % 12;
+                const ImU32 shade = ((tones >> pc) & 1) ? IM_COL32(240, 200, 110, 46)
+                                  : ((scaleMask >> pc) & 1) ? IM_COL32(120, 175, 235, 12) : IM_COL32(0, 0, 0, 62);
+                dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + pitchHeight), shade);
+            }
+            dl->AddLine(ImVec2(x0, rollTop), ImVec2(x0, rollBottom), IM_COL32(240, 200, 110, 70));
+            if(!name.empty()) {
+                dl->PushClipRect(ImVec2(x0, rollTop), ImVec2(x1, rollBottom), true);
+                dl->AddText(ImVec2(x0 + 3.0f, rollTop + 2.0f), IM_COL32(245, 215, 150, 230), name.c_str());
+                dl->PopClipRect();
+            }
+        };
+        const double windowFrom = beatAtOffset(std::max(0.0f, left - timelineMin.x));
+        const double windowTo = beatAtOffset(std::max(0.0f, right - timelineMin.x));
+        // Between chords: the key's scale.
+        double cursor = windowFrom;
+        for(const auto& chord : harmony.chords) {
+            if(chord.beat + chord.length <= windowFrom) continue;
+            if(chord.beat >= windowTo) break;
+            if(chord.beat > cursor) {
+                uint16_t tones = 0, scaleMask = 0;
+                ofxOceanodeTimelineHarmonyTheory::masksAt(harmony, cursor, tones, scaleMask);
+                span(cursor, chord.beat, 0, scaleMask, std::string());
+            }
+            uint16_t tones = 0, scaleMask = 0;
+            ofxOceanodeTimelineHarmonyTheory::masksAt(harmony, chord.beat, tones, scaleMask);
+            span(chord.beat, chord.beat + chord.length, tones, scaleMask,
+                 ofxOceanodeTimelineHarmonyTheory::symbol(chord, ofxOceanodeTimelineHarmonyTheory::keyAt(harmony, chord.beat)));
+            cursor = chord.beat + chord.length;
+        }
+        if(cursor < windowTo) {
+            uint16_t tones = 0, scaleMask = 0;
+            ofxOceanodeTimelineHarmonyTheory::masksAt(harmony, cursor, tones, scaleMask);
+            span(cursor, windowTo, 0, scaleMask, std::string());
+        }
     }
     // The lane's division in timeline beats, whatever the clip's stretch.
     const double grid = std::max(1.0 / (kPPQ * 64.0), ofxOceanodeTimelineLaneEditorUi::sourceGridBeats(*clip, std::max(1.0 / kPPQ, lane->beatsPerStep)));
@@ -1497,7 +1571,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                     return note.startBeat < snappedSource + duration && note.startBeat + note.durationBeats > snappedSource;
                 }), lane->pianoNotes.end());
             }
-            lane->pianoNotes.push_back({std::max(0.0, snappedSource), duration, snapToPianoScale(*lane, pitch, lowPitch, highPitch),
+            lane->pianoNotes.push_back({std::max(0.0, snappedSource), duration,
+                                        std::clamp(harmonySnap(snappedSource, snapToPianoScale(*lane, pitch, lowPitch, highPitch)), lowPitch, highPitch),
                                         lane->pianoDefaultVelocity, 1.0f});
             pianoDragNoteIndex = static_cast<int>(lane->pianoNotes.size()) - 1;
             pianoSelectedNoteIndices.insert(pianoDragNoteIndex);
@@ -1739,6 +1814,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 auto& dragged = lane->pianoNotes[entry.index];
                 dragged.startBeat = std::max(0.0, entry.startBeat + deltaBeat);
                 dragged.pitch = snapToPianoScale(*lane, ofClamp(entry.pitch + deltaPitch, lowPitch, highPitch), lowPitch, highPitch);
+                if(deltaPitch != 0 || deltaBeat != 0.0)
+                    dragged.pitch = std::clamp(harmonySnap(dragged.startBeat, dragged.pitch), lowPitch, highPitch);
             }
         } else if(pianoDragMode == PianoDragMode::Stretch) {
             // Every start and end scaled from the origin, then on the grid

@@ -1104,6 +1104,15 @@ private:
     // The Track graph's Macro pad: a control's new name, the name to save the
     // track's macro as (and whether to replace one there), and a request to
     // open that prompt.
+    // The Harmony track (docs/harmony-track-design.md), pinned under the
+    // tempo lane while the timeline has one: its keys and chords.
+    void drawHarmonyRow(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineEditorView& view, float contentWidth,
+                        double playheadBeat, bool playing);
+    struct HarmonyDrag { int index = -1; int mode = 0; double grabBeat = 0.0, beat = 0.0, length = 0.0; } harmonyDrag;
+    char harmonyText[256] = "";
+    double harmonyTypeBeat = 0.0, harmonyKeyBeat = 0.0;
+    int harmonyMenuIndex = -1;
+    bool harmonySevenths = false, openHarmonyType = false;
     // The Track graph of a mixer track (a return, a group, the master): its strip's controls.
     void drawMixerTrackPanel(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineTrack& track, float height);
     char macroControlName[64] = "";

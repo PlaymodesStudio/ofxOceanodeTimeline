@@ -595,6 +595,11 @@ struct ofxOceanodeTimelineLane {
     bool pianoScaleEnabled = false;
     int pianoScaleMask = 0xAB5;  // bit 0 = C
     bool pianoScaleSnap = false;
+    // The timeline's harmony track over the roll (docs/harmony-track-design.md):
+    // 0 off, 1 show (chord names; rows shaded per chord over time: its tones
+    // bright, its scale mid, the rest dark), 2 snap (as show, and a note drawn
+    // or moved lands on the scale sounding there; Shift: on a chord tone).
+    int pianoHarmony = 0;
     // Random deviation (Rndm tab), rolled for every note in every repeat:
     // with the octave chance a note moves 1..range octaves, with the pitch
     // chance 1..range semitones (onto scale keys when snapping to the scale),
@@ -1912,8 +1917,37 @@ struct ofxOceanodeTimelinePlaySettings {
 // lanes), clip groups and the counters new ids start from. Every timeline of
 // every canvas is one; an engine plays a copy of one. Data and plain lookups
 // only: parameters, playback, scheduling and undo stay with the manager.
+// The harmony track's content (docs/harmony-track-design.md): keys and
+// chords over the timeline's beats, sorted by beat. A key lasts until the
+// next; a chord lasts its length. Plain data: the theory is
+// ofxOceanodeHarmonyTheory.h (core), read through ofxOceanodeTimelineHarmony.h.
+struct ofxOceanodeTimelineHarmonyKey {
+    double beat = 0.0;
+    int tonic = 0;          // pitch class
+    int mode = 0;           // harmonybox::Mode (0 major ... 5 minor ...)
+};
+struct ofxOceanodeTimelineHarmonyChord {
+    double beat = 0.0, length = 4.0;
+    int root = 0;           // pitch class
+    int bass = -1;          // slash bass pitch class, -1: the root
+    std::vector<int> intervals{0, 4, 7};
+    std::string quality;    // its symbol after the root ("m7", "maj9"...)
+};
+struct ofxOceanodeTimelineHarmony {
+    bool shown = false;     // the timeline has its Harmony track (one at most)
+    std::vector<ofxOceanodeTimelineHarmonyKey> keys;
+    std::vector<ofxOceanodeTimelineHarmonyChord> chords;
+    // Global Pitch nodes that follow it (their timeline parameter paths'
+    // node part: "canvas::Node_1"), and how: 0 the key's scale, 1 the
+    // chord's scale (the key bent to the chord), 2 the chord's tones.
+    std::vector<std::string> followers;
+    int follow = 1;
+    bool empty() const { return !shown && keys.empty() && chords.empty() && followers.empty(); }
+};
+
 class ofxOceanodeTimelineSequence {
 public:
+    ofxOceanodeTimelineHarmony harmony;
     std::vector<ofxOceanodeTimelineTrack> tracks;
     std::vector<ofxOceanodeTimelineClipGroup> clipGroups;
     // The container its binding paths are relative to (not saved; nullptr:

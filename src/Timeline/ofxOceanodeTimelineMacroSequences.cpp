@@ -11,6 +11,7 @@
 #include "Nodes/ofxOceanodeMorph.h"
 #include "Nodes/MacroMixerProfile.h"
 #include "Timeline/ofxOceanodeTimelineInternal.h"
+#include "Timeline/ofxOceanodeTimelineHarmony.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1783,6 +1784,7 @@ void ofxOceanodeTimelineManager::requestChannel(const TimelineRef& ref, const st
 
 void ofxOceanodeTimelineManager::serviceChannelRequests() {
     serviceLiveInput();
+    applyHarmonyFollowers();
     serviceMacroControlEdits();
     serviceTrackRequests();
     serviceMixerTracks();
@@ -3225,6 +3227,60 @@ void ofxOceanodeTimelineManager::syncMixerTracks() {
                 if(provider->stripOutput(*mixer, strip) != output) provider->setStripOutput(*mixer, strip, output);
                 sent = wanted;
             }
+        }
+    }
+}
+
+// ---- Harmony track: Global Pitch follows it ----
+
+std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::globalPitchNodes() const {
+    std::vector<std::pair<std::string, std::string>> found;
+    if(container == nullptr) return found;
+    std::function<void(ofxOceanodeContainer&, const std::string&)> visit = [&](ofxOceanodeContainer& canvas, const std::string& where) {
+        for(auto* node : canvas.getAllModules()) {
+            auto& model = node->getNodeModel();
+            if(model.nodeName() == "Global Pitch")
+                found.emplace_back(canvas.getCanvasID() + "::" + model.getParameterGroup().getEscapedName(),
+                                   (where.empty() ? std::string() : where + " / ") + model.getParameterGroup().getName());
+            if(auto* macro = dynamic_cast<ofxOceanodeNodeMacro*>(&model); macro != nullptr && macro->getContainer() != nullptr)
+                visit(*macro->getContainer(), (where.empty() ? std::string() : where + " / ") + model.getParameterGroup().getName());
+        }
+    };
+    visit(*container, std::string());
+    return found;
+}
+
+void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
+    if(container == nullptr) return;
+    for(auto& [ref, sequence] : allTimelineSequences()) {
+        const auto& harmony = sequence->harmony;
+        if(harmony.followers.empty() || (harmony.keys.empty() && harmony.chords.empty())) continue;
+        double beat = 0.0;
+        if(!timelinePlayheadBeat(ref, beat)) beat = 0.0;
+        int root = 0;
+        std::vector<float> degrees;
+        ofxOceanodeTimelineHarmonyTheory::scaleAt(harmony, beat, harmony.follow, root, degrees);
+        std::string text = std::to_string(root) + ":";
+        for(float d : degrees) text += std::to_string(static_cast<int>(d)) + ",";
+        for(const auto& follower : harmony.followers) {
+            // Only when what it should take changes: a hand edit in between stays.
+            auto& sent = harmonySent[follower];
+            if(sent == text) continue;
+            const auto cut = follower.rfind("::");
+            if(cut == std::string::npos) continue;
+            auto* canvas = container->getContainerForCanvasID(follower.substr(0, cut));
+            if(canvas == nullptr) continue;
+            const auto& nodes = canvas->getParameterGroupNodesMap();
+            const auto found = nodes.find(follower.substr(cut + 2));
+            if(found == nodes.end() || found->second == nullptr) continue;
+            auto& model = found->second->getNodeModel();
+            auto& group = model.getParameterGroup();
+            if(group.contains("Scale Root")) model.getParameter<int>("Scale Root").set(root);
+            if(group.contains("Scale")) model.getParameter<std::vector<float>>("Scale").set(degrees);
+            // (Following: its scale applies.)
+            if(group.contains("Scale Bypass") && model.getParameter<bool>("Scale Bypass").get())
+                model.getParameter<bool>("Scale Bypass").set(false);
+            sent = text;
         }
     }
 }

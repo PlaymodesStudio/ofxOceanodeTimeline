@@ -817,6 +817,7 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
             if(lane.mutationStrength < 1.0f) laneJson["mutationStrength"] = lane.mutationStrength;
             laneJson["pianoScale"] = {{"enabled", lane.pianoScaleEnabled}, {"mask", lane.pianoScaleMask},
                                       {"snap", lane.pianoScaleSnap}};
+            if(lane.pianoHarmony != 0) laneJson["pianoHarmony"] = lane.pianoHarmony;
             laneJson["randomDeviation"] = {{"octave", lane.randomOctave}, {"octaveRange", lane.randomOctaveRange},
                                            {"octaveDirection", lane.randomOctaveDirection},
                                            {"pitch", lane.randomPitch}, {"pitchRange", lane.randomPitchRange},
@@ -950,6 +951,17 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
         json["clipGroups"].push_back(std::move(groupJson));
     }
     json["play"] = playSettingsToJson(sequence.play);
+    // Its harmony track, only when it has one (older files stay as they were).
+    if(!sequence.harmony.empty()) {
+        const auto& h = sequence.harmony;
+        ofJson harmony = {{"shown", h.shown}, {"follow", h.follow}, {"followers", h.followers},
+                          {"keys", ofJson::array()}, {"chords", ofJson::array()}};
+        for(const auto& key : h.keys) harmony["keys"].push_back({{"beat", key.beat}, {"tonic", key.tonic}, {"mode", key.mode}});
+        for(const auto& chord : h.chords)
+            harmony["chords"].push_back({{"beat", chord.beat}, {"length", chord.length}, {"root", chord.root},
+                                         {"bass", chord.bass}, {"iv", chord.intervals}, {"quality", chord.quality}});
+        json["harmony"] = std::move(harmony);
+    }
     return json;
 }
 namespace {
@@ -1122,6 +1134,34 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
     sequence.tracks.clear();
     sequence.clipGroups.clear();
     sequence.play = {};
+    sequence.harmony = {};
+    if(json.is_object() && json.contains("harmony") && json["harmony"].is_object()) {
+        const auto& h = json["harmony"];
+        auto& harmony = sequence.harmony;
+        harmony.shown = h.value("shown", false);
+        harmony.follow = std::clamp(h.value("follow", 1), 0, 2);
+        if(h.contains("followers") && h["followers"].is_array())
+            for(const auto& f : h["followers"]) if(f.is_string()) harmony.followers.push_back(f.get<std::string>());
+        if(h.contains("keys") && h["keys"].is_array())
+            for(const auto& k : h["keys"]) {
+                if(!k.is_object()) continue;
+                ofxOceanodeTimelineHarmonyKey key;
+                key.beat = k.value("beat", 0.0); key.tonic = k.value("tonic", 0); key.mode = k.value("mode", 0);
+                harmony.keys.push_back(key);
+            }
+        if(h.contains("chords") && h["chords"].is_array())
+            for(const auto& c : h["chords"]) {
+                if(!c.is_object()) continue;
+                ofxOceanodeTimelineHarmonyChord chord;
+                chord.beat = c.value("beat", 0.0); chord.length = std::max(1.0 / 64.0, c.value("length", 4.0));
+                chord.root = c.value("root", 0); chord.bass = c.value("bass", -1); chord.quality = c.value("quality", std::string());
+                if(c.contains("iv") && c["iv"].is_array()) {
+                    chord.intervals.clear();
+                    for(const auto& v : c["iv"]) if(v.is_number()) chord.intervals.push_back(v.get<int>());
+                }
+                harmony.chords.push_back(chord);
+            }
+    }
     sequence.nextTrackNumber = 1;
     sequence.nextBindingNumber = 1;
     sequence.nextClipNumber = 1;
@@ -1509,6 +1549,9 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             lane.pianoScaleEnabled = scale.value("enabled", false);
                             lane.pianoScaleMask = scale.value("mask", 0xAB5) & 0xFFF;
                             lane.pianoScaleSnap = scale.value("snap", false);
+                        }
+                        if(laneJson.contains("pianoHarmony") && laneJson["pianoHarmony"].is_number_integer()) {
+                            lane.pianoHarmony = std::clamp(laneJson["pianoHarmony"].get<int>(), 0, 2);
                         }
                         // Older presets have none: no deviation.
                         if(laneJson.contains("randomDeviation") && laneJson["randomDeviation"].is_object()) {

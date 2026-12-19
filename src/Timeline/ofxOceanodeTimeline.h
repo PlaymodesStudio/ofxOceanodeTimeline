@@ -983,6 +983,15 @@ public:
     // automation pointing at it. At the next update; each is one undo step
     // (timeline, canvas and strips together). Other tracks: as before.
     void requestDeleteChannelTrack(const TimelineRef& ref, const std::string& trackId);
+    // ---- Harmony track (docs/harmony-track-design.md) ----
+    // Every Global Pitch node of the patch: its key (as harmony.followers
+    // keeps it: "canvas::Node_1") and a name to show.
+    std::vector<std::pair<std::string, std::string>> globalPitchNodes() const;
+    // The followers of each timeline's harmony take the key's or chord's
+    // scale at its playhead (Scale Root and Scale), when it changes. Called
+    // by the root update.
+    void applyHarmonyFollowers();
+
     // ---- Live input: a keyboard plays and records channel tracks ----
     // A note played now, from any thread. With MIDI in the app, every input
     // port of the root canvas pushes its notes here by itself.
@@ -1622,6 +1631,7 @@ private:
         std::vector<ofxOceanodeTimelineTrack> tracks;
         std::vector<ofxOceanodeTimelineClipGroup> groups;
         ofxOceanodeTimelinePlaySettings play;
+        ofxOceanodeTimelineHarmony harmony;
         uint64_t nextTrack = 1, nextBinding = 1, nextClip = 1, nextLane = 1, nextGroup = 1;
         size_t bytes = 0;
         uint64_t gesture = 0; // on an entry's snapshots: the gesture that recorded it
@@ -2176,6 +2186,7 @@ private:
     ofxOceanodeNodeMacro* wrapTrackGraph(const ofxOceanodeTimelineTrack& track, std::string& error);
     // The paths the last encapsulation moved (old -> new), as core told them.
     std::map<std::string, std::string> lastEncapsulatedPaths;
+    std::map<std::string, std::string> harmonySent;   // follower -> the scale it was last given
     // Live input (serviceLiveInput). Tracks by key: canvas, timeline, id.
     std::shared_ptr<ofxOceanodeTimelineLiveQueue> liveQueue = std::make_shared<ofxOceanodeTimelineLiveQueue>();
     bool liveListening = false;

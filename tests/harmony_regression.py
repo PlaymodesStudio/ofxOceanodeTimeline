@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""The harmony track, phase 1 (docs/harmony-track-design.md).
+
+Real timeline and nodes (core's native headless fixture).
+
+- Typed chords: symbols and numerals, bars split by |, one chord a bar
+  without; a chord written over others cuts them.
+- The key at a beat, symbols and Roman numerals, the palette's chords.
+- What a follower takes: the key's scale, the chord's scale, its tones.
+- Saved and loaded (only when there is a harmony), undone with the timeline.
+- A Global Pitch node that follows takes Scale Root and Scale at the playhead,
+  only when they change (a hand edit in between stays).
+"""
+import attachment_regression as native
+
+native.fixture.CASES = r'''
+#include "ofxOceanodeTimeline.h"
+#include "Timeline/ofxOceanodeTimelineHarmony.h"
+// Stands in for core's Global Pitch: the two parameters a follower sets.
+class FakeGlobalPitch : public ofxOceanodeNodeModel {
+public:
+    FakeGlobalPitch() : ofxOceanodeNodeModel("Global Pitch") {}
+    ofParameter<int> root;
+    ofParameter<std::vector<float>> scale;
+    ofParameter<bool> bypass;
+    void setup() override {
+        addParameterDropdown(root, "Scale Root", 0, {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"});
+        addParameter(scale.set("Scale", {0, 2, 4, 5, 7, 9, 11}, {0}, {11}));
+        addParameter(bypass.set("Scale Bypass", true));
+    }
+};
+
+static int failures = 0;
+static void check(bool condition, const std::string& message) {
+    if(!condition) { std::cerr << "FAIL: " << message << "\n"; ++failures; }
+}
+namespace theory = ofxOceanodeTimelineHarmonyTheory;
+
+int main(int, char**) {
+    ofDisableDataPath(); ofSeedRandom();
+    auto window = std::make_shared<ofAppNoWindow>(); ofGetMainLoop()->setCurrentWindow(window);
+    auto registry = std::make_shared<ofxOceanodeNodeRegistry>();
+    registry->registerModel<FakeGlobalPitch>("Test");
+    auto types = std::make_shared<ofxOceanodeTypesRegistry>();
+    auto owner = std::make_shared<ofxOceanodeContainer>(registry, types); owner->setCanvasID("Canvas");
+    auto& model = ofxOceanodeTimeline::attach(*owner);
+    const auto ref = model.addTimeline("", "Timeline 1");
+    model.setEditTarget(ref);
+    model.setSchedulingEnabled(false);
+    auto* sequence = model.timelineFor(ref);
+    auto& h = sequence->harmony;
+
+    // ---- Typing.
+    h.shown = true;
+    h.keys = {{0.0, 0, 0}};   // C major
+    int unread = 0;
+    auto typed = theory::typeChords(h, "Dm7 G7 | Cmaj7", 0.0, 4.0, &unread);
+    check(unread == 0 && typed.size() == 3, "Three chords read");
+    if(typed.size() == 3) {
+        check(typed[0].beat == 0.0 && typed[0].length == 2.0 && typed[1].beat == 2.0 && typed[2].beat == 4.0 && typed[2].length == 4.0,
+              "Bars split by |: two in the first bar, one in the second");
+        const auto key = theory::keyAt(h, 0.0);
+        check(theory::symbol(typed[0], key) == "Dm7" && theory::symbol(typed[1], key) == "G7" && theory::symbol(typed[2], key) == "Cmaj7",
+              "Symbols kept: " + theory::symbol(typed[0], key) + " " + theory::symbol(typed[1], key) + " " + theory::symbol(typed[2], key));
+        check(theory::roman(typed[0], key) == "ii7" && theory::roman(typed[1], key) == "V7", "Numerals: " + theory::roman(typed[0], key) + " " + theory::roman(typed[1], key));
+    }
+    auto numerals = theory::typeChords(h, "ii7 V7 I vi", 0.0, 4.0, &unread);
+    const auto key = theory::keyAt(h, 0.0);
+    check(unread == 0 && numerals.size() == 4 && numerals[1].beat == 4.0 && numerals[3].beat == 12.0, "Numerals, one a bar");
+    if(numerals.size() == 4)
+        check(theory::symbol(numerals[0], key) == "Dm7" && theory::symbol(numerals[1], key) == "G7" &&
+              theory::symbol(numerals[2], key) == "C" && theory::symbol(numerals[3], key) == "Am",
+              "Read in the key: " + theory::symbol(numerals[0], key) + " " + theory::symbol(numerals[1], key) + " " +
+              theory::symbol(numerals[2], key) + " " + theory::symbol(numerals[3], key));
+    theory::typeChords(h, "Xyz Dm", 0.0, 4.0, &unread);
+    check(unread == 1, "An unread word is counted");
+
+    // ---- Written over: the others are cut.
+    for(const auto& chord : numerals) theory::putChord(h, chord);
+    harmonybox::Chord f;
+    harmonybox::parseChord("F", f);
+    theory::putChord(h, theory::fromChord(f, 2.0, 4.0));   // over the end of ii7 and the start of V7
+    check(h.chords.size() == 5 && h.chords[0].length == 2.0 && h.chords[1].beat == 2.0 && h.chords[2].beat == 6.0 &&
+          h.chords[2].length == 2.0, "Written over: the chords it covers are cut");
+    check(theory::chordAt(h, 3.0) != nullptr && theory::symbol(*theory::chordAt(h, 3.0), key) == "F", "The chord at a beat");
+    check(theory::chordAt(h, 100.0) == nullptr, "None past the last");
+    theory::putKey(h, 8.0, 7, 0);   // G major from bar 3
+    check(theory::keyAt(h, 9.0).tonic == 7 && theory::keyAt(h, 7.0).tonic == 0, "Keys by beat");
+    check(theory::diatonicChords(key, false).size() == 7 && theory::diatonicChords(key, false)[4].name(false) == "G",
+          "The palette: the key's seven chords");
+
+    // ---- What a follower takes.
+    int root = -1;
+    std::vector<float> degrees;
+    theory::scaleAt(h, 3.0, 0, root, degrees);
+    check(root == 0 && degrees.size() == 7, "Key: C major's scale");
+    theory::scaleAt(h, 3.0, 2, root, degrees);
+    check(root == 5 && degrees == std::vector<float>({0, 4, 7}), "Chord tones: F A C from F");
+    theory::scaleAt(h, 3.0, 1, root, degrees);
+    check(root == 5 && degrees.size() == 7, "Chord scale: seven notes from F");
+    uint16_t tones = 0, scaleMask = 0;
+    theory::masksAt(h, 3.0, tones, scaleMask);
+    check(tones == ((1 << 5) | (1 << 9) | (1 << 0)) && (scaleMask & tones) == tones, "The roll's masks: tones within the scale");
+
+    // ---- Saved, loaded, undone.
+    const auto saved = model.toJson();
+    model.clear();
+    model.fromJson(saved);
+    sequence = model.timelineFor(model.timelinesOfCanvas("").front());
+    check(sequence->harmony.shown && sequence->harmony.chords.size() == 5 && sequence->harmony.keys.size() == 2,
+          "Saved and loaded");
+    model.beginTimelineEdit(*sequence);
+    sequence->harmony.chords.clear();
+    check(model.endTimelineEdit(*sequence) && model.undoTimelineEdit(*sequence) && sequence->harmony.chords.size() == 5,
+          "Undone with the timeline");
+
+    // ---- A Global Pitch that follows.
+    auto& node = owner->createNode(std::make_unique<FakeGlobalPitch>(), 1);
+    auto& gp = static_cast<FakeGlobalPitch&>(node.getNodeModel());
+    const auto nodes = model.globalPitchNodes();
+    check(nodes.size() == 1, "The patch's Global Pitch nodes listed");
+    if(nodes.size() == 1) {
+        sequence->harmony.followers = {nodes.front().first};
+        sequence->harmony.follow = 2;
+        owner->getTransport()->seekToBeat(3.0);
+        model.update();
+        model.applyHarmonyFollowers();
+        check(gp.root.get() == 5 && gp.scale.get() == std::vector<float>({0, 4, 7}) && !gp.bypass.get(),
+              "Following: F's tones at beat 3, its scale on (" + ofToString(gp.root.get()) + ")");
+        gp.root = 2;   // by hand
+        model.applyHarmonyFollowers();
+        check(gp.root.get() == 2, "A hand edit stays while the harmony doesn't change");
+        owner->getTransport()->seekToBeat(7.0);
+        model.update();
+        model.applyHarmonyFollowers();
+        check(gp.root.get() == 7, "The next chord (G7): it follows again (" + ofToString(gp.root.get()) + ")");
+    }
+
+    if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
+    std::cout << "Harmony passed: typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
+                 "save/load, undo, Global Pitch following.\n";
+    return 0;
+}
+'''
+
+if __name__ == '__main__':
+    sources = [str(p) for p in (native.ADDON / 'src').rglob('*.cpp')]
+    sources += ['src/Managers/ofxOceanodeScheduling.cpp', 'src/Controls/ofxOceanodeBaseController.cpp']
+    includes = [native.ADDON / 'src', *sorted({p.parent for p in (native.ADDON / 'src').rglob('*.h')})]
+    native.fixture.main(extra_sources=sources, extra_includes=includes)

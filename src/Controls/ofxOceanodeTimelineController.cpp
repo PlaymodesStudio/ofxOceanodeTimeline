@@ -3130,6 +3130,9 @@ void ofxOceanodeTimelineController::draw() {
     auto viewportLock = std::make_unique<ReadOnlyInputGuard>(editLocked);
     if(auto lane = shownBpmLaneTarget(timeline); lane.points != nullptr && *lane.visible)
         bpmEditor.draw(lane, editorView(timeline, transportState.bpm, endBeat), contentWidth, transportState.beatPosition);
+    if(scope(timeline).harmony.shown)
+        drawHarmonyRow(timeline, editorView(timeline, transportState.bpm, endBeat), contentWidth, transportState.beatPosition,
+                       transportState.isPlaying);
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     // Reset once per frame, before any track's handleClip can set it --

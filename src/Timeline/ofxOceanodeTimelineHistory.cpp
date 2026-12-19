@@ -138,6 +138,7 @@ ofxOceanodeTimelineManager::SequenceSnapshot ofxOceanodeTimelineManager::capture
     snapshot.tracks = sequence.tracks;
     snapshot.groups = sequence.clipGroups;
     snapshot.play = sequence.play;
+    snapshot.harmony = sequence.harmony;
     snapshot.nextTrack = sequence.nextTrackNumber;
     snapshot.nextBinding = sequence.nextBindingNumber;
     snapshot.nextClip = sequence.nextClipNumber;
@@ -165,6 +166,7 @@ void ofxOceanodeTimelineManager::restoreSequence(ofxOceanodeTimelineSequence& se
     sequence.tracks = snapshot.tracks;
     sequence.clipGroups = snapshot.groups;
     sequence.play = snapshot.play;
+    sequence.harmony = snapshot.harmony;
     sequence.play.free = free; // the clock source is not undone (its player would change hands)
     sequence.nextTrackNumber = snapshot.nextTrack;
     sequence.nextBindingNumber = snapshot.nextBinding;
