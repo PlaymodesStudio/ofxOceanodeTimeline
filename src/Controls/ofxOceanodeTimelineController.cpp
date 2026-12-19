@@ -1016,7 +1016,10 @@ void ofxOceanodeTimelineController::importDroppedAudio(ofxOceanodeTimelineManage
                 if(newTrack) timeline.removeTrack(scope(timeline), trackId);
                 continue;
             }
-            if(newTrack) timeline.moveTrack(scope(timeline), trackId, parentId, index++);
+            if(newTrack) {
+                timeline.moveTrack(scope(timeline), trackId, parentId, index++);
+                timeline.requestWaveChannel(scopeRef(), trackId);   // its own node and mixer strip
+            }
             auto* track = timeline.getTrack(scope(timeline), trackId);
             const auto& clip = track->clips.back();
             timeline.renameClip(scope(timeline), trackId, clip.id, ofFilePath::getBaseName(path));
@@ -2456,6 +2459,20 @@ void ofxOceanodeTimelineController::draw() {
             }
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("Time signature");
         }
+        // The project's channel count (channel tracks): only when an audio
+        // addon builds them.
+        if(ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
+            groupSeparator();
+            int channels = timeline.getProjectChannels();
+            ImGui::SetNextItemWidth(28.0f);
+            if(ImGui::DragInt("##projectChannels", &channels, 0.1f, 1, 64)) timeline.setProjectChannels(channels);
+            if(ImGui::IsItemHovered())
+                ImGui::SetTooltip("The project's channel count: how wide the Song mixer is made, and how many\n"
+                                  "channels a new instrument plays on. Instruments already made keep theirs.");
+            ImGui::SameLine(0.0f, 3.0f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("ch");
+        }
     }
     endScopeBar(timeline, scopeBarTop);
 
@@ -2838,9 +2855,17 @@ void ofxOceanodeTimelineController::draw() {
         }
     }
     const float scrollbarHeight = ImGui::GetStyle().ScrollbarSize;
+    // The instrument panel's strip, under the scrollbar: while one
+    // instrument track is selected.
+    channelPanelTrack.clear();
+    if(selectedTracks.size() == 1)
+        if(const auto* selected = timeline.getTrack(scope(timeline), *selectedTracks.begin()))
+            if((selected->isChannelTrack() || !selected->noteGroups.empty()) && trackInstrumentNode(timeline, *selected) != nullptr)
+                channelPanelTrack = selected->id;
+    const float channelPanelReserve = channelPanelTrack.empty() ? 0.0f : channelPanelHeight();
     const ImVec2 timelineAreaMin = ImGui::GetCursorScreenPos();
     const ImVec2 timelineAreaMax(timelineAreaMin.x + availableWidth,
-                                timelineAreaMin.y + ImGui::GetContentRegionAvail().y - scrollbarHeight);
+                                timelineAreaMin.y + ImGui::GetContentRegionAvail().y - scrollbarHeight - channelPanelReserve);
     bool zoomedThisFrame = false;
     auto zoomAt = [&](float scale, float anchorX) {
         const float oldScale = std::max(kMinPixelsPerSecond, pixelsPerSecond);
@@ -3017,7 +3042,7 @@ void ofxOceanodeTimelineController::draw() {
     }
     ImGui::EndChild();
 
-    ImGui::BeginChild("##TimelineViewport", ImVec2(0, -scrollbarHeight), false,
+    ImGui::BeginChild("##TimelineViewport", ImVec2(0, -(scrollbarHeight + channelPanelReserve)), false,
                       ImGuiWindowFlags_NoScrollWithMouse);
     const float zoneLeft = ImGui::GetWindowPos().x + kLabelWidth;
     const auto dropWindowPos = ImGui::GetWindowPos();
@@ -5411,6 +5436,29 @@ void ofxOceanodeTimelineController::draw() {
             if(playbackToggle("trackSolo" + track.id, "S", soloed, "Solo track (multiple solos allowed)"))
                 timeline.setTrackSolo(scope(timeline), track.id, !soloed);
         }
+        // An instrument track's meter, left of M: the level of the mixer
+        // strip its audio reaches (none when it reaches no mixer).
+        if(!track.isMarkerTrack && (track.isChannelTrack() || !track.noteGroups.empty()))
+            if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
+                if(auto* node = trackInstrumentNode(timeline, track)) {
+                    const float level = provider->channelLevel(*node);
+                    if(level >= 0.0f) {
+                        const float meterWidth = 5.0f, height = ImGui::GetFrameHeight();
+                        const ImVec2 a(pad.muteX - meterWidth - 5.0f, pad.y), b(a.x + meterWidth, a.y + height);
+                        auto* meterDl = ImGui::GetWindowDrawList();
+                        meterDl->AddRectFilled(a, b, IM_COL32(16, 16, 18, 255), 1.0f);
+                        // -60 dB at the bottom, +6 dB at the top.
+                        const float db = level > 1e-6f ? 20.0f * std::log10(level) : -120.0f;
+                        const float t = ofClamp((db + 60.0f) / 66.0f, 0.0f, 1.0f);
+                        if(t > 0.0f) {
+                            const ImU32 fill = db > 0.0f ? IM_COL32(235, 70, 60, 255)
+                                             : db > -6.0f ? IM_COL32(230, 200, 70, 255) : IM_COL32(90, 200, 110, 255);
+                            meterDl->AddRectFilled(ImVec2(a.x, b.y - (b.y - a.y) * t), b, fill, 1.0f);
+                        }
+                        if(ImGui::IsMouseHoveringRect(a, b))
+                            ImGui::SetTooltip(db > -120.0f ? "Level: %.1f dB (its mixer strip)" : "Level: silent (its mixer strip)", db);
+                    }
+                }
         if(!latencyLabel.empty()) {
             const ImVec2 size = ImGui::CalcTextSize(latencyLabel.c_str());
             const ImVec2 at(latencyX, pad.y);
@@ -5693,6 +5741,18 @@ void ofxOceanodeTimelineController::draw() {
                 pendingTrackName[sizeof(pendingTrackName) - 1] = '\0';
                 requestRenamePopup = true;
                 ImGui::CloseCurrentPopup();
+            }
+            // Its synth, effects and mixer strip as compact pads.
+            if((track.isChannelTrack() || !track.noteGroups.empty()) && trackInstrumentNode(timeline, track) != nullptr) {
+                if(ImGui::MenuItem("Instrument panel", nullptr, channelPanelOpen && selectedTracks.count(track.id) > 0)) {
+                    selectedClips.clear();
+                    selectedTracks = {track.id};
+                    channelPanelOpen = true;
+                    ImGui::CloseCurrentPopup();
+                }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("A window with this track's synth, its effects and its mixer strip,\n"
+                                      "as compact pads (dock it under the timeline).");
             }
             contextMenuSection("Arrange");
             drawTrackArrangeMenu(timeline, track);
@@ -8371,6 +8431,7 @@ void ofxOceanodeTimelineController::draw() {
                                                   ImGuiInputTextFlags_EnterReturnsTrue);
             if(ImGui::Button("Rename") || entered) {
                 timeline.renameTrack(*innerRenameSequence, innerRenameTrackId, innerRenameName);
+                if(const auto* track = timeline.getTrack(*innerRenameSequence, innerRenameTrackId)) timeline.syncChannelStrip(*track);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
@@ -8595,6 +8656,7 @@ void ofxOceanodeTimelineController::draw() {
                 placeNewTrack(timeline, trackId); // after the selected track, as any track from "+ Track"
                 createWaveClipFromFile(timeline, trackId, result.filePath,
                                        requestBeat, timeline.getBeatsPerBar());
+                timeline.requestWaveChannel(scopeRef(), trackId);   // its own node and mixer strip
             } else if(request == WaveFileRequest::NewClip) {
                 createWaveClipFromFile(timeline, requestTrackId, result.filePath,
                                        requestBeat, timeline.getBeatsPerBar());
@@ -9457,6 +9519,11 @@ void ofxOceanodeTimelineController::draw() {
         };
         drawHandle(thumbMin.x, overStart || scrollbarDrag == ScrollbarDrag::Start);
         drawHandle(thumbMax.x - kHandleWidth, overEnd || scrollbarDrag == ScrollbarDrag::End);
+        // The instrument panel, in the strip reserved under the scrollbar.
+        if(channelPanelReserve > 0.0f) {
+            ImGui::SetCursorScreenPos(ImVec2(viewportMin.x, trackMax.y));
+            drawChannelPanel(timeline, channelPanelReserve);
+        }
     }
 
     serviceClipFileRequest(timeline);
@@ -9500,7 +9567,10 @@ void ofxOceanodeTimelineController::setTrackColor(ofxOceanodeTimelineManager& ti
     } else if(innerSelectedTracks.count({&sequence, trackId}) > 0) {
         for(const auto& selected : innerSelectedTracks) if(selected.first == &sequence && selected.second != trackId) ids.push_back(selected.second);
     }
-    for(const auto& id : ids) if(auto* track = timeline.getTrack(sequence, id)) track->color = color;
+    for(const auto& id : ids) if(auto* track = timeline.getTrack(sequence, id)) {
+        track->color = color;
+        timeline.syncChannelStrip(*track);   // a channel's strip takes it too
+    }
 }
 
 void ofxOceanodeTimelineController::copyTracksAt(ofxOceanodeTimelineManager& timeline, const std::string& trackId) {
@@ -9907,6 +9977,8 @@ void ofxOceanodeTimelineController::drawPendingTrackPopup() {
         requestNoteSetupPopup = false;
     }
     drawNoteGroupSetupPopup(timeline);
+    // "+ Track > Instrument": the track the request made, or why not.
+    serviceCreatedChannels(timeline);
 }
 
 void ofxOceanodeTimelineController::jumpToBeat(double beat) {
@@ -12209,6 +12281,7 @@ void ofxOceanodeTimelineController::drawRenamePopup(ofxOceanodeTimelineManager& 
     ImGui::EndDisabled();
     if((confirmed || entered) && nameValid) {
         timeline.renameTrack(scope(timeline), pendingTrackId, pendingTrackName);
+        if(const auto* track = timeline.getTrack(scope(timeline), pendingTrackId)) timeline.syncChannelStrip(*track);
         pendingNewTrackDialog = false;
         ImGui::CloseCurrentPopup();
     }

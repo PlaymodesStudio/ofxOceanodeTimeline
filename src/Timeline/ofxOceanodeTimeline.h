@@ -9,6 +9,7 @@
 #include "ofxOceanodeScheduling.h"
 #include "ofxOceanodeTimelineAliases.h"
 #include "ofxOceanodeTimelineMetronome.h"
+#include "ofxOceanodeTimelineAudioGraph.h"
 #include "Nodes/MacroMixerMixing.h"
 #include <algorithm>
 #include <array>
@@ -564,6 +565,12 @@ struct ofxOceanodeTimelineLane {
     std::string drumStutterBindingId;
     float pianoDefaultVelocity = 0.8f;
     bool pianoMonophonic = false;
+    // What the piano roll's tools (ofxOceanodeTimelinePianoTool) keep in
+    // this lane, by tool name: opaque here, saved with the lane (and so
+    // undone, copied and pasted with it) when not empty. The arpeggiator
+    // keeps its chords and settings here while the lane's notes are its
+    // arpeggio.
+    ofJson pianoToolState;
     // Piano mutation: group A's rules, then groups B..D (see
     // ofxOceanodeTimelineMutationGroup and ofxOceanodeTimelineMutationRulesFor).
     ofxOceanodeTimelineMutationRules mutation;
@@ -1461,6 +1468,14 @@ struct ofxOceanodeTimelineTrack {
     // it publishes Go To Marker.
     bool isMarkerTrack = false;
     std::vector<ofxOceanodeTimelineTrackMarker> trackMarkers;
+    // Channel track (ofxOceanodeTimelineAudioGraph.h): the instrument node
+    // this track was made with, by its escaped name, and the canvas id of the
+    // container it lives in (absolute, as canvasIdOf gives it). Its effects
+    // and its mixer strip are read from the patch, never stored. Empty: an
+    // ordinary track. Its note group plays the node like any instrument track.
+    std::string channelSource;
+    std::string channelCanvas;
+    bool isChannelTrack() const { return !channelSource.empty(); }
 };
 // Two neighbouring clips of a Macro Morphing Track that overlap: the
 // transition from the earlier one into the later one, over these beats.
@@ -1664,21 +1679,21 @@ private:
 
 // A note tool another addon gives the piano roll (ofxOceanodeSuperCollider's
 // arpeggiator, built on its ArpeggiatorBox engine): the roll's properties get
-// a tab that opens it in a window of its own, floating or docked. Like the
-// wave audio provider above, the timeline knows nothing about the tool: it
-// lends the window's contents the lane and its selection, and the tool writes
-// ordinary notes. With none registered the piano roll has no such tab.
+// a tab that draws it. Like the wave audio provider above, the timeline knows
+// nothing about the tool: it lends the tab the lane and its selection, the
+// tool writes ordinary notes and keeps what it needs in the lane's
+// pianoToolState. With none registered the piano roll has no such tab.
 struct ofxOceanodeTimelinePianoToolContext {
-    ofxOceanodeTimelineLane& lane;      // the piano roll the window works on
+    ofxOceanodeTimelineLane& lane;      // the piano roll the tab works on
     std::set<int>& selection;           // its selected notes (indices into lane.pianoNotes);
                                         // the tool leaves the notes it wrote selected
     double contentBeats;                // the length of the clip's content (the notes' beats)
 };
 struct ofxOceanodeTimelinePianoTool {
-    std::string name;                   // the window's title ("Arpeggiator")
+    std::string name;                   // its name, its key in pianoToolState ("Arpeggiator")
     std::string tab;                    // the tab's label ("Arp")
     std::string description;            // what it does, a line or two
-    std::function<void(ofxOceanodeTimelinePianoToolContext&)> draw;   // the window's contents (ImGui)
+    std::function<void(ofxOceanodeTimelinePianoToolContext&)> draw;   // the tab's contents (ImGui)
 };
 inline std::vector<ofxOceanodeTimelinePianoTool>& ofxOceanodeTimelinePianoTools() {
     static std::vector<ofxOceanodeTimelinePianoTool> tools;
@@ -2747,6 +2762,51 @@ public:
         pendingNoteGroupSetupRef = {};
         return parameter;
     }
+
+    // ---- Channel tracks (ofxOceanodeTimelineAudioGraph.h) ----
+    // A new track playing `instrument` through a note group, with a first
+    // clip of clipBeats at clipStart: what "Add to Timeline as Instrument..."
+    // makes for a new track, without its dialog. A kit gets a Drum Grid, the
+    // rest a Piano Roll. Empty when the instrument has neither gate nor pitch.
+    std::string createInstrumentTrack(ofxOceanodeTimelineSequence& sequence, const std::string& name,
+                                      const ofxOceanodeTimelineInstrument& instrument,
+                                      double clipStart, double clipBeats,
+                                      std::string* clipIdOut = nullptr, std::string* laneIdOut = nullptr);
+    // "+ Track > Instrument": the provider builds the patch at the next
+    // update (never while a canvas draws), then the track is made.
+    void requestChannel(const TimelineRef& ref, const std::string& model, const std::string& name,
+                        const ofColor& color, double clipStart);
+    // A new Wave track of `ref` gets a node and a mixer strip of its own (at
+    // the next update), unless a node already plays it.
+    void requestWaveChannel(const TimelineRef& ref, const std::string& trackId);
+    // What a request made (or why it failed), for the editor to show.
+    struct CreatedChannel { TimelineRef ref; std::string trackId, clipId, laneId, error; };
+    bool consumeCreatedChannel(CreatedChannel& out) {
+        if(createdChannels.empty()) return false;
+        out = std::move(createdChannels.front());
+        createdChannels.pop_front();
+        return true;
+    }
+    // Runs the queued requests. Called by the root's update.
+    void serviceChannelRequests();
+    // The channel's instrument node; nullptr for an ordinary track or a gone node.
+    ofxOceanodeNodeModel* channelNode(const ofxOceanodeTimelineTrack& track) const;
+    // The channel's mixer strip takes the track's name and colour (after a
+    // rename or a colour change), at the next update: strips rename node
+    // parameters, never while a GUI draws them. Nothing for an ordinary track.
+    void syncChannelStrip(const ofxOceanodeTimelineTrack& track);
+    // Effects of a chain (the instrument panel), by the node's escaped name
+    // in its canvas: a node of `model` inserted right after `node`, or
+    // `node` itself removed. At the next update, as a channel is made.
+    void requestInsertEffect(ofxOceanodeNodeModel& after, const std::string& model);
+    void requestRemoveEffect(ofxOceanodeNodeModel& effect);
+    // Why the last ones failed, for the editor to show.
+    bool consumeChannelError(std::string& error) {
+        if(channelErrors.empty()) return false;
+        error = std::move(channelErrors.front());
+        channelErrors.pop_front();
+        return true;
+    }
     const ofxOceanodeTimelineParameterBinding* getBinding(const std::string& trackId, const std::string& bindingId) const;
     const ofxOceanodeTimelineParameterBinding* getBinding(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& bindingId) const;
     // The node a piano lane's pitch binding drives (nullptr when it has none):
@@ -3187,6 +3247,11 @@ public:
     // transport starts from the beginning (saved per preset, off by default)
     bool getPlayOnPresetLoad() const { return playOnPresetLoad; }
     void setPlayOnPresetLoad(bool enabled) { playOnPresetLoad = enabled; }
+    // The project's channel count (the toolbar's, beside the meter): how
+    // wide a new Song mixer is and how many channels a new instrument plays
+    // on. A global setting, saved and undone with the others.
+    int getProjectChannels() const { return projectChannels; }
+    void setProjectChannels(int channels) { projectChannels = std::clamp(channels, 1, 64); }
     // The metronome clicks along one timeline's transport (whatever its
     // clock source), in that timeline's meter: the one it was switched on for.
     bool isMetronomeEnabled() const { return metronome != nullptr; }
@@ -3848,6 +3913,15 @@ private:
     TimelineRef pendingTrackRenameRef;
     bool pendingTrackRenameIsNew = false;
     TimelineRef pendingNoteGroupSetupRef;
+    struct ChannelRequest { TimelineRef ref; std::string model, name; ofColor color; double clipStart = 0.0; };
+    std::vector<ChannelRequest> pendingChannels;
+    std::vector<std::pair<TimelineRef, std::string>> pendingWaveChannels;
+    std::deque<CreatedChannel> createdChannels;
+    struct StripLook { std::string canvas, source, name; ofColor color; };
+    std::vector<StripLook> pendingStripLooks;
+    struct EffectEdit { std::string canvas, node, model; bool remove = false; };
+    std::vector<EffectEdit> pendingEffectEdits;
+    std::deque<std::string> channelErrors;
     mutable std::string failedLoadPath; // timeline.json that could not be read
     // Per-update cache of parameter lookups by path (see update()).
     ofxOceanodeAbstractParameter* findParameterCached(const std::string& path) const;
@@ -4181,6 +4255,7 @@ private:
     std::string bpmInterpolation = "Linear";
     bool loopEnabled = false;
     bool playOnPresetLoad = false;
+    int projectChannels = 2;
     double loopStartBeat = 0.0;
     double loopEndBeat = 4.0;
     bool loopWrappedThisFrame = false;

@@ -1729,3 +1729,143 @@ bool ofxOceanodeTimelineManager::stripOutsideTargets(ofxOceanodeTimelineSequence
     }
     return changed;
 }
+
+// ---- Channel tracks (ofxOceanodeTimelineAudioGraph.h) ----
+// Here, with the other code that walks the real patch: the regression
+// fixture compiles the model without it.
+
+void ofxOceanodeTimelineManager::requestChannel(const TimelineRef& ref, const std::string& model, const std::string& name,
+                                                const ofColor& color, double clipStart) {
+    pendingChannels.push_back({normalizedRef(ref), model, name, color, clipStart});
+}
+
+void ofxOceanodeTimelineManager::serviceChannelRequests() {
+    if(pendingChannels.empty() && pendingStripLooks.empty() && pendingEffectEdits.empty() &&
+       pendingWaveChannels.empty()) return;
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    auto waves = std::move(pendingWaveChannels);
+    pendingWaveChannels.clear();
+    for(const auto& [ref, trackId] : waves) {
+        auto* sequence = timelineFor(ref);
+        auto* canvas = canvasContainer(ref.canvas);
+        auto* track = sequence == nullptr ? nullptr : getTrack(*sequence, trackId);
+        if(provider == nullptr || canvas == nullptr || track == nullptr || !track->isWaveTrack || track->isChannelTrack()) continue;
+        std::string error;
+        auto* node = provider->createWaveChannel(*canvas, timeSourceId(ref) + "|" + trackId, track->name, track->color,
+                                                 projectChannels, error);
+        if(node == nullptr) {
+            if(!error.empty()) channelErrors.push_back(error);
+            continue;
+        }
+        beginTimelineEdit(*sequence);   // closed and recorded by the editor, with the click that made the track
+        track = getTrack(*sequence, trackId);
+        auto* host = node->getHostContainer();
+        if(track != nullptr && host != nullptr) {
+            track->channelSource = node->getParameterGroup().getEscapedName();
+            track->channelCanvas = host->getCanvasID();
+        }
+    }
+    auto edits = std::move(pendingEffectEdits);
+    pendingEffectEdits.clear();
+    for(const auto& edit : edits) {
+        ofxOceanodeTimelineTrack named;
+        named.channelCanvas = edit.canvas;
+        named.channelSource = edit.node;
+        auto* node = provider != nullptr ? channelNode(named) : nullptr;
+        if(node == nullptr) { channelErrors.push_back("Its node is gone."); continue; }
+        std::string error;
+        const bool done = edit.remove ? provider->removeEffect(*node, error)
+                                      : provider->insertEffect(*node, edit.model, error) != nullptr;
+        if(!done) {
+            ofLogWarning("ofxOceanodeTimeline") << "Effect: " << error;
+            channelErrors.push_back(error);
+        }
+    }
+    auto looks = std::move(pendingStripLooks);
+    pendingStripLooks.clear();
+    for(const auto& look : looks) {
+        ofxOceanodeTimelineTrack named;
+        named.channelCanvas = look.canvas;
+        named.channelSource = look.source;
+        if(auto* node = provider != nullptr ? channelNode(named) : nullptr) provider->setChannelStrip(*node, look.name, look.color);
+    }
+    if(pendingChannels.empty()) return;
+    auto requests = std::move(pendingChannels);
+    pendingChannels.clear();
+    for(auto& request : requests) {
+        CreatedChannel result;
+        result.ref = request.ref;
+        auto* sequence = timelineFor(request.ref);
+        auto* canvas = canvasContainer(request.ref.canvas);
+        if(provider == nullptr) {
+            result.error = "No audio addon builds channels in this app.";
+        } else if(sequence == nullptr || canvas == nullptr) {
+            result.error = "The timeline is gone.";
+        } else if(auto* node = provider->createChannel(*canvas, request.model, request.name, request.color,
+                                                        projectChannels, result.error)) {
+            ofxOceanodeTimelineInstrument instrument;
+            if(!node->getTimelineInstrument(instrument)) {
+                result.error = "\"" + request.name + "\" was made, but takes no notes.";
+            } else {
+                // One step of the timeline's history: the editor closes it
+                // (as it closes the click that asked for it) and records it.
+                beginTimelineEdit(*sequence);
+                result.trackId = createInstrumentTrack(*sequence, request.name, instrument, request.clipStart,
+                                                       beatsPerBarOf(*sequence), &result.clipId, &result.laneId);
+                if(auto* track = getTrack(*sequence, result.trackId)) {
+                    track->color = request.color;
+                    // (The notes may go through a node first: the channel is the synth's.)
+                    auto* sound = provider->soundSource(*node);
+                    if(sound == nullptr) sound = node;
+                    track->channelSource = sound->getParameterGroup().getEscapedName();
+                    auto* host = sound->getHostContainer();
+                    track->channelCanvas = host != nullptr ? host->getCanvasID() : std::string();
+                } else {
+                    result.error = "\"" + request.name + "\" was made, but its track could not be.";
+                }
+            }
+        } else if(result.error.empty()) {
+            result.error = "\"" + request.name + "\" could not be made.";
+        }
+        if(!result.error.empty()) ofLogWarning("ofxOceanodeTimeline") << "Channel: " << result.error;
+        createdChannels.push_back(std::move(result));
+    }
+}
+
+ofxOceanodeNodeModel* ofxOceanodeTimelineManager::channelNode(const ofxOceanodeTimelineTrack& track) const {
+    if(!track.isChannelTrack() || container == nullptr) return nullptr;
+    auto* canvas = container->getContainerForCanvasID(track.channelCanvas);
+    if(canvas == nullptr) return nullptr;
+    const auto& nodes = canvas->getParameterGroupNodesMap();
+    const auto found = nodes.find(track.channelSource);
+    return found == nodes.end() || found->second == nullptr ? nullptr : &found->second->getNodeModel();
+}
+
+void ofxOceanodeTimelineManager::requestWaveChannel(const TimelineRef& ref, const std::string& trackId) {
+    if(ofxOceanodeTimelineAudioGraph::provider() == nullptr || trackId.empty()) return;
+    pendingWaveChannels.emplace_back(normalizedRef(ref), trackId);
+}
+
+void ofxOceanodeTimelineManager::requestInsertEffect(ofxOceanodeNodeModel& after, const std::string& model) {
+    auto* host = after.getHostContainer();
+    if(host == nullptr) return;
+    pendingEffectEdits.push_back({host->getCanvasID(), after.getParameterGroup().getEscapedName(), model, false});
+}
+
+void ofxOceanodeTimelineManager::requestRemoveEffect(ofxOceanodeNodeModel& effect) {
+    auto* host = effect.getHostContainer();
+    if(host == nullptr) return;
+    pendingEffectEdits.push_back({host->getCanvasID(), effect.getParameterGroup().getEscapedName(), std::string(), true});
+}
+
+void ofxOceanodeTimelineManager::syncChannelStrip(const ofxOceanodeTimelineTrack& track) {
+    if(!track.isChannelTrack() || ofxOceanodeTimelineAudioGraph::provider() == nullptr) return;
+    // (A colour picker dragged sends one a frame: the latest wins.)
+    for(auto& look : pendingStripLooks)
+        if(look.canvas == track.channelCanvas && look.source == track.channelSource) {
+            look.name = track.name;
+            look.color = track.color;
+            return;
+        }
+    pendingStripLooks.push_back({track.channelCanvas, track.channelSource, track.name, track.color});
+}

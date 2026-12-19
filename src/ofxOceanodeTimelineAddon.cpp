@@ -22,7 +22,11 @@ public:
     ofxOceanodeTimelineManager manager;
     ofJson initialEditState;
     void clear() override { manager.clear(); }
-    void beginParameterCache() override { manager.beginParameterCache(); }
+    void beginParameterCache() override {
+        // Patch changes the timeline asked for, before this pass reads it.
+        manager.serviceChannelRequests();
+        manager.beginParameterCache();
+    }
     void evaluateAutomation() override { manager.evaluateAutomation(); }
     void applyAutomation() override { manager.applyAutomation(); }
     void endParameterCache() override { manager.endParameterCache(); }

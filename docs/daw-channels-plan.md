@@ -1,0 +1,413 @@
+# Oceanode as a Reaper-style DAW: plan
+
+Status: plan, nothing built. Written 2026-12-18.
+
+The goal: work in Oceanode as in a classic linear DAW (Reaper, Logic). Add an
+instrument track, put effects after it, mix it, record into it, export the
+song, all without looking at the canvas. The patch builds itself. When the
+song is done, all of its nodes are in a macro, where they can be patched as
+usual: linked to graphics, modulated, re-routed.
+
+## Principles
+
+1. **Built on top, replaces nothing.** Today's tracks, bindings, macro tracks,
+   morphing, folders and canvas work stay as they are. A project that never
+   makes a channel track behaves exactly as today.
+2. **One patch, two ways in.**
+   - Canvas first: today's right-click "Add to Timeline as Instrument...",
+     unchanged.
+   - Timeline first: new. "+ Track → Instrument", which creates the nodes and
+     their routing.
+   - Both end at the same kind of piano-roll track.
+3. **The patch is the only record.** A channel doesn't keep its own list of
+   nodes. It remembers its instrument node and reads the rest from the patch:
+   it follows the instrument's audio output downstream to a MixerPro input.
+   Every node passed on the way is its effect chain, in that order. Effects
+   patched by hand show up immediately.
+4. **Hand edits win.** The timeline never rewires over a hand edit. A path
+   that isn't a plain line (a split, a merge, a feedback loop) is shown as
+   "patched by hand": you can still replace or bypass a single node there,
+   but reordering stays on the canvas.
+5. **Everything lives in one Song macro.** Channels create their nodes inside
+   it, laid out automatically, so the rest of the patch is never touched.
+   Opening the macro shows an ordinary patch.
+6. **The timeline doesn't depend on SuperCollider.** The timeline header says
+   it includes nothing SC-specific "and never will". Wave audio already
+   follows this rule with a provider interface. Channels follow it too: an
+   interface on the timeline/core side, implemented by a bridge in
+   ofxOceanodeSuperCollider.
+
+## Reaper mapping
+
+| Reaper | Oceanode |
+|---|---|
+| Track | Channel track: instrument node → effect nodes → one MixerPro strip |
+| FX chain (track's FX button) | The audio path from the instrument to its strip, read from the patch |
+| FX bypass | The node's On switch: an effect that is Off already passes its first input through (`scNode::addOnToggle(passInputWhenOff)`) |
+| Folder track | Timeline folder ↔ MixerPro submaster (bus) |
+| Sends / receives | MixerPro aux sends and returns |
+| Mixer view | MixerPro window, with its strips kept in step with the tracks |
+| Track mute / solo | MixerPro strip mute / solo (one state, shown in both places) |
+| Media item (audio) | Wave track clip; a wave track gets a strip too |
+| MIDI item | Piano-roll clip (exists) |
+| Record arm, input monitoring | Missing (phase 4) |
+| Render | Timeline Render Audio (exists in ofxOceanodeSuperCollider); stems missing |
+| FX window | Device panel below the timeline: the chain as pads from left to right (closer to Ableton/Bitwig than to Reaper's FX list) |
+| Screensets | A "DAW" workspace layout: timeline, mixer and device panel docked, canvas hidden |
+
+There's no clip launcher; that's the Ableton model.
+
+## What exists already
+
+- **Instruments:** `getTimelineInstrument` on `scSynthdef`, `scVST` and most
+  box synths. Piano roll, drum grid and chord tracks are built on it.
+- **Keyboard play:** "Bind MIDI Keyboard (Pitch / Gate)" on a node
+  (`getMidiKeyboardInstrument`, ofxOceanodeContainerMidiOsc.cpp).
+- **Building the patch from code:**
+  - `createNodeFromName`, `createConnection` and `getAllConnections`
+  - copy and paste of nodes with their connections
+  - `encapsulateSelectedNodes(..., moveTimelineIntoMacro)`
+  - `beginCanvasEdit` / `endCanvasEdit` for undo
+- **Macro routing:** every registered type gets a macro router, `ScBus`
+  included.
+- **Track structure:** timeline bindings name their canvas, so tracks can
+  automate nodes inside the Song macro. `duplicateTrack(sequence, id)`
+  exists.
+- **Mixer:** MixerPro has strips with name, colour, mute and solo, plus
+  inserts, sends, buses, sidechain and the master chain.
+- **Export:** Timeline Render Audio, through `ofxOceanodeTimelineRender`.
+- **Classifying nodes:** synthdefs register as `SC <name>*` under categories
+  such as `Source/...` and `Effect/...`, and their metadata declares their
+  controls and audio ports. Together these classify them (see "The
+  audio-graph provider"). Box synths don't follow the categories: `scEchoBox`
+  and `scSpectralFilterBox` are effects registered under `boxSynths`, so box
+  synths declare their role in code.
+
+## What's missing
+
+- **MixerPro strip API.** It has no public API for strips. It can only add a
+  strip at the end (`addTrack`) or remove the last one (`removeLastTrack`).
+  Deleting or reordering a middle channel needs insert, remove and move at an
+  index.
+- **Instrument picker.** No way to choose an instrument or effect from the
+  timeline: "+ Track" lists node-backed tracks greyed out.
+- **Channel model.** No channel concept on tracks.
+- **Recording.** No record path into the timeline: neither notes nor
+  automation. Audio recording (`scMultiTrackRecorder`) doesn't land as wave
+  clips.
+- **Shared undo.** The canvas and the timeline keep separate undo histories.
+  The controller already interleaves timeline histories (`undoOrder`), which
+  is where a combined channel step can hook in.
+
+## Architecture
+
+### The channel on a track
+
+Add to `ofxOceanodeTimelineTrack`, saved with the timeline:
+
+```
+std::string channelSource;   // escaped name of the instrument node (empty: not a channel)
+std::string channelCanvas;   // its canvas id, relative like macroCanvas
+```
+
+Nothing else is stored. The chain, the mixer and the strip are read from the
+patch on demand, and the result is cached against `getNodesRevision()` and a
+connections revision.
+
+The existing note-group bindings stay as they are: a channel track is an
+ordinary piano-roll track plus `channelSource`. Without `channelSource` it is
+today's instrument track.
+
+### The audio-graph provider
+
+A new interface beside the wave audio provider. It is implemented in
+ofxOceanodeSuperCollider and registered at setup. With no provider, the
+channel menus are hidden.
+
+```
+struct ofxOceanodeTimelineAudioGraphProvider {
+    // Picker
+    std::vector<ModelInfo> instrumentModels();   // name, category, display name
+    std::vector<ModelInfo> effectModels();
+    // Patch
+    ChainInfo readChain(ofxOceanodeContainer&, const std::string& sourceNode);
+        // nodes in order, the mixer node, its strip, and whether the path is plain
+    bool insertEffect(...), removeEffect(...), moveEffect(...), replaceNode(...);
+    bool setBypassed(node, bool);
+    // Mixer
+    StripRef ensureStrip(ofxOceanodeContainer&, const std::string& sourceNode);
+        // finds or creates the Song mixer and its scOutput
+    void setStripName / setStripColor / setStripMute / setStripSolo(...);
+    void removeStrip(StripRef), moveStrip(StripRef, int index);
+    void assignStripToBus(StripRef, int bus);   // folders ↔ submasters
+};
+```
+
+The provider decides which models are instruments and which are effects,
+without creating throwaway SuperCollider nodes to ask them.
+
+- **Box synths** (C++ nodes) declare their role with a static trait.
+- **Synthdefs** are classified from what their `.txarcmeta` already
+  declares, at registration time. The rule was checked against OceanAudio's
+  collection, 472 synthdefs:
+
+  "Voice mark" below means the synthdef has a control with units `voice`
+  (`OceanodeVoice.mark` in its source), which makes it an `scSynthdefVoices`
+  node.
+
+  | Role | Rule | Count |
+  |---|---|---|
+  | Pitched instrument | category `Source/...`, a `pitch`/`note`/`midinote` control, and either a `gate` or a voice mark | 91 |
+  | Unpitched instrument (drum, one-shot) | category `Source/...`, a voice mark or a `gate`, no MIDI pitch control (Hihat, Snare, the 808s, KickDrum, SimpleSine...) | 49 |
+  | Effect | category `Effect/...`, `Effects/...` or `Spatial/...`, and an audio input (a spec with units `input`) | 228 |
+  | Not offered | `Modulation`, `Routing`, `Mixing`, `Utilities`; sources with neither a gate nor a voice mark (Feedback, DynKlang, CrossLooper...) | the rest (14 sources) |
+
+  - The category picks the family and the ports decide whether the
+    synthdef can be used in that family. So GrainFreeze (an `Effect` with
+    gate and pitch) is an effect, and the physical models that have an
+    excitation input are still instruments.
+  - **Raw oscillators are instruments.** 48 of them (Analog, SuperSaw,
+    CheapSaw...) are voice synthdefs marked `envelope: true`. A channel
+    creates every voice synthdef with Voice Mode on. The node then has its
+    own Gate and Attack / Decay / Sustain / Release, and each note is a voice
+    whose gate level is its velocity. The piano roll already plays these
+    today; nothing new is needed.
+  - **Not `levels` as a pseudo-gate.** With no envelope every note would
+    click, there would be no release, and each channel slot could play only
+    one note at a time. A source that should be playable and has no voice
+    mark gets one in its source instead (one line in its `.scd`).
+  - Unpitched instruments include synthdefs whose pitch control has another
+    name (`hz`, `freq`, `sawpitch`, `pitch1`). They play the same sound on
+    every key. A later addition: let the voice mark name the pitch control.
+  - The metadata's `type` field can't be used: it says `source` on every
+    synthdef.
+  - Exceptions use an optional `role` key in the metadata (`instrument`,
+    `drum`, `effect`, `none`) that overrides the rule. No synthdef needs one
+    today.
+  - Every unpitched instrument in this collection is a voice synthdef, so
+    the timeline already sees them as instruments. An unpitched channel gets
+    a one-row hit track; grouping several into one drum grid can come later.
+  - Four synthdefs use `Effects/` instead of `Effect/`. The rule accepts
+    both, but they should be renamed.
+  - Other apps' collections weren't surveyed: run the classification over
+    each one before relying on it.
+
+To read the chain, the provider follows the instrument's first `ScBus`
+output. At a node with several audio inputs or outputs, the first `ScBus`
+input and output are "the chain". Anything else (another output used, or a
+second source feeding in) makes the path "not plain".
+
+### Combined undo
+
+Every channel action runs inside one `beginCanvasEdit` / `beginTimelineEdit`
+pair, and is recorded in the controller's `undoOrder` as a single linked step.
+One Cmd+Z undoes both the patch change and the track change.
+
+### Things to keep in mind
+
+- The controller never calls `setEditTarget`, so id-only manager lookups find
+  nothing. New UI code has to use the `(sequence, id)` overloads.
+- Each timeline has its own players and clock (multi-timeline). Channel
+  tracks belong to whichever timeline the Song macro's editor shows.
+
+## Phases
+
+Each phase ends usable. Sizes are relative, not dated.
+
+### Phase 1: an instrument from the timeline, routed (medium)
+
+- Add the provider interface and the SC bridge, with the picker lists
+  (instruments only).
+- Add a public MixerPro strip API: append a strip, name, colour, mute and
+  solo. Index operations come in phase 2.
+- **Song macro:** the first channel creates a "Song" macro on the timeline's
+  canvas, with one MixerPro and one `scOutput` inside it. Confirm here that
+  audio leaves the macro through an `ScBus` router. If it doesn't, the
+  output stays inside the macro.
+- **"+ Track → Instrument...":**
+  1. pick a model;
+  2. create the node in the Song macro, auto-placed;
+  3. connect it to a new strip;
+  4. run today's note-group setup (`requestNoteGroupSetup`);
+  5. set `channelSource`.
+- Strip name and colour follow the track (rename and colour changes).
+- Undo the whole action as one step.
+
+**Done when** you can open an empty project, add three instruments from the
+timeline, draw notes and hear all three through MixerPro, without opening the
+canvas. Undo removes an instrument cleanly.
+
+**As built (branch `daw-channels` in ofxOceanodeTimeline and
+ofxOceanodeSuperCollider; ofxOceanode untouched):**
+
+- **Timeline side:**
+  - `ofxOceanodeTimelineAudioGraph.h` holds the provider interface and a
+    static slot for it.
+  - Tracks have `channelSource` / `channelCanvas`, saved only when set.
+    Copies (duplicate, paste, split) are plain instrument tracks.
+  - `createInstrumentTrack` builds the track the instrument dialog would,
+    without the dialog. The dialog itself is unchanged.
+  - Requests run in the root update (`serviceChannelRequests`, from
+    `beginParameterCache`).
+  - "+ Track > Instrument" lists the instruments by category, with a search
+    field.
+  - Strip name and colour follow the track's renames and colour changes,
+    queued to the update.
+- **SuperCollider side:**
+  - `integration/scTimelineChannels.h` is header only, included from
+    `ofxOceanodeSuperCollider.cpp` behind `OFXOCEANODESC_HAS_TIMELINE`.
+  - Synthdefs are classified as they register. The box synths are a named
+    list.
+  - The Song macro holds one Mixer Pro and one Output (the output sits inside
+    the macro). Voice synthdefs are made with Voice Mode on.
+  - Mixer Pro has `claimStrip`, `stripInput`, `stripOfInput` and
+    `setStripLook`, built on its existing internals.
+- **Undo, for now:**
+  - Creating a channel is one timeline undo step: undo removes the track,
+    redo brings it back.
+  - The node and its strip stay in the Song macro as plain patch. Canvas
+    history records no parameter values, so undoing them through the canvas
+    would leave an empty strip.
+  - Removing them with the track needs its own inverse: an `undoOrder` entry
+    linked to the canvas edit's serial, and a strip removal at any index.
+    That comes with phase 2's "Delete track".
+- **Test:** `tests/channel_tracks_regression.py`, with a fake provider on
+  the real core.
+- **After the first try (2026-12-19):**
+  - **Silent synthdefs.** Analog was silent because its `Levels` starts at
+    0. A new channel now raises a zero `Levels`/`Level`/`Amp` to 0.5.
+  - **Voice Mode defaults.** In `scSynthdefVoices`, Pan now starts at 0.5
+    and Panner PanX starts on, so a voice synth is centred however it is
+    made.
+  - **Project channel count.** A new toolbar field beside the meter, saved
+    with the global settings. A new Song mixer is made that wide, and new
+    voice synthdefs get it as their N Chan.
+  - **Instrument panel, a first version of the device panel.** It is a
+    strip inside the timeline window, under its scrollbar, shown while one
+    instrument track is selected, with a header that folds it. (A first
+    try as a separate window was easy to lose.) It shows the selected instrument track's chain as compact pads
+    (2 rows of knobs, toggles and lists), then a mixer pad.
+    - Box synths get an "Open editor" button.
+    - Each control keeps the parameter's right-click menu. A control driven
+      by a cable or the timeline follows its value and can't be turned.
+    - Shift-drag for fine changes, double-click to reset, Cmd-click to type
+      a value.
+  - **Track meter.** Instrument tracks have a small VU meter left of M. It
+    reads their Mixer Pro strip (`stripLevel`, which keeps the strip's
+    meters read while asked).
+
+### Phase 2: a track behaves like a Reaper track (medium)
+
+- **Device panel** (below the timeline, Ableton/Bitwig style): the selected
+  track's chain read from the patch, as pads from left to right.
+  - Order: the instrument, then each effect in signal order, then the mixer
+    strip at the right end (fader, pan, sends, MixerPro's inserts; a click
+    opens the MixerPro window).
+  - A **"+"** between pads inserts an effect there. Drag a pad to reorder.
+    Right-click a pad to replace or remove it.
+  - **Compact, like Ableton's devices.** The panel has one fixed, low height
+    (about 150 px); pads only grow sideways, and the row scrolls sideways.
+    - The pad's face uses small widgets, not the canvas's labelled sliders:
+      - a float or int is a small knob with a short label and its value
+        under it;
+      - a bool is a small toggle button;
+      - a dropdown is a compact combo;
+      - a vector is a tiny bar strip.
+    - A face holds up to about 8 controls, in a grid of 2 rows × 4.
+    - Each face control keeps the parameter's right-click menu (timeline,
+      MIDI, modulation) through the existing `drawParameterMenu` hooks.
+    - A driven parameter shows as driven. Its knob follows the value and
+      can't be turned.
+    - Fine adjustment: Shift-drag; double-click resets to the default. A
+      value can be typed by clicking it.
+  - **The face is a choice of controls, not all of them.**
+    - Main controls: a synthdef can name them in its metadata; otherwise
+      the first 8 that aren't audio ports or voice settings.
+    - The user can swap them from the pad's menu ("Choose controls"),
+      saved with the node.
+  - **Everything else is one click away, never on the face:**
+    - "All parameters" opens a popover beside the pad with the full list in
+      the canvas widgets. It closes when you click elsewhere.
+    - Nodes with a window of their own (box synths, VST, MixerPro) get a
+      button that opens or docks that window instead.
+    - Need to check: `ofxOceanodeNodeGui::constructGui` assumes the canvas
+      (zoom, position), so the popover may need a panel mode of it.
+  - **Shared knob widget.** MixerPro, PolyMixer and the timeline each have
+    a private knob (`scMixerPro::drawKnob`, `scPolyMixer::drawPanKnob`,
+    the timeline's gain and chance knobs). Make one compact knob in core
+    and use it in the pads. The others can move to it later.
+  - A branched part of the path is a "patched by hand" pad, with a button
+    that shows it on the canvas.
+  - A pad can be folded to just its name and bypass switch, to fit long
+    chains.
+- **Track header:** the same chain in short (effect names and bypass), for
+  when the device panel is closed.
+  - Replace carries over parameters with matching names, and re-points the
+    timeline automation bound to them. Automation it can't re-point is
+    reported, not silently dropped.
+- **Mute / solo:** timeline mute and solo drive the strip, as one state.
+- **Delete track:** asks whether to delete its nodes and strip too, or keep
+  them as plain patch. This needs MixerPro to remove a strip at any index.
+- **Track order:** reordering tracks reorders strips (MixerPro moves a strip).
+- **Duplicate track:** creates an identical graph. It copies the instrument
+  and every node of its chain as new nodes with the same settings, connected
+  the same way, into a new MixerPro strip with the same strip settings. The
+  clips and automation are copied and re-pointed at the new nodes.
+  - Built on copy and paste with connections, inside one combined undo step.
+  - A path that isn't plain copies the nodes the channel can see. Anything
+    branching off is reported.
+  - A plain instrument track keeps today's duplicate, which copies only the
+    track.
+- **"Add to Timeline as Channel"** beside today's "as Instrument...". It
+  adopts a node patched by hand. If its audio already reaches a MixerPro, it
+  reads that chain; if it goes nowhere, it offers to route it to the Song
+  mixer.
+- **Promote / release:** turns a plain instrument track into a channel, or a
+  channel back into a plain instrument track.
+
+**Done when** a song with several tracks can be built, re-ordered,
+duplicated, effected and cleaned up from the timeline alone. A hand edit on
+the canvas shows up in the track's chain.
+
+### Phase 3: mixer structure (small to medium)
+
+- **Folders ↔ submasters:** putting a channel in a folder routes its strip
+  to that folder's bus.
+- **Sends:** a send from the track header to a return, plus "New return
+  with effect".
+- **Wave tracks:** a wave track gets a strip. This needs the wave audio
+  provider's output to land on a MixerPro input instead of going straight
+  out.
+- **Selection:** selecting a track selects its strip in the MixerPro window,
+  and the other way round.
+
+### Phase 4: live input and recording (large)
+
+- **Input follows the track:** one MIDI keyboard plays the selected track (or
+  the armed one). This builds on the existing keyboard binding: re-bind it
+  when the selection changes.
+- **Record arm, count-in, loop and overdub:** record notes into a new
+  piano-roll clip, with quantise afterwards.
+- **Automation recording:** moving a bound parameter while playing in
+  "Write" or "Touch" mode writes curve points.
+- **Audio recording:** record a strip's input (or an external input) into a
+  new wave clip, using the multitrack recorder.
+
+### Phase 5: finishing (small to medium)
+
+- **Export stems:** one file per channel or bus, built on Timeline Render
+  Audio.
+- **DAW workspace:** timeline, device panel and mixer docked together,
+  toggled with one key.
+- **Channel presets:** save and load a channel (instrument + chain + strip
+  settings) as a file.
+
+## Open decisions
+
+1. **Delete track default:** delete the nodes, or keep them as a plain patch?
+2. **One Song macro per timeline, or one per project?** One per timeline
+   keeps separate songs separate; one per project shares a single mixer.
+3. **Do mute and solo always follow?** Or only while the strip isn't
+   automated or published elsewhere?
+4. **Channel width:** use the instrument's `N Chan` and let the MixerPro
+   adapter convert, or force the mixer's width?

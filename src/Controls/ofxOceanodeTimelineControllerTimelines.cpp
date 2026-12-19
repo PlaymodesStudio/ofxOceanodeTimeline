@@ -3,6 +3,9 @@
 // menu, and the further Timeline windows the main controller hosts.
 
 #include "ofxOceanodeTimelineController.h"
+#include "ofxOceanodeTimelineKnob.h"
+#include "Nodes/ofxOceanodeNodeModel.h"
+#include <unordered_set>
 #include "Editors/ofxOceanodeTimelineLaneEditorUi.h"
 
 #include "Managers/ofxOceanodeContainer.h"
@@ -780,6 +783,9 @@ void ofxOceanodeTimelineController::drawAddTrackMenu(ofxOceanodeTimelineManager&
     };
 
     contextMenuSection("New track", false);
+    // An instrument made for this track, with its mixer strip (channel tracks;
+    // only when an audio addon builds them).
+    drawInstrumentMenu(timeline, playheadBeat);
     // A Wave Track is made together with its first audio clip: the file is
     // chosen first (after the track loop), so cancelling leaves no empty track.
     if(ImGui::MenuItem("Wave track...")) {
@@ -861,6 +867,119 @@ void ofxOceanodeTimelineController::drawAddTrackMenu(ofxOceanodeTimelineManager&
     tip("Right-click a parameter on the canvas and choose Add to Timeline as Piano Roll...,\n"
         "or open an instrument node's menu and choose Add to Timeline as Instrument...");
     ImGui::EndPopup();
+}
+
+// "+ Track > Instrument": the provider's instruments (ofxOceanodeTimelineAudioGraph.h),
+// in a submenu per category, or a flat list while searching. The choice is
+// made at the next update; serviceCreatedChannels picks up the new track.
+void ofxOceanodeTimelineController::drawInstrumentMenu(ofxOceanodeTimelineManager& timeline, double playheadBeat) {
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    const auto shown = scopeRef();
+    auto* canvas = provider == nullptr ? nullptr : timeline.canvasContainer(shown.canvas);
+    if(canvas == nullptr) return;
+    if(!ImGui::BeginMenu("Instrument")) {
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("A synth on a track of its own, with its own mixer strip: made in this canvas's\n"
+                              "Song macro, playing into the Song's Mixer Pro. A clip opens at the playhead.");
+        return;
+    }
+    if(ImGui::IsWindowAppearing()) {
+        channelFilter[0] = '\0';
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::SetNextItemWidth(220.0f);
+    ImGui::InputTextWithHint("##channelFilter", "Search", channelFilter, sizeof(channelFilter));
+    using Role = ofxOceanodeTimelineAudioModel::Role;
+    auto matches = [](const std::string& text, const char* filter) {
+        std::string a = ofToLower(text), b = ofToLower(std::string(filter));
+        return a.find(b) != std::string::npos;
+    };
+    auto item = [&](const ofxOceanodeTimelineAudioModel& model, bool withCategory) {
+        std::string label = model.label;
+        if(model.role == Role::Drum) label += "  (drum)";
+        if(withCategory && !model.category.empty()) label += "  - " + model.category;
+        if(!ImGui::MenuItem((label + "##" + model.name).c_str())) return;
+        // A colour of its own, by how many channels the timeline has.
+        static const ofColor palette[] = {
+            ofColor(232, 92, 82), ofColor(240, 160, 60), ofColor(222, 200, 70), ofColor(110, 196, 92),
+            ofColor(60, 186, 170), ofColor(70, 150, 230), ofColor(150, 110, 220), ofColor(220, 100, 170)};
+        size_t channels = 0;
+        for(const auto& track : scope(timeline).tracks) if(track.isChannelTrack()) ++channels;
+        timeline.requestChannel(shown, model.name, model.label, palette[channels % (sizeof(palette) / sizeof(palette[0]))],
+                                std::max(0.0, playheadBeat));
+    };
+    bool any = false;
+    const auto models = provider->audioModels(*canvas);
+    if(channelFilter[0] != '\0') {
+        for(const auto& model : models) {
+            if(model.role == Role::Effect) continue;
+            if(!matches(model.label, channelFilter) && !matches(model.category, channelFilter)) continue;
+            any = true;
+            item(model, true);
+        }
+    } else {
+        // In the provider's order: grouped by category.
+        std::string category;
+        bool started = false, open = false;
+        for(const auto& model : models) {
+            if(model.role == Role::Effect) continue;
+            any = true;
+            if(!started || model.category != category) {
+                if(open) ImGui::EndMenu();
+                started = true;
+                category = model.category;
+                open = ImGui::BeginMenu(((category.empty() ? std::string("Other") : category) + "##channelCategory").c_str());
+            }
+            if(open) item(model, false);
+        }
+        if(open) ImGui::EndMenu();
+    }
+    if(!any) ImGui::TextDisabled(channelFilter[0] != '\0' ? "No instrument matches." : "No instruments are available.");
+    ImGui::EndMenu();
+}
+
+void ofxOceanodeTimelineController::serviceCreatedChannels(ofxOceanodeTimelineManager& timeline) {
+    ofxOceanodeTimelineManager::CreatedChannel created;
+    while(timeline.consumeCreatedChannel(created)) {
+        if(!created.error.empty()) {
+            channelErrorMessage = created.error;
+            requestChannelErrorPopup = true;
+        }
+        if(created.trackId.empty() || !(ofxOceanodeTimelineManager::normalizedRef(scopeRef()) == created.ref)) continue;
+        // After the selected track, selected, with its clip open (as the
+        // instrument dialog leaves a new track).
+        placeNewTrack(timeline, created.trackId);
+        selectedClips.clear();
+        selectedTracks = {created.trackId};
+        channelPanelOpen = true;   // its synth's controls, under the timeline once docked
+        const auto* track = timeline.getTrack(scope(timeline), created.trackId);
+        if(track != nullptr && !track->noteGroups.empty() && !created.clipId.empty()) {
+            const auto members = track->noteGroups.front().members();
+            editorAnchorBindingId = members.empty() ? std::string() : members.front();
+            editorState.editorTrackId = created.trackId;
+            editorState.editorClipId = created.clipId;
+            editorState.editorLaneId = created.laneId;
+            editorRowScope = {};
+            editorState.clipEditorOpen = true;
+        }
+    }
+    for(std::string error; timeline.consumeChannelError(error);) {
+        channelErrorMessage = error;
+        requestChannelErrorPopup = true;
+    }
+    if(requestChannelErrorPopup) {
+        ImGui::OpenPopup("Instrument##channelError");
+        requestChannelErrorPopup = false;
+    }
+    centerNextModal();
+    if(ImGui::BeginPopupModal("Instrument##channelError", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushTextWrapPos(420.0f);
+        ImGui::TextUnformatted(channelErrorMessage.c_str());
+        ImGui::PopTextWrapPos();
+        if(ImGui::Button("OK") || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
 }
 
 void ofxOceanodeTimelineController::placeNewTrack(ofxOceanodeTimelineManager& timeline, const std::string& trackId) {
@@ -1364,4 +1483,366 @@ void ofxOceanodeTimelineController::requestPlacedScope(ofxOceanodeTimelineManage
     auto* placed = timeline.placedTimeline(scope(timeline), track);
     if(placed == nullptr || !timeline.refOf(*placed, pendingScope)) return;
     pendingScopeRequested = true;
+}
+
+// ---- Instrument panel (channel tracks; docs/daw-channels-plan.md) ----
+
+ofxOceanodeNodeModel* ofxOceanodeTimelineController::trackInstrumentNode(ofxOceanodeTimelineManager& timeline,
+                                                                         const ofxOceanodeTimelineTrack& track) const {
+    if(auto* node = timeline.channelNode(track)) return node;
+    if(container == nullptr) return nullptr;
+    for(const auto& group : track.noteGroups) {
+        for(const auto* id : {&group.gateBindingId, &group.pitchBindingId}) {
+            if(id->empty()) continue;
+            for(const auto& binding : track.bindings) {
+                if(binding.id != *id || binding.parameterPath.empty()) continue;
+                if(auto* parameter = container->findTimelineParameter(binding.parameterPath))
+                    if(auto* node = parameter->getNodeModel()) return node;
+            }
+        }
+    }
+    return nullptr;
+}
+
+namespace {
+// What a pad shows of a node: numbers, switches and lists a hand sets. Not
+// audio ports, outputs, read-only values, nor the note inputs the timeline plays.
+bool padParameter(ofxOceanodeAbstractParameter& parameter) {
+    const auto flags = parameter.getFlags();
+    if(flags & ofxOceanodeParameterFlags_ReadOnly) return false;
+    if((flags & ofxOceanodeParameterFlags_DisableInConnection) && !(flags & ofxOceanodeParameterFlags_DisableOutConnection))
+        return false; // an output
+    const std::string type = parameter.valueType();
+    if(type != typeid(float).name() && type != typeid(int).name() && type != typeid(bool).name() &&
+       type != typeid(std::vector<float>).name() && type != typeid(std::vector<int>).name()) return false;
+    static const std::set<std::string> notes = {"pitch", "gate", "velocity", "vel", "note", "midinote", "n chan", "on"};
+    return notes.count(ofToLower(parameter.getName())) == 0;
+}
+
+std::string padValueText(float value, float range, bool integer) {
+    char text[32];
+    if(integer) std::snprintf(text, sizeof(text), "%d", static_cast<int>(std::round(value)));
+    else if(std::abs(range) >= 100.0f) std::snprintf(text, sizeof(text), "%.0f", value);
+    else if(std::abs(range) >= 10.0f) std::snprintf(text, sizeof(text), "%.1f", value);
+    else std::snprintf(text, sizeof(text), "%.2f", value);
+    return text;
+}
+}
+
+float ofxOceanodeTimelineController::channelPanelHeight() const {
+    const float scale = ImGui::GetFontSize() / 13.0f;
+    const float bar = ImGui::GetFrameHeight() + 4.0f * scale;
+    if(!channelPanelOpen) return bar;
+    const float pad = ImGui::GetFrameHeight() + 4.0f * scale + 2.0f * ofxOceanodeTimelineKnob::kHeight * scale + 12.0f * scale;
+    return bar + pad + ImGui::GetStyle().ScrollbarSize + 8.0f * scale;
+}
+
+void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager& timeline, float height) {
+    if(container == nullptr || channelPanelTrack.empty()) return;
+    auto& sequence = scope(timeline);
+    const ofxOceanodeTimelineTrack* track = timeline.getTrack(sequence, channelPanelTrack);
+    ofxOceanodeNodeModel* source = track != nullptr ? trackInstrumentNode(timeline, *track) : nullptr;
+    if(source == nullptr) return;
+    const float width = ImGui::GetContentRegionAvail().x;
+    ImGui::BeginChild("##instrumentPanel", ImVec2(width, height), false, ImGuiWindowFlags_NoScrollbar);
+    // Its header: fold or unfold, and whose it is.
+    {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + width, at.y + ImGui::GetFrameHeight() + 2.0f),
+                                                  IM_COL32(28, 28, 32, 255));
+        ImGui::SetCursorScreenPos(ImVec2(at.x + 4.0f, at.y + 1.0f));
+        if(ImGui::ArrowButton("##foldInstrumentPanel", channelPanelOpen ? ImGuiDir_Down : ImGuiDir_Right))
+            channelPanelOpen = !channelPanelOpen;
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip(channelPanelOpen ? "Fold the instrument panel" : "Unfold the instrument panel");
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(("Instrument: " + track->name).c_str());
+        if(!channelPanelOpen) {
+            ImGui::EndChild();
+            return;
+        }
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + 4.0f));
+    }
+    // The pads, side by side, scrolling sideways.
+    ImGui::BeginChild("##instrumentPads", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar);
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    const auto chain = provider != nullptr ? provider->channelChain(*source) : std::vector<ofxOceanodeNodeModel*>{source};
+    auto* mixer = provider != nullptr ? provider->channelMixer(*source) : nullptr;
+    std::unordered_set<ofxOceanodeAbstractParameter*> bound;
+    timeline.collectBoundParameters(bound);
+    const ImU32 accent = ImGui::ColorConvertFloat4ToU32(ImVec4(track->color.r / 255.0f, track->color.g / 255.0f,
+                                                               track->color.b / 255.0f, 1.0f));
+    const float scale = ImGui::GetFontSize() / 13.0f;
+    const float columnWidth = ofxOceanodeTimelineKnob::kWidth * scale, rowHeight = ofxOceanodeTimelineKnob::kHeight * scale;
+    const float headerHeight = ImGui::GetFrameHeight() + 4.0f * scale;
+    const float padHeight = headerHeight + 2.0f * rowHeight + 12.0f * scale;
+    auto* extension = container->getAutomationExtension();
+    auto& io = ImGui::GetIO();
+
+    // One control of a pad, in a column-wide cell.
+    auto control = [&](ofxOceanodeAbstractParameter& parameter) {
+        const std::string name = parameter.getName();
+        const std::string type = parameter.valueType();
+        const bool driven = bound.count(&parameter) > 0 || parameter.hasInConnection();
+        ImGui::PushID(name.c_str());
+        bool typeValue = false;
+        if(type == typeid(bool).name()) {
+            auto& p = parameter.cast<bool>().getParameter();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImGui::BeginDisabled(driven);
+            ImGui::PushStyleColor(ImGuiCol_Button, p.get() ? ImGui::ColorConvertU32ToFloat4(accent) : ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+            if(ImGui::Button((p.get() ? "On##b" : "Off##b"), ImVec2(columnWidth - 6.0f * scale, 0.0f))) p.set(!p.get());
+            ImGui::PopStyleColor();
+            ImGui::EndDisabled();
+            ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + 2.0f * scale));
+            ImGui::PushClipRect(ImGui::GetCursorScreenPos(), ImVec2(at.x + columnWidth, at.y + rowHeight), true);
+            ImGui::TextDisabled("%s", name.c_str());
+            ImGui::PopClipRect();
+        } else if(type == typeid(int).name() && !parameter.getDropdownOptions().empty()) {
+            auto& p = parameter.cast<int>().getParameter();
+            const auto options = parameter.getDropdownOptions();
+            const int current = ofClamp(p.get(), 0, static_cast<int>(options.size()) - 1);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImGui::BeginDisabled(driven);
+            ImGui::SetNextItemWidth(columnWidth - 6.0f * scale);
+            if(ImGui::BeginCombo("##list", options[current].c_str(), ImGuiComboFlags_NoArrowButton)) {
+                for(int i = 0; i < static_cast<int>(options.size()); ++i)
+                    if(ImGui::Selectable(options[i].c_str(), i == current)) p.set(i);
+                ImGui::EndCombo();
+            }
+            ImGui::EndDisabled();
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s", name.c_str(), options[current].c_str());
+            ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + 2.0f * scale));
+            ImGui::PushClipRect(ImGui::GetCursorScreenPos(), ImVec2(at.x + columnWidth, at.y + rowHeight), true);
+            ImGui::TextDisabled("%s", name.c_str());
+            ImGui::PopClipRect();
+        } else {
+            // A number, or a vector of them (turned as one: every entry takes the value).
+            float value = 0.0f, lo = 0.0f, hi = 1.0f, reset = 0.0f;
+            bool integer = false, mixed = false;
+            std::function<void(float)> apply;
+            if(type == typeid(float).name()) {
+                auto& o = parameter.cast<float>();
+                auto& p = o.getParameter();
+                value = p.get(); lo = p.getMin(); hi = p.getMax(); reset = o.getDefaultValue();
+                apply = [&p](float v) { p.set(v); };
+            } else if(type == typeid(int).name()) {
+                auto& o = parameter.cast<int>();
+                auto& p = o.getParameter();
+                value = static_cast<float>(p.get()); lo = static_cast<float>(p.getMin()); hi = static_cast<float>(p.getMax());
+                reset = static_cast<float>(o.getDefaultValue());
+                integer = true;
+                apply = [&p](float v) { p.set(static_cast<int>(std::round(v))); };
+            } else if(type == typeid(std::vector<float>).name()) {
+                auto& o = parameter.cast<std::vector<float>>();
+                auto& p = o.getParameter();
+                const auto values = p.get();
+                value = values.empty() ? 0.0f : values.front();
+                for(float v : values) if(v != value) mixed = true;
+                lo = p.getMin().empty() ? 0.0f : p.getMin().front();
+                hi = p.getMax().empty() ? 1.0f : p.getMax().front();
+                const auto defaults = o.getDefaultValue();
+                reset = defaults.empty() ? lo : defaults.front();
+                apply = [&p](float v) {
+                    auto values = p.get();
+                    if(values.empty()) values.push_back(v);
+                    for(auto& entry : values) entry = v;
+                    p.set(values);
+                };
+            } else {
+                auto& o = parameter.cast<std::vector<int>>();
+                auto& p = o.getParameter();
+                const auto values = p.get();
+                value = values.empty() ? 0.0f : static_cast<float>(values.front());
+                for(int v : values) if(static_cast<float>(v) != value) mixed = true;
+                lo = p.getMin().empty() ? 0.0f : static_cast<float>(p.getMin().front());
+                hi = p.getMax().empty() ? 1.0f : static_cast<float>(p.getMax().front());
+                const auto defaults = o.getDefaultValue();
+                reset = defaults.empty() ? lo : static_cast<float>(defaults.front());
+                integer = true;
+                apply = [&p](float v) {
+                    auto values = p.get();
+                    if(values.empty()) values.push_back(0);
+                    for(auto& entry : values) entry = static_cast<int>(std::round(v));
+                    p.set(values);
+                };
+            }
+            if(ofxOceanodeTimelineKnob::knob("##knob", value, lo, hi, reset, name.c_str(),
+                                             padValueText(value, hi - lo, integer), integer, mixed, driven, accent))
+                apply(value);
+            typeValue = !driven && ImGui::IsItemClicked() && (io.KeySuper || io.KeyCtrl);
+            if(typeValue) ImGui::OpenPopup("##typeValue");
+            if(ImGui::BeginPopup("##typeValue")) {
+                if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+                float typed = value;
+                ImGui::SetNextItemWidth(90.0f * scale);
+                if(ImGui::InputFloat("##typed", &typed, 0.0f, 0.0f, integer ? "%.0f" : "%.3f",
+                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    apply(ofClamp(typed, lo, hi));
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+        }
+        // The parameter's own menu (Add to Timeline, ...), as on the canvas.
+        if(extension != nullptr && ImGui::BeginPopupContextItem("##parameterMenu")) {
+            extension->drawParameterMenu(parameter);
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    };
+
+    auto pad = [&](ofxOceanodeNodeModel& node, bool removable) {
+        std::vector<ofxOceanodeAbstractParameter*> controls;
+        ofxOceanodeAbstractParameter* on = nullptr;
+        for(auto& entry : node.getParameterGroup()) {
+            auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(entry.get());
+            if(parameter == nullptr) continue;
+            if(ofToLower(parameter->getName()) == "on" && parameter->valueType() == typeid(bool).name()) on = parameter;
+            if(padParameter(*parameter)) controls.push_back(parameter);
+        }
+        // A node with an editor window of its own (box synths): that window
+        // holds its controls; the pad opens it.
+        const bool ownWindow = node.canShowNodeWindow();
+        const int columns = ownWindow ? 0 : static_cast<int>((controls.size() + 1) / 2);
+        const float width = std::max(150.0f * scale, columns * columnWidth + 14.0f * scale);
+        ImGui::PushID(&node);
+        ImGui::BeginChild("##pad", ImVec2(width, padHeight), true, ImGuiWindowFlags_NoScrollbar);
+        if(on != nullptr) {
+            auto& p = on->cast<bool>().getParameter();
+            bool enabled = p.get();
+            if(ImGui::Checkbox("##on", &enabled)) p.set(enabled);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip(enabled ? "On: click to switch it off (an effect then passes its input through)"
+                                                                 : "Off: click to switch it on");
+            ImGui::SameLine(0.0f, 4.0f * scale);
+        }
+        ImGui::AlignTextToFramePadding();
+        std::string label = node.getParameterGroup().getName();
+        if(label.rfind("SC ", 0) == 0) label = label.substr(3);
+        ImGui::TextUnformatted(label.c_str());
+        if(removable) {
+            ImGui::SameLine();
+            if(ImGui::SmallButton("x##removeEffect")) timeline.requestRemoveEffect(node);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this effect: what feeds it then feeds what it fed.");
+        }
+        if(ownWindow) {
+            ImGui::SameLine();
+            if(ImGui::SmallButton("Edit")) node.showNodeWindow();
+            ImGui::Spacing();
+            ImGui::TextDisabled("Its own window holds\nits controls.");
+            if(ImGui::Button("Open editor", ImVec2(-1.0f, 0.0f))) node.showNodeWindow();
+        } else if(controls.empty()) {
+            ImGui::TextDisabled("Nothing to set.");
+        } else {
+            const ImVec2 base(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + 2.0f * scale);
+            for(size_t i = 0; i < controls.size(); ++i) {
+                ImGui::SetCursorScreenPos(ImVec2(base.x + static_cast<float>(i / 2) * columnWidth,
+                                                 base.y + static_cast<float>(i % 2) * rowHeight));
+                control(*controls[i]);
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopID();
+    };
+
+    // Between two pads (and before the mixer): "+", an effect after the pad on its left.
+    const auto effects = [&]() {
+        std::vector<ofxOceanodeTimelineAudioModel> list;
+        auto* host = source->getHostContainer();
+        if(provider != nullptr && host != nullptr)
+            for(const auto& model : provider->audioModels(*host))
+                if(model.role == ofxOceanodeTimelineAudioModel::Role::Effect) list.push_back(model);
+        return list;
+    };
+    auto insertAfter = [&](ofxOceanodeNodeModel& after) {
+        ImGui::SameLine(0.0f, 3.0f * scale);
+        const float y = ImGui::GetCursorPosY();
+        ImGui::SetCursorPosY(y + padHeight * 0.5f - ImGui::GetFrameHeight() * 0.5f);
+        ImGui::PushID(&after);
+        if(ImGui::Button("+##insertEffect", ImVec2(ImGui::GetFrameHeight(), 0.0f))) {
+            channelFilter[0] = '\0';
+            ImGui::OpenPopup("##effectMenu");
+        }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Add an effect here");
+        if(ImGui::BeginPopup("##effectMenu")) {
+            if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            ImGui::SetNextItemWidth(220.0f);
+            ImGui::InputTextWithHint("##effectFilter", "Search effects", channelFilter, sizeof(channelFilter));
+            const std::string filter = ofToLower(std::string(channelFilter));
+            const auto list = effects();
+            bool any = false;
+            auto pick = [&](const ofxOceanodeTimelineAudioModel& model, bool withCategory) {
+                std::string label = model.label;
+                if(withCategory && !model.category.empty()) label += "  - " + model.category;
+                if(ImGui::MenuItem((label + "##" + model.name).c_str())) {
+                    timeline.requestInsertEffect(after, model.name);
+                    ImGui::CloseCurrentPopup();
+                }
+            };
+            if(!filter.empty()) {
+                for(const auto& model : list) {
+                    if(ofToLower(model.label).find(filter) == std::string::npos &&
+                       ofToLower(model.category).find(filter) == std::string::npos) continue;
+                    any = true;
+                    pick(model, true);
+                }
+            } else {
+                std::string category;
+                bool started = false, open = false;
+                for(const auto& model : list) {
+                    any = true;
+                    if(!started || model.category != category) {
+                        if(open) ImGui::EndMenu();
+                        started = true;
+                        category = model.category;
+                        open = ImGui::BeginMenu(((category.empty() ? std::string("Other") : category) + "##effectCategory").c_str());
+                    }
+                    if(open) pick(model, false);
+                }
+                if(open) ImGui::EndMenu();
+            }
+            if(!any) ImGui::TextDisabled(filter.empty() ? "No effects are available." : "No effect matches.");
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+        ImGui::SameLine(0.0f, 3.0f * scale);
+        ImGui::SetCursorPosY(y);
+    };
+    const float top = ImGui::GetCursorPosY();
+    // The node the roll plays, when it is not the synth (a Piano Roll node
+    // the notes go through first): its pad leads.
+    ofxOceanodeNodeModel* played = nullptr;
+    for(const auto& group : track->noteGroups) {
+        for(const auto& binding : track->bindings)
+            if(binding.id == group.gateBindingId && !binding.parameterPath.empty())
+                if(auto* parameter = container->findTimelineParameter(binding.parameterPath)) played = parameter->getNodeModel();
+        if(played != nullptr) break;
+    }
+    if(played != nullptr && played != source && std::find(chain.begin(), chain.end(), played) == chain.end()) {
+        ImGui::SetCursorPosY(top);
+        pad(*played, false);
+        ImGui::SameLine(0.0f, 3.0f * scale);
+        ImGui::SetCursorPosY(top + padHeight * 0.5f - ImGui::GetFontSize() * 0.5f);
+        ImGui::TextDisabled(">");
+        ImGui::SameLine(0.0f, 3.0f * scale);
+    }
+    for(size_t i = 0; i < chain.size(); ++i) {
+        if(chain[i] == nullptr) continue;
+        ImGui::SetCursorPosY(top);
+        pad(*chain[i], i > 0);
+        insertAfter(*chain[i]);
+    }
+    if(mixer != nullptr) {
+        ImGui::SetCursorPosY(top);
+        ImGui::PushID(mixer);
+        ImGui::BeginChild("##mixerPad", ImVec2(120.0f * scale, padHeight), true, ImGuiWindowFlags_NoScrollbar);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Mixer");
+        ImGui::TextDisabled("Its strip: fader,\npan, sends, EQ...");
+        if(ImGui::Button("Open mixer", ImVec2(-1.0f, 0.0f))) mixer->showNodeWindow();
+        ImGui::EndChild();
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::EndChild();
 }

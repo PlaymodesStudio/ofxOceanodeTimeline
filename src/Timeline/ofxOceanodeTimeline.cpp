@@ -1314,6 +1314,10 @@ std::string ofxOceanodeTimelineManager::insertTrackCopy(ofxOceanodeTimelineSeque
     copy.id = id;
     *getTrack(sequence, id) = std::move(copy);
     auto& duplicate = *getTrack(sequence, id);
+    // A channel's node belongs to one track: a copy (duplicate, paste, a
+    // split) plays the same node as an ordinary instrument track.
+    duplicate.channelSource.clear();
+    duplicate.channelCanvas.clear();
     std::map<std::string, std::string> bindings;
     for(auto& binding : duplicate.bindings) {
         const auto old = binding.id;
@@ -1352,6 +1356,36 @@ std::string ofxOceanodeTimelineManager::insertTrackCopy(ofxOceanodeTimelineSeque
     invalidateEvaluationIndexes();
     invalidateSchedule();
     return id;
+}
+
+std::string ofxOceanodeTimelineManager::createInstrumentTrack(ofxOceanodeTimelineSequence& sequence, const std::string& name,
+                                                             const ofxOceanodeTimelineInstrument& instrument,
+                                                             double clipStart, double clipBeats,
+                                                             std::string* clipIdOut, std::string* laneIdOut) {
+    if(instrument.gate == nullptr && instrument.pitch == nullptr) return {};
+    const std::string trackId = createTrack(sequence, name);
+    auto bind = [&](ofxOceanodeAbstractParameter* parameter) {
+        return parameter == nullptr ? std::string() : addBinding(sequence, trackId, *parameter);
+    };
+    const std::string pitchId = bind(instrument.pitch), gateId = bind(instrument.gate), velocityId = bind(instrument.velocity);
+    const std::string groupId = createNoteGroup(sequence, trackId, name, pitchId, gateId, velocityId);
+    if(groupId.empty()) {
+        removeTrack(sequence, trackId);
+        return {};
+    }
+    // As the dialog leaves it: the instrument's own voice count.
+    setNoteGroupVoices(sequence, trackId, groupId, 0);
+    // A kit's inputs its Drum Grid lanes write.
+    if(const auto id = bind(instrument.duration); !id.empty()) setNoteGroupDuration(sequence, trackId, groupId, id);
+    if(const auto id = bind(instrument.filter); !id.empty()) setNoteGroupFilter(sequence, trackId, groupId, id);
+    if(const auto id = bind(instrument.stutter); !id.empty()) setNoteGroupStutter(sequence, trackId, groupId, id);
+    const std::string clipId = createNoteGroupClip(sequence, trackId, groupId, name, std::max(0.0, clipStart),
+                                                   std::max(1.0 / 64.0, clipBeats), laneIdOut,
+                                                   instrument.kit ? ofxOceanodeTimelineLaneType::DrumGrid
+                                                                  : ofxOceanodeTimelineLaneType::PianoRoll);
+    if(clipIdOut != nullptr) *clipIdOut = clipId;
+    if(auto* track = getTrack(sequence, trackId)) track->collapsed = false;
+    return trackId;
 }
 
 std::string ofxOceanodeTimelineManager::duplicateTrack(ofxOceanodeTimelineSequence& sequence, const std::string& trackId) {
@@ -8049,6 +8083,7 @@ void ofxOceanodeTimelineManager::clear() {
     markers.clear();
     viewState = {};
     playOnPresetLoad = false;
+    projectChannels = 2;
     timebase = ofxOceanodeTimelineTimebase::Beats;
     playedSequence.nextTrackNumber = 1;
     playedSequence.nextBindingNumber = 1;

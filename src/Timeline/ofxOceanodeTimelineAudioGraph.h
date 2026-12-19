@@ -1,0 +1,112 @@
+//
+//  ofxOceanodeTimelineAudioGraph.h
+//  ofxOceanodeTimeline
+//
+//  Channel tracks (docs/daw-channels-plan.md): a track that owns an
+//  instrument node and the audio path from it to a mixer strip. The timeline
+//  knows nothing of audio: an audio addon (ofxOceanodeSuperCollider) builds
+//  and reads that path through this interface, and registers itself with
+//  setProvider() when it is in the project. With no provider the channel
+//  menus are not shown and nothing else changes.
+//
+//  The patch is the only record of a channel: the track keeps its
+//  instrument node (ofxOceanodeTimelineTrack::channelSource) and the
+//  provider reads the rest from the connections when it is asked.
+//
+//  Header only, like the rest of the timeline's optional hooks.
+//
+
+#pragma once
+
+#include "ofColor.h"
+#include <string>
+#include <vector>
+
+class ofxOceanodeContainer;
+class ofxOceanodeNodeModel;
+
+// A node type the timeline can make a channel from (or, later, put in one).
+struct ofxOceanodeTimelineAudioModel {
+    enum class Role { Instrument, Drum, Effect };
+    std::string name;      // its registry name, as createNodeFromName takes it
+    std::string label;     // what the menu shows
+    std::string category;  // the menu's submenu ("Analog", "Percussion/808"...); empty: top level
+    Role role = Role::Instrument;
+};
+
+class ofxOceanodeTimelineAudioGraphProvider {
+public:
+    virtual ~ofxOceanodeTimelineAudioGraphProvider() = default;
+
+    // What "+ Track > Instrument" offers on `canvas` (whose registry it is).
+    virtual std::vector<ofxOceanodeTimelineAudioModel> audioModels(ofxOceanodeContainer& canvas) = 0;
+
+    // Makes a node of `model` as a new channel of `canvas`: inside its Song
+    // macro (made the first time, with the mixer and the output it needs,
+    // `channels` wide: the project's channel count),
+    // playing into a new mixer strip named `name`, of `color`. Called during
+    // the root update, never while a canvas draws. Each container it changes
+    // gets its own canvas edit. Returns the new node's model, ready to be
+    // played (asked for its timeline instrument), or nullptr with `error` set.
+    virtual ofxOceanodeNodeModel* createChannel(ofxOceanodeContainer& canvas, const std::string& model,
+                                                const std::string& name, const ofColor& color, int channels,
+                                                std::string& error) = 0;
+
+    // The node that makes the sound of what createChannel returned: itself,
+    // or the synth behind a node the notes go through first (a Piano Roll
+    // node). The channel's chain, strip and meter start from it.
+    virtual ofxOceanodeNodeModel* soundSource(ofxOceanodeNodeModel& node) { return &node; }
+
+    // The mixer strip `source` plays into, found by following the patch: it
+    // takes this name and colour. False when the path reaches no mixer.
+    virtual bool setChannelStrip(ofxOceanodeNodeModel& source, const std::string& name, const ofColor& color) = 0;
+
+    // The nodes `source`'s audio goes through on its way to a mixer, in
+    // signal order, starting with `source` itself (the instrument panel's
+    // pads). Default: `source` alone.
+    virtual std::vector<ofxOceanodeNodeModel*> channelChain(ofxOceanodeNodeModel& source) { return {&source}; }
+    // The mixer that path reaches (the panel's last pad opens its window);
+    // nullptr when none.
+    virtual ofxOceanodeNodeModel* channelMixer(ofxOceanodeNodeModel& /*source*/) { return nullptr; }
+    // The level of the strip `source` reaches (0..1 nominal, up to 2), for a
+    // track's meter; negative when it reaches none. Asked each frame while a
+    // meter shows: keep it cheap.
+    virtual float channelLevel(ofxOceanodeNodeModel& /*source*/) { return -1.0f; }
+
+    // A Wave track as a channel: a node in the Song macro that plays only the
+    // track keyed `waveTrackKey` (its timeline's time source id, "|", its id)
+    // into a new mixer strip. nullptr with `error` empty: nothing needed (a
+    // node already plays that track, as a hand-patched mix does).
+    virtual ofxOceanodeNodeModel* createWaveChannel(ofxOceanodeContainer& /*canvas*/, const std::string& /*waveTrackKey*/,
+                                                    const std::string& /*name*/, const ofColor& /*color*/,
+                                                    int /*channels*/, std::string& /*error*/) {
+        return nullptr;
+    }
+
+    // Effects (the instrument panel's "+" and its pads' x). Called during
+    // the root update, in a canvas edit of the nodes' container.
+    // A node of `model` right after `after` in its chain: `after` feeds it,
+    // and it feeds what `after` fed. The new node, or nullptr with `error`.
+    virtual ofxOceanodeNodeModel* insertEffect(ofxOceanodeNodeModel& /*after*/, const std::string& /*model*/,
+                                               std::string& error) {
+        error = "This audio addon cannot insert effects.";
+        return nullptr;
+    }
+    // `effect` out of its chain (what fed it feeds what it fed) and deleted.
+    // False with `error` when it is not a plain link of a chain.
+    virtual bool removeEffect(ofxOceanodeNodeModel& /*effect*/, std::string& error) {
+        error = "This audio addon cannot remove effects.";
+        return false;
+    }
+};
+
+namespace ofxOceanodeTimelineAudioGraph {
+    // One provider for the process: an inline function's static, so every
+    // translation unit (and the audio addon) shares it whatever the setup order.
+    inline ofxOceanodeTimelineAudioGraphProvider*& providerSlot() {
+        static ofxOceanodeTimelineAudioGraphProvider* provider = nullptr;
+        return provider;
+    }
+    inline void setProvider(ofxOceanodeTimelineAudioGraphProvider* provider) { providerSlot() = provider; }
+    inline ofxOceanodeTimelineAudioGraphProvider* provider() { return providerSlot(); }
+}

@@ -111,6 +111,7 @@ void ofxOceanodeTimelineManager::restoreTimelineState(const TimelineState& state
     const auto& data = state.data;
     timebase = data["timebase"] == "Time" ? ofxOceanodeTimelineTimebase::Time : ofxOceanodeTimelineTimebase::Beats;
     playOnPresetLoad = data["playOnPresetLoad"];
+    projectChannels = data.value("projectChannels", 2);
     const auto& tempo = data["tempo"];
     bpmAutomationEnabled = tempo["enabled"];
     bpmLaneCollapsed = tempo["collapsed"];

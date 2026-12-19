@@ -527,6 +527,7 @@ ofJson ofxOceanodeTimelineManager::globalSettingsToJson() const {
     for(const auto& tension : bpmCurveTensions)
         json["tempo"]["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
     json["playOnPresetLoad"] = playOnPresetLoad;
+    json["projectChannels"] = projectChannels;
     // (The loop is each timeline's own, saved in its "play".)
     json["markers"] = ofJson::array();
     for(const auto& marker : markers)
@@ -645,6 +646,11 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         if(track.morphOthersFolded) trackJson["morphOthersFolded"] = true;
         if(track.macroUnfolded) trackJson["macroUnfolded"] = true;
         if(!track.macroFoldedTimelines.empty()) trackJson["macroFoldedTimelines"] = track.macroFoldedTimelines;
+    }
+    // Only when set: older builds ignore the keys and load an instrument track.
+    if(track.isChannelTrack()) {
+        trackJson["channelSource"] = track.channelSource;
+        trackJson["channelCanvas"] = track.channelCanvas;
     }
     if(track.isMarkerTrack) {
         trackJson["isMarkerTrack"] = true;
@@ -798,6 +804,7 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
             if(!lane.drumFilterBindingId.empty()) laneJson["drumFilterBindingId"] = lane.drumFilterBindingId;
             if(!lane.drumStutterBindingId.empty()) laneJson["drumStutterBindingId"] = lane.drumStutterBindingId;
             laneJson["pianoMonophonic"] = lane.pianoMonophonic;
+            if(lane.pianoToolState.is_object() && !lane.pianoToolState.empty()) laneJson["pianoToolState"] = lane.pianoToolState;
             laneJson["mutation"] = mutationRulesToJson(lane.mutation);
             laneJson["mutationMonophonic"] = lane.mutationMonophonic;
             laneJson["mutationDrift"] = lane.mutationDrift;
@@ -958,6 +965,7 @@ void ofxOceanodeTimelineManager::fromJson(const ofJson& input) {
         : ofxOceanodeTimelineTimebase::Beats;
     if(json.contains("view")) viewFromJson(json["view"], viewState);
     playOnPresetLoad = json.value("playOnPresetLoad", false);
+    projectChannels = std::clamp(json.value("projectChannels", 2), 1, 64);
 
     if(json.contains("tempo") && json["tempo"].is_object()) {
         const auto& tempo = json["tempo"];
@@ -1157,6 +1165,8 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
         // (A file before version 15 left it out for the canvas's then-default timeline: "tl_1" now.)
         track.macroTimeline = track.macroCanvas.empty() ? std::string() : trackJson.value("macroTimeline", std::string());
         if(!track.macroCanvas.empty() && track.macroTimeline.empty()) track.macroTimeline = "tl_1";
+        track.channelSource = trackJson.value("channelSource", std::string());
+        track.channelCanvas = track.channelSource.empty() ? std::string() : trackJson.value("channelCanvas", std::string());
         // A Macro Morphing Track: a timeline has one. A file with more keeps
         // its first; the others load as ordinary tracks, without their
         // sources (their clips stay where they were).
@@ -1449,6 +1459,8 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                         lane.drumStutterBindingId = mapBinding(laneJson.value("drumStutterBindingId", std::string()));
                         lane.pianoDefaultVelocity = ofClamp(laneJson.value("pianoDefaultVelocity", 0.8f), 0.0f, 1.0f);
                         lane.pianoMonophonic = laneJson.value("pianoMonophonic", false);
+                        lane.pianoToolState = laneJson.contains("pianoToolState") && laneJson["pianoToolState"].is_object()
+                            ? laneJson["pianoToolState"] : ofJson();
                         if(laneJson.contains("mutation") && laneJson["mutation"].is_object())
                             lane.mutation = mutationRulesFromJson(laneJson["mutation"]);
                         lane.mutationMonophonic = laneJson.value("mutationMonophonic", false);

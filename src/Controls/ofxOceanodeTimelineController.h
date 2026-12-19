@@ -1088,6 +1088,25 @@ private:
     // Roll), 0 Drum Grid, 1 Piano Roll.
     int noteSetupEditor = -1;
     bool requestNoteSetupPopup = false;
+    // Channel tracks ("+ Track > Instrument"): the menu's search, and what a
+    // request made (the new track selected and its clip opened) or why not.
+    char channelFilter[64] = "";
+    std::string channelErrorMessage;
+    bool requestChannelErrorPopup = false;
+    void drawInstrumentMenu(ofxOceanodeTimelineManager& timeline, double playheadBeat);
+    void serviceCreatedChannels(ofxOceanodeTimelineManager& timeline);
+    // The instrument panel: a strip under the timeline, shown while one
+    // instrument track is selected, with its chain as compact pads: its
+    // instrument first, then its effects, then its mixer. Its header folds
+    // it (channelPanelOpen); the track menu and a new channel unfold it.
+    bool channelPanelOpen = true;
+    // The panel's track this frame (empty: no panel), and its height.
+    std::string channelPanelTrack;
+    float channelPanelHeight() const;
+    void drawChannelPanel(ofxOceanodeTimelineManager& timeline, float height);
+    // The node a track plays: its channel's, else its note group's (gate or pitch).
+    ofxOceanodeNodeModel* trackInstrumentNode(ofxOceanodeTimelineManager& timeline,
+                                              const ofxOceanodeTimelineTrack& track) const;
     // source: the parameter it was opened from (its node's parameters are
     // offered first and used to guess the roles). trackId empty: choose.
     void openNoteGroupSetup(ofxOceanodeTimelineManager& timeline, ofxOceanodeAbstractParameter* source,

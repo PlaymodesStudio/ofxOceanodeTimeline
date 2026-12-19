@@ -108,7 +108,6 @@ private:
     int mutationTabFrame = -1;
     // Open tool windows: tool name -> the lane it works on. A window follows
     // the piano roll in focus and stays while another kind of lane has it.
-    std::map<std::string, std::string> pianoToolLanes;
     enum class PianoNumericField { None, Velocity, Probability, Mutation };
     PianoNumericField pianoNumericField = PianoNumericField::None;
     int pianoNumericNoteIndex = -1;

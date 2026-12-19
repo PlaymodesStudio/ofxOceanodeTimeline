@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""The Piano Roll node (ofxOceanodeSuperCollider's scPianoRollNode.h) between a
+piano roll and its synth: timestamped notes pass through it to the synth
+exactly as if the timeline bound the synth, once, never also untimed; it
+reports the synth's voices. A track bound to a synth directly (presets from
+before) is scheduled as before, beside it.
+
+Uses a real container (core's native headless fixture) and a stand-in synth
+that registers for scheduled events as the SuperCollider nodes do. Skipped
+when ofxOceanodeSuperCollider is not beside this addon.
+"""
+import sys
+import attachment_regression as native
+
+ROLL = native.ADDON.parent / "ofxOceanodeSuperCollider/src/nodes/timeline/scPianoRollNode.h"
+
+native.fixture.CASES = r'''
+#include "ofxOceanodeTimeline.h"
+#include "scPianoRollNode.h"
+// A synth as the SuperCollider nodes are: note inputs that schedule
+// timestamped events, and that send on their own unless suppressed.
+class FakeSynth : public ofxOceanodeNodeModel {
+public:
+    explicit FakeSynth() : ofxOceanodeNodeModel("Fake Synth") {}
+    ofParameter<std::vector<float>> pitch, gate;
+    std::vector<ofxOceanodeScheduledParameterEvent> scheduled;   // gate events, as received
+    int untimedSends = 0;                                        // gate sends outside a suppression
+    bool ready = true;                                           // false: can't schedule (no synth yet)
+    ofEventListeners listeners;
+    void setup() override {
+        auto p = addParameter(pitch.set("Pitch", {60, 60, 60, 60}, {0}, {127}));
+        auto g = addParameter(gate.set("Gate", {0, 0, 0, 0}, {0}, {1}));
+        ofxOceanodeScheduling::registerParameterTarget(p.get(), this, [this](const auto&) { return ready; });
+        ofxOceanodeScheduling::registerParameterTarget(g.get(), this, [this](const ofxOceanodeScheduledParameterEvent& e) {
+            if(!ready) return false;
+            scheduled.push_back(e);
+            return true;
+        });
+        listeners.push(gate.newListener([this](std::vector<float>&) {
+            if(!ofxOceanodeScheduling::isBackendSendSuppressed()) ++untimedSends;
+        }));
+    }
+    ~FakeSynth() override { ofxOceanodeScheduling::unregisterOwner(this); }
+    bool getTimelineInstrument(ofxOceanodeTimelineInstrument& out) override {
+        out = {};
+        out.pitch = &static_cast<ofxOceanodeAbstractParameter&>(getParameterGroup().get("Pitch"));
+        out.gate = &static_cast<ofxOceanodeAbstractParameter&>(getParameterGroup().get("Gate"));
+        out.voices = 4;
+        return true;
+    }
+};
+
+static int failures = 0;
+static void check(bool condition, const std::string& message) {
+    if(!condition) { std::cerr << "FAIL: " << message << "\n"; ++failures; }
+}
+
+int main(int, char**) {
+    ofDisableDataPath(); ofSeedRandom();
+    auto window = std::make_shared<ofAppNoWindow>(); ofGetMainLoop()->setCurrentWindow(window);
+    auto registry = std::make_shared<ofxOceanodeNodeRegistry>();
+    registry->registerModel<FakeSynth>("Test");
+    registry->registerModel<scPianoRollNode>("Test");
+    auto types = std::make_shared<ofxOceanodeTypesRegistry>();
+    // (Cables of vectors of floats, as the app registers them.)
+    types->registerType<std::vector<float>>("vf");
+    ofxOceanodeTypesRegistry::getInstance()->registerType<std::vector<float>>("vf");
+    auto owner = std::make_shared<ofxOceanodeContainer>(registry, types); owner->setCanvasID("Canvas");
+    auto& model = ofxOceanodeTimeline::attach(*owner);
+    const auto ref = model.addTimeline("", "Timeline 1");
+    model.setEditTarget(ref);
+
+    auto& synthNode = *owner->createNodeFromName("Fake Synth");
+    auto& synth = static_cast<FakeSynth&>(synthNode.getNodeModel());
+    auto& rollNode = *owner->createNodeFromName("Piano Roll");
+    auto& roll = static_cast<scPianoRollNode&>(rollNode.getNodeModel());
+    ofxOceanodeTimelineInstrument notes;
+    synth.getTimelineInstrument(notes);
+
+    // Not cabled: nothing takes its events (the timeline then sets the value on its frame).
+    ofxOceanodeScheduledParameterEvent event;
+    event.value = "1, 0, 0, 0"; event.dueSteadyTimeUs = 123456; event.generation = 7;
+    check(!ofxOceanodeScheduling::dispatch(roll.gateOutput(), event), "No cable: not scheduled");
+    check(owner->createConnection(*roll.pitchOutput(), *notes.pitch) != nullptr &&
+          owner->createConnection(*roll.gateOutput(), *notes.gate) != nullptr, "Cables made");
+
+    // Cabled: the event reaches the synth once, as it was.
+    check(ofxOceanodeScheduling::dispatch(roll.gateOutput(), event), "Cabled: scheduled through");
+    check(synth.scheduled.size() == 1 && synth.scheduled[0].value == event.value &&
+          synth.scheduled[0].dueSteadyTimeUs == 123456 && synth.scheduled[0].generation == 7, "The same event, once");
+    // A synth that can't schedule yet: not taken (the frame path then plays it).
+    synth.ready = false;
+    check(!ofxOceanodeScheduling::dispatch(roll.gateOutput(), event), "Synth not ready: not scheduled");
+    synth.ready = true;
+
+    // The frame write, as the timeline does it for a scheduled path: the
+    // cable carries it on, and the synth does not send it again.
+    synth.untimedSends = 0;
+    {
+        ofxOceanodeScheduling::ScopedBackendSuppression suppression(true);
+        roll.gateOutput()->cast<std::vector<float>>().getParameter().set(std::vector<float>{1, 0, 0, 0});
+    }
+    check(synth.gate.get().size() == 4 && synth.gate.get()[0] == 1.0f, "The value reaches the synth on the frame");
+    check(synth.untimedSends == 0, "No second, untimed send");
+
+    // As an instrument: the synth's voices, no velocity (the synth takes none), its own outputs.
+    ofxOceanodeTimelineInstrument played;
+    check(roll.getTimelineInstrument(played) && played.voices == 4 && played.velocity == nullptr &&
+          played.gate == roll.gateOutput() && played.pitch == roll.pitchOutput(), "Reports the synth behind it");
+    check(roll.synthBehind() == &synth, "The synth behind its Gate");
+
+    // Playing: a track bound through the node and one bound to a synth
+    // directly (as presets from before) both get their notes scheduled.
+    auto& directNode = *owner->createNodeFromName("Fake Synth");
+    auto& direct = static_cast<FakeSynth&>(directNode.getNodeModel());
+    ofxOceanodeTimelineInstrument directNotes;
+    direct.getTimelineInstrument(directNotes);
+    auto* sequence = model.timelineFor(ref);
+    std::string rollClip, rollLane, directClip, directLane;
+    const auto rollTrack = model.createInstrumentTrack(*sequence, "Through", played, 0.0, 4.0, &rollClip, &rollLane);
+    const auto directTrack = model.createInstrumentTrack(*sequence, "Direct", directNotes, 0.0, 4.0, &directClip, &directLane);
+    model.getLane(*sequence, rollTrack, rollClip, rollLane)->pianoNotes = {{0.05, 0.1, 64, 0.8f, 1}};
+    model.getLane(*sequence, directTrack, directClip, directLane)->pianoNotes = {{0.05, 0.1, 48, 0.8f, 1}};
+    // (Back to silence first: the frame write above left its gate up.)
+    roll.gateOutput()->cast<std::vector<float>>().getParameter().set(std::vector<float>{0, 0, 0, 0});
+    synth.scheduled.clear();
+    synth.untimedSends = 0;
+    direct.untimedSends = 0;
+    // (As the app's clock: the real time, so notes are sent ahead, timestamped.)
+    owner->getTransport()->setDriverMode(TransportDriverMode::External);
+    model.setSchedulingLookaheadAdaptive(false);
+    owner->getTransport()->seekToBeat(0.0);
+    owner->getTransport()->play();
+    // (Within the first lookahead window: the notes start 25 ms in, at 120 BPM.)
+    model.update();
+    owner->getTransport()->stop();
+    check(!synth.scheduled.empty(), "Through the node: notes scheduled to the synth (" + ofToString(synth.scheduled.size()) + ")");
+    check(!direct.scheduled.empty(), "Bound directly: notes scheduled as before (" + ofToString(direct.scheduled.size()) + ")");
+    check(synth.untimedSends == 0, "Through the node: never also untimed (" + ofToString(synth.untimedSends) + ")");
+    check(direct.untimedSends == 0, "Bound directly: never also untimed (" + ofToString(direct.untimedSends) + ")");
+
+    if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
+    std::cout << "Piano Roll node passed: pass-through, once, no untimed duplicate, voices, direct tracks unchanged.\n";
+    return 0;
+}
+'''
+
+if __name__ == '__main__':
+    if not ROLL.is_file():
+        print("ofxOceanodeSuperCollider not found: the Piano Roll node was not run")
+        sys.exit(0)
+    sources = [str(p) for p in (native.ADDON / 'src').rglob('*.cpp')]
+    sources += ['src/Managers/ofxOceanodeScheduling.cpp', 'src/Controls/ofxOceanodeBaseController.cpp']
+    includes = [native.ADDON / 'src', *sorted({p.parent for p in (native.ADDON / 'src').rglob('*.h')}), ROLL.parent]
+    native.fixture.main(extra_sources=sources, extra_includes=includes)

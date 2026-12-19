@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Verify the piano roll's note tools (ofxOceanodeTimelinePianoTools): the tab, the window, what a tool is lent.
+"""Verify the piano roll's note tools (ofxOceanodeTimelinePianoTools): drawn in their tab, what a tool is lent.
 
 With ofxOceanodeSuperCollider beside this addon, its Arpeggiator (the tool
-this hook was made for) runs here too: its window, its button, the notes it
-writes and rewrites. Headless ImGui, as editor_regression.
+this hook was made for) runs here too: kept in the lane, the arpeggio of its
+chords rewritten when a setting changes, saved and loaded with the lane.
+Headless ImGui, as editor_regression.
 """
 import editor_regression as editors
 import timeline_regression as fixture
@@ -77,89 +78,114 @@ int main() {
         context.lane.pianoNotes.push_back({4, 1, 72, 0.5f, 1});
         context.selection = {static_cast<int>(context.lane.pianoNotes.size()) - 1};
     }});
-    // One tool: the tab takes its label. Its window is shut until asked for.
+    // One tool: the tab takes its label, and draws it (nothing is drawn while the tab is not).
     assert(std::string(piano.extraTabLabel()) == "Ech");
-    frame(laneId, true, ImVec2(1150, 880), false, true);
+    frame(laneId, true);
     assert(draws == 0);
-    // Open: the tool is lent the lane, its selection (stale indices dropped) and the content's length.
-    piano.pianoToolLanes["Echo"] = laneId;
+    // In its tab, the tool is lent the lane, its selection (stale indices dropped) and the content's length.
     piano.pianoSelectionLaneId = laneId;
     piano.pianoSelectedNoteIndices = {0, 2, 99};
-    frame(laneId, true);
+    frame(laneId, true, ImVec2(1150, 880), false, true);
     assert(draws == 1 && lent == lane && lentSelection == std::set<int>({0, 2}) && lentBeats == 8);
-    // What it writes is in the roll, and what it selects is the roll's selection.
+    // What it writes is in the roll; notes came, so no index from before is kept.
     write = true;
-    frame(laneId, true);
+    frame(laneId, true, ImVec2(1150, 880), false, true);
     write = false;
     assert(lane->pianoNotes.size() == 4 && lane->pianoNotes.back().pitch == 72);
-    assert(piano.pianoSelectedNoteIndices == std::set<int>({3}));
-    // One window: while its lane is not in focus it stays on it, without that lane's selection...
-    draws = 0;
-    frame(otherId, false);
-    assert(draws == 0);
-    frame(laneId, false);
-    assert(draws == 1 && lent == lane);
-    // ...and it follows the piano roll that takes the focus.
-    frame(otherId, true);
-    assert(draws == 2 && lent == model.getLane(trackId, clipId, otherId) && lentSelection.empty());
-    frame(laneId, false);
-    assert(draws == 2);
+    // Another lane's tab: that lane, without this one's selection.
+    frame(otherId, true, ImVec2(1150, 880), false, true);
+    assert(draws == 3 && lent == model.getLane(trackId, clipId, otherId) && lentSelection.empty());
     // Registering a name again replaces the tool; a second tool makes the tab "Tools".
     ofxOceanodeTimelineRegisterPianoTool({"Echo", "E2", "", nullptr});
     assert(ofxOceanodeTimelinePianoTools().size() == 1 && std::string(piano.extraTabLabel()) == "E2");
-    frame(otherId, true);   // (a tool without contents: an empty window)
+    frame(otherId, true, ImVec2(1150, 880), false, true);   // (a tool without contents: nothing drawn)
     ofxOceanodeTimelineRegisterPianoTool({"Other", "Oth", "", nullptr});
     assert(std::string(piano.extraTabLabel()) == "Tools");
     frame(laneId, true, ImVec2(1150, 880), false, true);
-    piano.pianoToolLanes.clear();
     ofxOceanodeTimelinePianoTools().clear();
 
 #ifdef HAS_ARPEGGIATOR
-    // ofxOceanodeSuperCollider's Arpeggiator: three notes held 2 beats become 16ths, up.
-    scPianoRollArpeggiator::registerTool();
+    // ofxOceanodeSuperCollider's Arpeggiator, kept in the lane: three notes
+    // held 2 beats (and a bass note) become 16ths, up.
+    namespace arp = scPianoRollArpeggiator;
+    auto same = [](const std::vector<ofxOceanodeTimelinePianoNote>& a, const std::vector<ofxOceanodeTimelinePianoNote>& b) {
+        if(a.size() != b.size()) return false;
+        for(size_t i = 0; i < a.size(); ++i)
+            if(a[i].startBeat != b[i].startBeat || a[i].durationBeats != b[i].durationBeats || a[i].pitch != b[i].pitch ||
+               a[i].velocity != b[i].velocity) return false;
+        return true;
+    };
+    arp::registerTool();
     assert(std::string(piano.extraTabLabel()) == "Arp");
     lane->beatsPerStep = 0.25;
+    lane->pianoLowPitch = 36;   // (a note outside the roll's range is left out of the arpeggio)
+    lane->pianoHighPitch = 84;
     lane->pianoNotes = {{0, 2, 64, 0.8f, 1}, {0, 2, 60, 0.8f, 1}, {0, 2, 67, 0.8f, 1}, {6, 1, 50, 0.8f, 1}};
     const auto chords = lane->pianoNotes;
-    piano.pianoToolLanes["Arpeggiator"] = laneId;
-    piano.pianoSelectedNoteIndices = {0, 1, 2};
-    // Its window, at a known place; its first button is "Arpeggiate 3 selected notes".
-    const char* window = "Arpeggiator###pianoToolArpeggiator";
-    for(int i = 0; i < 2; ++i) {
-        frame(laneId, true);
-        ImGui::SetWindowPos(window, ImVec2(620, 20));
-        ImGui::SetWindowSize(window, ImVec2(400, 800));
+    auto tab = [&]() { frame(laneId, true, ImVec2(1150, 880), false, true); };
+    tab();
+    assert(same(lane->pianoNotes, chords) && lane->pianoToolState.is_null());   // nothing is written before it is asked
+    // On (as "Arpeggiate this roll" does): the chords and settings in the lane, its notes their arpeggio.
+    {
+        arp::State st;
+        st.chords = lane->pianoNotes;
+        st.on = true;
+        arp::render(st, *lane);
+        arp::store(*lane, st);
     }
-    frame(laneId, true);
-    assert(lane->pianoNotes.size() == 4);   // nothing is written before it is asked
-    const auto& style = ImGui::GetStyle();
-    const float line = ImGui::GetFontSize();
-    const ImVec2 button(820, 20 + line + style.FramePadding.y * 2 + style.WindowPadding.y + line + style.ItemSpacing.y + line * 0.5f + style.FramePadding.y);
-    frame(laneId, true, button);
-    frame(laneId, true, button, true);
-    frame(laneId, true, button);
-    auto pitches = [&]() {
+    auto pitchesAt = [&](double beat) {
         std::vector<int> out;
-        for(int index : piano.pianoSelectedNoteIndices) out.push_back(lane->pianoNotes[index].pitch);
+        for(const auto& note : lane->pianoNotes) if(std::abs(note.startBeat - beat) < 1e-9) out.push_back(note.pitch);
+        std::sort(out.begin(), out.end());
         return out;
     };
-    // The bass note it was not given stays; the chord is now 8 notes, selected.
-    assert(lane->pianoNotes.size() == 9 && lane->pianoNotes[0].pitch == 50);
-    assert(pitches() == std::vector<int>({60, 64, 67, 60, 64, 67, 60, 64}));
-    assert(lane->pianoNotes[1].startBeat == 0 && lane->pianoNotes[2].startBeat == 0.25 && lane->pianoNotes[1].durationBeats == 0.25);
-    // While those notes are there, a setting rewrites them from the chord (here: the lane's grid as the rate).
+    // The chord's 8 steps, then the lone low note's 4 (a chord of one note, beats 6 to 7).
+    assert(lane->pianoNotes.size() == 12 && pitchesAt(6) == std::vector<int>({50}) && pitchesAt(6.75) == std::vector<int>({50}));
+    assert(pitchesAt(0) == std::vector<int>({60}) && pitchesAt(0.25) == std::vector<int>({64}) && pitchesAt(0.5) == std::vector<int>({67}));
+    const auto first = lane->pianoNotes;
+    // The tab draws it and changes nothing while nothing changed.
+    tab();
+    assert(same(lane->pianoNotes, first) && arp::load(*lane).on && same(arp::load(*lane).chords, chords));
+    // The lane's grid as the rate: rewritten at once.
     lane->beatsPerStep = 0.5;
-    frame(laneId, true);
-    assert(lane->pianoNotes.size() == 5 && pitches() == std::vector<int>({60, 64, 67, 60}));
-    scPianoRollArpeggiator::state().settings.order = arpbox::ROLL_DOWN;
-    frame(laneId, true);
-    assert(pitches() == std::vector<int>({67, 64, 60, 67}));
-    // A note of them edited by hand: the tool lets go, and a setting changes nothing more.
-    lane->pianoNotes[2].pitch = 61;
-    scPianoRollArpeggiator::state().settings.order = arpbox::ROLL_UP;
-    frame(laneId, true);
-    assert(lane->pianoNotes.size() == 5 && lane->pianoNotes[2].pitch == 61 && !scPianoRollArpeggiator::state().active);
-    assert(scPianoRollArpeggiator::state().chords.size() == 3 && chords.size() == 4);
+    tab();
+    assert(lane->pianoNotes.size() == 6 && pitchesAt(0.5) == std::vector<int>({64}));   // 4 + 2 eighths
+    // A setting changed (as a control does): rewritten from the chords.
+    {
+        auto st = arp::load(*lane);
+        st.settings.order = arpbox::ROLL_DOWN;
+        arp::store(*lane, st);
+    }
+    tab();
+    assert(pitchesAt(0) == std::vector<int>({67}) && pitchesAt(0.5) == std::vector<int>({64}) && pitchesAt(1.0) == std::vector<int>({60}));
+    const auto down = lane->pianoNotes;
+    // Saved and loaded with the lane: the same arpeggio, the same chords.
+    {
+        const auto saved = model.toJson();
+        model.fromJson(saved);
+        lane = model.getLane(trackId, clipId, laneId);
+        assert(lane != nullptr && same(lane->pianoNotes, down) && arp::load(*lane).on && same(arp::load(*lane).chords, chords) &&
+               arp::load(*lane).settings.order == arpbox::ROLL_DOWN);
+        // A file from before: no tool state, ordinary notes.
+        auto older = saved;
+        for(auto& track : older["tracks"]) for(auto& clip : track["clips"]) for(auto& l : clip["lanes"]) l.erase("pianoToolState");
+        model.fromJson(older);
+        lane = model.getLane(trackId, clipId, laneId);
+        assert(lane != nullptr && same(lane->pianoNotes, down) && lane->pianoToolState.is_null());
+        model.fromJson(saved);
+        lane = model.getLane(trackId, clipId, laneId);
+    }
+    // A note edited by hand is not rewritten until a control changes.
+    lane->pianoNotes[1].pitch = 61;
+    tab();
+    assert(lane->pianoNotes[1].pitch == 61);
+    // Off puts the chords back; Bake keeps the notes.
+    {
+        auto st = arp::load(*lane);
+        lane->pianoNotes = st.chords;
+        arp::forget(*lane);
+        assert(same(lane->pianoNotes, chords) && lane->pianoToolState.is_null());
+    }
 #else
     std::cout << "ofxOceanodeSuperCollider not found: its Arpeggiator was not run\n";
 #endif
