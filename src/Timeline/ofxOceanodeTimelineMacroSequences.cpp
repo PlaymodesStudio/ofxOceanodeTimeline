@@ -1774,8 +1774,18 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
         auto* node = provider != nullptr ? channelNode(named) : nullptr;
         if(node == nullptr) { channelErrors.push_back("Its node is gone."); continue; }
         std::string error;
-        const bool done = edit.remove ? provider->removeEffect(*node, error)
-                                      : provider->insertEffect(*node, edit.model, error) != nullptr;
+        bool done = false;
+        if(edit.move) {
+            ofxOceanodeTimelineTrack afterNamed;
+            afterNamed.channelCanvas = edit.canvas;
+            afterNamed.channelSource = edit.model;
+            auto* after = channelNode(afterNamed);
+            done = after != nullptr && provider->moveEffect(*node, *after, error);
+            if(after == nullptr) error = "The node to put it after is gone.";
+        } else {
+            done = edit.remove ? provider->removeEffect(*node, error)
+                               : provider->insertEffect(*node, edit.model, error) != nullptr;
+        }
         if(!done) {
             ofLogWarning("ofxOceanodeTimeline") << "Effect: " << error;
             channelErrors.push_back(error);
@@ -1850,6 +1860,14 @@ void ofxOceanodeTimelineManager::requestInsertEffect(ofxOceanodeNodeModel& after
     auto* host = after.getHostContainer();
     if(host == nullptr) return;
     pendingEffectEdits.push_back({host->getCanvasID(), after.getParameterGroup().getEscapedName(), model, false});
+}
+
+void ofxOceanodeTimelineManager::requestMoveEffect(ofxOceanodeNodeModel& effect, ofxOceanodeNodeModel& after) {
+    auto* host = effect.getHostContainer();
+    if(host == nullptr || after.getHostContainer() != host || &effect == &after) return;
+    EffectEdit edit{host->getCanvasID(), effect.getParameterGroup().getEscapedName(),
+                    after.getParameterGroup().getEscapedName(), false, true};
+    pendingEffectEdits.push_back(std::move(edit));
 }
 
 void ofxOceanodeTimelineManager::requestRemoveEffect(ofxOceanodeNodeModel& effect) {

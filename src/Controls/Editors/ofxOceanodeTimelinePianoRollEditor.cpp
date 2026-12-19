@@ -242,6 +242,24 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
         if(ImGui::SmallButton("Clear##pianoChanceCurve")) lane->pianoChanceCurve.clear();
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove the chance curve: every note keeps its own probability.");
     }
+    // A tool's curves (the arpeggiator's, made from its controls) are edited
+    // on the same strip: which one, here.
+    if(!lane->pianoToolCurves.empty()) {
+        auto chosen = pianoEditedCurveKeys.find(lane->id);
+        const auto* current = chosen == pianoEditedCurveKeys.end() ? nullptr : ofxOceanodeTimelinePianoToolCurve(*lane, chosen->second);
+        propertyLabel("Curve");
+        if(ImGui::BeginCombo("##pianoEditedCurve", current != nullptr ? current->name.c_str() : "Chance")) {
+            if(ImGui::Selectable("Chance", current == nullptr)) pianoEditedCurveKeys.erase(lane->id);
+            for(const auto& curve : lane->pianoToolCurves)
+                if(ImGui::Selectable((curve.name + "##" + curve.id).c_str(), &curve == current)) {
+                    pianoEditedCurveKeys[lane->id] = ofxOceanodeTimelinePianoToolCurveKey(curve);
+                    pianoChanceCurveEditLanes.insert(lane->id);
+                }
+            ImGui::EndCombo();
+        }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Which curve the PROB strip edits while \"Edit chance curve\" is on:\n"
+                                                     "the chance curve, or one a tool automates (the Arp tab's).");
+    }
     // MIDI files: asked of the shell, which opens the file dialog.
     ImGui::Separator();
     if(ImGui::Button("Import MIDI...##pianoMidi"))
@@ -288,6 +306,11 @@ void ofxOceanodeTimelinePianoRollEditor::drawExtraTab(ofxOceanodeTimelineLaneEdi
         const auto before = lane.pianoNotes.size();
         ofxOceanodeTimelinePianoToolContext toolContext{lane, selection, sourceDuration(context.clip)};
         tool.draw(toolContext);
+        // A curve it asked to show: the PROB strip edits it.
+        if(!toolContext.showCurve.empty() && ofxOceanodeTimelinePianoToolCurve(lane, toolContext.showCurve) != nullptr) {
+            pianoEditedCurveKeys[lane.id] = toolContext.showCurve;
+            pianoChanceCurveEditLanes.insert(lane.id);
+        }
         // Notes came or went: nothing may keep indices from before.
         if(lane.pianoNotes.size() != before) {
             selection.clear();
@@ -589,6 +612,23 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     auto& editorLaneId = context.focusedLaneId;
     const bool isFocused = context.focused;
     updateMonitoring(timeline, sequence, context.focusedLaneId);
+    // The tools keep the lane's notes in step (an arpeggio follows its chords
+    // and curves), whichever tab is shown.
+    for(const auto& tool : ofxOceanodeTimelinePianoTools()) {
+        if(!tool.refresh) continue;
+        std::set<int> none;
+        const auto before = lane->pianoNotes.size();
+        ofxOceanodeTimelinePianoToolContext toolContext{*lane, none, sourceDuration(*clip)};
+        tool.refresh(toolContext);
+        if(lane->pianoNotes.size() != before) {
+            if(pianoSelectionLaneId == lane->id) pianoSelectedNoteIndices.clear();
+            pianoDragSnapshot.clear();
+            pianoValueSnapshot.clear();
+            pianoDragMode = PianoDragMode::None;
+            pianoDragNoteIndex = -1;
+            pianoNumericNoteIndex = -1;
+        }
+    }
     auto beatOffset = [&](double beat) { return view.beatToPixels(beat); };
     auto beatAtOffset = [&](float pixels) { return view.pixelsToBeat(pixels); };
     const auto& editorMin = canvas.min;
@@ -932,7 +972,13 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             dl->AddText(ImVec2(left + 4.0f, strip.top + 5.0f), IM_COL32(140, 165, 165, 220), strip.name.c_str());
     }
     const bool chanceCurveEdit = pianoChanceCurveEditLanes.count(lane->id) > 0;
-    const char* probabilityLabel = chanceCurveEdit ? "PROB CURVE" : "PROB";
+    // Which curve the strip edits then: the chance curve, or a tool's (the
+    // arpeggiator's Length...), chosen in the Lane tab.
+    ofxOceanodeTimelineLane* editedToolCurve = nullptr;
+    if(const auto chosen = pianoEditedCurveKeys.find(lane->id); chosen != pianoEditedCurveKeys.end())
+        editedToolCurve = ofxOceanodeTimelinePianoToolCurve(*lane, chosen->second);
+    const std::string toolCurveLabel = editedToolCurve != nullptr ? ofToUpper(editedToolCurve->name) + " CURVE" : std::string();
+    const char* probabilityLabel = chanceCurveEdit ? (editedToolCurve != nullptr ? toolCurveLabel.c_str() : "PROB CURVE") : "PROB";
     const bool probabilityLabelShown = probabilityBottom - probabilityTop >= ImGui::GetTextLineHeight() + 5.0f;
     if(probabilityLabelShown)
         dl->AddText(ImVec2(left + 4.0f, probabilityTop + 5.0f),
@@ -1097,7 +1143,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     if(ofxOceanodeTimelineHasPianoChanceCurve(*lane)) {
         const auto& points = lane->pianoChanceCurve.front().curvePoints;
         const float chanceHeight = std::max(1.0f, probabilityBottom - probabilityTop - 3.0f * geometryScale);
-        const ImU32 ink = chanceCurveEdit ? IM_COL32(250, 200, 110, 240) : IM_COL32(250, 200, 110, 130);
+        const ImU32 ink = chanceCurveEdit && editedToolCurve == nullptr ? IM_COL32(250, 200, 110, 240) : IM_COL32(250, 200, 110, 130);
         auto chanceY = [&](float value) { return probabilityBottom - ofClamp(value, 0.0f, 1.0f) * chanceHeight; };
         dl->PushClipRect(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom), true);
         for(int cycle = firstCycle; cycle <= lastCycle; ++cycle) {
@@ -1109,10 +1155,33 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             };
             for(const auto& point : points) lineTo(ImVec2(xAt(point.beat), chanceY(point.value)));
             lineTo(ImVec2(xAt(content), chanceY(points.back().value)));
-            if(chanceCurveEdit)
+            if(chanceCurveEdit && editedToolCurve == nullptr)
                 for(const auto& point : points)
                     dl->AddCircleFilled(ImVec2(xAt(point.beat), chanceY(point.value)), 3.5f * geometryScale,
                                         cycle == 0 ? IM_COL32(255, 235, 190, 255) : IM_COL32(255, 235, 190, 140));
+        }
+        dl->PopClipRect();
+    }
+    // A tool's curve being edited, over the same strip, in its own range.
+    if(chanceCurveEdit && editedToolCurve != nullptr && !editedToolCurve->curvePoints.empty()) {
+        const auto& points = editedToolCurve->curvePoints;
+        const float height = std::max(1.0f, probabilityBottom - probabilityTop - 3.0f * geometryScale);
+        const float low = editedToolCurve->valueMin, span = std::max(1e-6f, editedToolCurve->valueMax - editedToolCurve->valueMin);
+        auto curveY = [&](float value) { return probabilityBottom - ofClamp((value - low) / span, 0.0f, 1.0f) * height; };
+        const ImU32 ink = IM_COL32(120, 200, 250, 240);
+        dl->PushClipRect(ImVec2(left, probabilityTop), ImVec2(right, probabilityBottom), true);
+        for(int cycle = firstCycle; cycle <= lastCycle; ++cycle) {
+            auto xAt = [&](double beat) { return timelineMin.x + beatOffset(sourceToTimelineBeat(*clip, beat, cycle)); };
+            ImVec2 previous(xAt(0.0), curveY(points.front().value));
+            auto lineTo = [&](const ImVec2& next) {
+                if(next.x >= previous.x) dl->AddLine(previous, next, ink, 1.5f);
+                previous = next;
+            };
+            for(const auto& point : points) lineTo(ImVec2(xAt(point.beat), curveY(point.value)));
+            lineTo(ImVec2(xAt(content), curveY(points.back().value)));
+            for(const auto& point : points)
+                dl->AddCircleFilled(ImVec2(xAt(point.beat), curveY(point.value)), 3.5f * geometryScale,
+                                    cycle == 0 ? IM_COL32(200, 235, 255, 255) : IM_COL32(200, 235, 255, 140));
         }
         dl->PopClipRect();
     }
@@ -1488,34 +1557,52 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     // a button: a note at the clip's start has its handles under it.
     const bool chanceCurveInput = chanceCurveEdit;
     if(chanceCurveInput) {
+        // The curve edited (the chance curve, 0..1, or a tool's, in its range).
+        const bool tool = editedToolCurve != nullptr;
+        const float low = tool ? editedToolCurve->valueMin : 0.0f;
+        const float span = tool ? std::max(1e-6f, editedToolCurve->valueMax - editedToolCurve->valueMin) : 1.0f;
+        auto editedPoints = [&]() -> std::vector<ofxOceanodeTimelineCurvePoint>* {
+            if(tool) return &editedToolCurve->curvePoints;
+            return ofxOceanodeTimelineHasPianoChanceCurve(*lane) ? &lane->pianoChanceCurve.front().curvePoints : nullptr;
+        };
         const float chanceHeight = std::max(1.0f, probabilityBottom - probabilityTop - 3.0f * geometryScale);
-        auto chanceValueAt = [&](float y) { return ofClamp((probabilityBottom - y) / chanceHeight, 0.0f, 1.0f); };
+        auto chanceValueAt = [&](float y) { return low + ofClamp((probabilityBottom - y) / chanceHeight, 0.0f, 1.0f) * span; };
         auto chanceBeat = [&](double beat) {
             return std::max(0.0, std::min(content, ofxOceanodeTimelineLaneEditorUi::snapSourceBeat(view, *clip, beat)));
         };
+        const std::string what = tool ? editedToolCurve->name + " curve" : std::string("Chance curve");
         if(pianoChanceDragPoint < 0 && probabilityHovered && pianoDragMode == PianoDragMode::None) {
             // The point under the mouse, in any repeat shown.
             int hit = -1;
-            if(ofxOceanodeTimelineHasPianoChanceCurve(*lane)) {
-                const auto& points = lane->pianoChanceCurve.front().curvePoints;
+            if(const auto* points = editedPoints()) {
                 float nearest = 7.0f;
                 for(int cycle = firstCycle; cycle <= lastCycle; ++cycle)
-                    for(size_t index = 0; index < points.size(); ++index) {
-                        const float x = timelineMin.x + beatOffset(sourceToTimelineBeat(*clip, points[index].beat, cycle));
-                        const float y = probabilityBottom - ofClamp(points[index].value, 0.0f, 1.0f) * chanceHeight;
+                    for(size_t index = 0; index < points->size(); ++index) {
+                        const float x = timelineMin.x + beatOffset(sourceToTimelineBeat(*clip, (*points)[index].beat, cycle));
+                        const float y = probabilityBottom - ofClamp(((*points)[index].value - low) / span, 0.0f, 1.0f) * chanceHeight;
                         const float distance = std::hypot(mouse.x - x, mouse.y - y);
                         if(distance < nearest) { nearest = distance; hit = static_cast<int>(index); }
                     }
             }
-            ImGui::SetTooltip(hit >= 0 ? "Chance curve: drag to move this point, right-click to remove it."
-                                       : "Chance curve: click to add a point. Each note's probability is multiplied by the curve where the note starts.");
+            ImGui::SetTooltip("%s", (what + (hit >= 0 ? ": drag to move this point, right-click to remove it."
+                                                   : tool ? ": click to add a point. Each step of the arpeggio takes its value where it plays."
+                                                          : ": click to add a point. Each note's probability is multiplied by the curve where the note starts.")).c_str());
             if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) && hit >= 0) {
-                auto& curve = lane->pianoChanceCurve.front();
-                curve.curvePoints.erase(curve.curvePoints.begin() + hit);
-                if(curve.curvePoints.empty()) lane->pianoChanceCurve.clear();
-                else curve.curveTensions.resize(curve.curvePoints.size() - 1);
+                if(tool) {
+                    auto& curve = *editedToolCurve;
+                    // (A tool curve keeps one point at least: its x removes it.)
+                    if(curve.curvePoints.size() > 1) {
+                        curve.curvePoints.erase(curve.curvePoints.begin() + hit);
+                        curve.curveTensions.resize(curve.curvePoints.size() - 1);
+                    }
+                } else {
+                    auto& curve = lane->pianoChanceCurve.front();
+                    curve.curvePoints.erase(curve.curvePoints.begin() + hit);
+                    if(curve.curvePoints.empty()) lane->pianoChanceCurve.clear();
+                    else curve.curveTensions.resize(curve.curvePoints.size() - 1);
+                }
             } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                auto& curve = ofxOceanodeTimelineEnsurePianoChanceCurve(*lane, content);
+                auto& curve = tool ? *editedToolCurve : ofxOceanodeTimelineEnsurePianoChanceCurve(*lane, content);
                 if(hit < 0) {
                     const ofxOceanodeTimelineCurvePoint point{chanceBeat(sourceBeat), chanceValueAt(mouse.y)};
                     const auto at = std::upper_bound(curve.curvePoints.begin(), curve.curvePoints.end(), point.beat,
@@ -1529,16 +1616,17 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             }
         }
         if(pianoChanceDragPoint >= 0) {
-            if(pianoChanceDragLaneId == lane->id && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
-               ofxOceanodeTimelineHasPianoChanceCurve(*lane) &&
-               pianoChanceDragPoint < static_cast<int>(lane->pianoChanceCurve.front().curvePoints.size())) {
-                auto& points = lane->pianoChanceCurve.front().curvePoints;
-                const double minimum = pianoChanceDragPoint > 0 ? points[pianoChanceDragPoint - 1].beat : 0.0;
-                const double maximum = pianoChanceDragPoint + 1 < static_cast<int>(points.size())
-                    ? points[pianoChanceDragPoint + 1].beat : content;
-                points[pianoChanceDragPoint].beat = std::max(minimum, std::min(std::max(minimum, maximum), chanceBeat(sourceBeat)));
-                points[pianoChanceDragPoint].value = chanceValueAt(mouse.y);
-                ImGui::SetTooltip("%.0f%%", points[pianoChanceDragPoint].value * 100.0f);
+            auto* points = editedPoints();
+            if(pianoChanceDragLaneId == lane->id && ImGui::IsMouseDown(ImGuiMouseButton_Left) && points != nullptr &&
+               pianoChanceDragPoint < static_cast<int>(points->size())) {
+                auto& list = *points;
+                const double minimum = pianoChanceDragPoint > 0 ? list[pianoChanceDragPoint - 1].beat : 0.0;
+                const double maximum = pianoChanceDragPoint + 1 < static_cast<int>(list.size())
+                    ? list[pianoChanceDragPoint + 1].beat : content;
+                list[pianoChanceDragPoint].beat = std::max(minimum, std::min(std::max(minimum, maximum), chanceBeat(sourceBeat)));
+                list[pianoChanceDragPoint].value = chanceValueAt(mouse.y);
+                if(tool) ImGui::SetTooltip("%s: %.2f", editedToolCurve->name.c_str(), list[pianoChanceDragPoint].value);
+                else ImGui::SetTooltip("%.0f%%", list[pianoChanceDragPoint].value * 100.0f);
             } else pianoChanceDragPoint = -1;
         }
     } else if(!ImGui::IsMouseDown(ImGuiMouseButton_Left)) pianoChanceDragPoint = -1;

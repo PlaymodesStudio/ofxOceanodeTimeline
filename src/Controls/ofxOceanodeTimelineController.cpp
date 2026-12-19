@@ -1869,6 +1869,18 @@ void ofxOceanodeTimelineController::drawBeforeWindows() {
         laneEditors.updateMonitoring(timeline, editorSequence(timeline),
                                      pianoWindowOpen ? pianoWindowLaneId
                                      : editorState.clipEditorOpen ? editorState.editorLaneId : "");
+        // The piano roll window: a window of its own, drawn whatever this
+        // editor's window shows (it may be a tab beside it). Every editor's.
+        // Its edits are this editor's undo steps: the gesture opens and
+        // closes around it too (the timeline's draw may not run: a hidden tab).
+        if(pianoWindowOpen) beginHistoryGesture(timeline);
+        // The playhead as it is now, from the shown timeline's transport (the
+        // timeline's window may be a hidden tab: nothing it last knew is current).
+        double playhead = pianoWindowBeat;
+        if(pianoWindowOpen)
+            if(auto transport = timeline.transportFor(scopeRef())) playhead = transport->getState().beatPosition;
+        drawPianoRollWindow(timeline, pianoWindowEndBeat, playhead);
+        if(pianoWindowOpen) finishHistoryGesture(timeline);
     }
     if(secondary() || container == nullptr) return;
     auto& timeline = container->getTimelineManager();
@@ -9550,7 +9562,9 @@ void ofxOceanodeTimelineController::draw() {
     drawClipImportPopup(timeline);
     drawPasteNoticePopup();
     drawClipSettingsWindow(timeline, endBeat);
-    drawPianoRollWindow(timeline, endBeat, transportState.beatPosition);
+    // (Drawn from drawBeforeWindows, outside this window: see the header.)
+    pianoWindowEndBeat = endBeat;
+    pianoWindowBeat = transportState.beatPosition;
     drawMorphWindows(timeline);
     finishHistoryGesture(timeline);
 }
@@ -10472,12 +10486,16 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         ImGui::TextDisabled("Space: loop the clip. Right-click a note: properties. Delete: remove the selection.");
 
         const ImVec2 available = ImGui::GetContentRegionAvail();
-        const float panelWidth = std::min(std::max(200.0f, kLabelWidth - 10.0f), std::max(120.0f, available.x * 0.4f));
+        // The properties pane: its default width, or as dragged; the roll keeps at least 160 px.
+        const float splitterWidth = std::max(6.0f, ImGui::GetStyle().ItemSpacing.x);
+        const float defaultPanelWidth = std::min(std::max(200.0f, kLabelWidth - 10.0f), std::max(120.0f, available.x * 0.4f));
+        const float panelWidth = ofClamp(pianoWindowPanelWidth > 0.0f ? pianoWindowPanelWidth : defaultPanelWidth,
+                                         120.0f, std::max(120.0f, available.x - splitterWidth - 160.0f));
         pianoWindowFocusedLaneId = lane->id;
         // The view comes with the canvas, further down: the tabs read its snap only.
         const float keyboardReserve = laneEditors.keyboardReserve(lane->type);
         const float scrollbarHeight = ImGui::GetStyle().ScrollbarSize;
-        const float canvasWidth = std::max(40.0f, available.x - panelWidth - ImGui::GetStyle().ItemSpacing.x);
+        const float canvasWidth = std::max(40.0f, available.x - panelWidth - splitterWidth);
         const float rollWidth = std::max(20.0f, canvasWidth - keyboardReserve);
         const ofxOceanodeTimelineEditorView fitView(timeline, fallbackBpm, endBeat, snapEnabled, effectiveRulerSnapBeats);
         const double clipEnd = clip->startBeat + std::max(1e-6, clip->durationBeats);
@@ -10529,7 +10547,25 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
             midiFileSequence = &scope(timeline);
         }
 
-        ImGui::SameLine();
+        // Between the pane and the roll: a handle that drags the pane's width
+        // (a double-click puts the default back).
+        ImGui::SameLine(0.0f, 0.0f);
+        {
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##pianoWindowPanelSplitter", ImVec2(splitterWidth, available.y));
+            const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
+            if(hovered || active) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            if(active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
+                pianoWindowPanelWidth = panelWidth + ImGui::GetIO().MouseDelta.x;
+            if(hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) pianoWindowPanelWidth = 0.0f;
+            if(hovered || active) {
+                const float x = at.x + splitterWidth * 0.5f;
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(x, at.y), ImVec2(x, at.y + available.y),
+                                                    ImGui::GetColorU32(active ? ImGuiCol_SeparatorActive : ImGuiCol_SeparatorHovered), 2.0f);
+            }
+            if(hovered && !active) ImGui::SetTooltip("Drag: the properties' width. Double-click: back to the default.");
+        }
+        ImGui::SameLine(0.0f, 0.0f);
         const ImVec2 canvasMin = ImGui::GetCursorScreenPos();
         const ImVec2 canvasMax(canvasMin.x + canvasWidth, canvasMin.y + std::max(60.0f, available.y - scrollbarHeight - 10.0f));   // (room under MUT for a zero's handle)
         const float zoneLeft = canvasMin.x + keyboardReserve;

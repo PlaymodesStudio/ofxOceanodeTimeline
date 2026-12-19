@@ -841,6 +841,11 @@ private:
     // lane's inline editor only shows it: one place edits a lane at a time.
     void openPianoRollWindow(const std::string& trackId, const std::string& clipId, const std::string& laneId);
     void drawPianoRollWindow(ofxOceanodeTimelineManager& timeline, double endBeat, double beatPosition);
+    // The piano roll window is drawn from drawBeforeWindows, outside the
+    // timeline's own window: docked as a tab beside it, it would otherwise
+    // vanish each frame its tab hid the timeline (and the timeline, shown
+    // again, bring it back: a strobe). What draw() last knew, for it.
+    double pianoWindowEndBeat = 0.0, pianoWindowBeat = 0.0;
     bool pianoRollWindowShows(const std::string& laneId) const {
         return pianoWindowOpen && rowScope == nullptr && pianoWindowLaneId == laneId && pianoWindowRef == scopeRef();
     }
@@ -850,6 +855,9 @@ private:
     std::string pianoWindowFocusedLaneId;   // what its editor reads as the lane in focus: its own
     ofxOceanodeTimelineManager::TimelineRef pianoWindowRef;
     float pianoWindowZoom = 1.0f, pianoWindowScrollX = 0.0f;
+    // The piano roll window's properties pane, as dragged by the handle
+    // between it and the roll (0: the default width).
+    float pianoWindowPanelWidth = 0.0f;
     // Space in it loops the clip: the timeline's loop as it was before, put
     // back when Space stops it there or the window closes.
     bool pianoWindowLoopSaved = false, pianoWindowPrevLoopEnabled = false;
@@ -1094,6 +1102,14 @@ private:
     std::string channelErrorMessage;
     bool requestChannelErrorPopup = false;
     void drawInstrumentMenu(ofxOceanodeTimelineManager& timeline, double playheadBeat);
+    // The provider's models, fetched once while a menu of them stays open
+    // (asked again after a frame without it).
+    std::vector<ofxOceanodeTimelineAudioModel> audioModelsCache;
+    int audioModelsFrame = -10;
+    const std::vector<ofxOceanodeTimelineAudioModel>& cachedAudioModels(ofxOceanodeContainer& canvas);
+    // The node each track plays, worked out once per frame.
+    std::unordered_map<std::string, ofxOceanodeNodeModel*> instrumentNodesThisFrame;
+    int instrumentNodesFrame = -1;
     void serviceCreatedChannels(ofxOceanodeTimelineManager& timeline);
     // The instrument panel: a strip under the timeline, shown while one
     // instrument track is selected, with its chain as compact pads: its

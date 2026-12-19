@@ -455,6 +455,27 @@ public:
 };
 }
 
+// ofxOceanodeTimelineModel.h's readers: the timelines without the manager's header.
+namespace ofxOceanodeTimelineQuery {
+namespace {
+const ofxOceanodeTimelineManager* managerOf(ofxOceanodeContainer& container) {
+    auto* extension = dynamic_cast<TimelineExtension*>(container.getAutomationExtension());
+    return extension != nullptr ? &extension->manager : nullptr;
+}
+}
+std::vector<std::pair<ofxOceanodeTimelineRef, const ofxOceanodeTimelineSequence*>> timelines(ofxOceanodeContainer& container) {
+    std::vector<std::pair<ofxOceanodeTimelineRef, const ofxOceanodeTimelineSequence*>> result;
+    if(const auto* manager = managerOf(container))
+        for(const auto& ref : manager->allTimelines())
+            if(const auto* sequence = manager->findTimeline(ref)) result.emplace_back(ref, sequence);
+    return result;
+}
+const ofxOceanodeTimelineSequence* find(ofxOceanodeContainer& container, const ofxOceanodeTimelineRef& ref) {
+    const auto* manager = managerOf(container);
+    return manager != nullptr ? manager->findTimeline(ref) : nullptr;
+}
+}
+
 // Compatibility accessors are linked only when the optional addon is present.
 ofxOceanodeTimelineManager& ofxOceanodeContainer::getTimelineManager() {
     auto* extension = dynamic_cast<TimelineExtension*>(getAutomationExtension());

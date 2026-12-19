@@ -862,6 +862,26 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                     curveJson["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
                 laneJson["pianoChanceCurve"] = curveJson;
             }
+            // (Only when a tool keeps any: older builds ignore the keys.)
+            if(!lane.pianoToolCurves.empty()) {
+                laneJson["pianoToolCurves"] = ofJson::array();
+                for(const auto& curve : lane.pianoToolCurves) {
+                    ofJson curveJson = {{"key", ofxOceanodeTimelinePianoToolCurveKey(curve)}, {"name", curve.name},
+                                        {"min", curve.valueMin}, {"max", curve.valueMax},
+                                        {"interpolation", curve.curveInterpolation}, {"points", ofJson::array()}, {"tensions", ofJson::array()}};
+                    for(const auto& point : curve.curvePoints)
+                        curveJson["points"].push_back({{"beat", point.beat}, {"value", point.value}});
+                    for(const auto& tension : curve.curveTensions)
+                        curveJson["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
+                    laneJson["pianoToolCurves"].push_back(curveJson);
+                }
+            }
+            if(!lane.pianoSourceNotes.empty()) {
+                laneJson["pianoSourceNotes"] = ofJson::array();
+                for(const auto& note : lane.pianoSourceNotes)
+                    laneJson["pianoSourceNotes"].push_back({{"startBeat", note.startBeat}, {"durationBeats", note.durationBeats},
+                                                            {"pitch", note.pitch}, {"velocity", note.velocity}});
+            }
             laneJson["expressionIds"] = lane.expressionIds;
             laneJson["pianoNotes"] = ofJson::array();
             for(const auto& note : lane.pianoNotes) laneJson["pianoNotes"].push_back({
@@ -1641,6 +1661,42 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                                 ofxOceanodeTimelineEnsurePianoChanceCurve(lane, clip.contentDurationBeats);
                             }
                         }
+                        if(laneJson.contains("pianoToolCurves") && laneJson["pianoToolCurves"].is_array())
+                            for(const auto& curveJson : laneJson["pianoToolCurves"]) {
+                                if(!curveJson.is_object() || curveJson.value("key", std::string()).empty()) continue;
+                                const float low = curveJson.value("min", 0.0f), high = std::max(low, curveJson.value("max", 1.0f));
+                                ofxOceanodeTimelineLane curve;
+                                curve.id = lane.id + "/tool/" + curveJson.value("key", std::string());
+                                curve.curveInterpolation = curveJson.value("interpolation", std::string("Linear"));
+                                if(curveJson.contains("points") && curveJson["points"].is_array())
+                                    for(const auto& pointJson : curveJson["points"])
+                                        if(pointJson.is_object())
+                                            curve.curvePoints.push_back({pointJson.value("beat", 0.0),
+                                                                         ofClamp(pointJson.value("value", low), low, high)});
+                                std::stable_sort(curve.curvePoints.begin(), curve.curvePoints.end(),
+                                                 [](const auto& a, const auto& b) { return a.beat < b.beat; });
+                                if(curveJson.contains("tensions") && curveJson["tensions"].is_array())
+                                    for(const auto& tensionJson : curveJson["tensions"])
+                                        if(tensionJson.is_object())
+                                            curve.curveTensions.push_back({
+                                                ofClamp(tensionJson.value("inflection", 0.5f), 0.01f, 0.99f),
+                                                ofClamp(tensionJson.value("steepness", 1.0f), 0.1f, 10.0f)});
+                                if(curve.curvePoints.empty()) continue;
+                                lane.pianoToolCurves.push_back(std::move(curve));
+                                ofxOceanodeTimelineEnsurePianoToolCurve(lane, curveJson.value("key", std::string()),
+                                                                        curveJson.value("name", std::string()), low, high,
+                                                                        low, clip.contentDurationBeats);
+                            }
+                        if(laneJson.contains("pianoSourceNotes") && laneJson["pianoSourceNotes"].is_array())
+                            for(const auto& noteJson : laneJson["pianoSourceNotes"]) {
+                                if(!noteJson.is_object()) continue;
+                                ofxOceanodeTimelinePianoNote note;
+                                note.startBeat = std::max(0.0, noteJson.value("startBeat", 0.0));
+                                note.durationBeats = std::max(1.0 / 256.0, noteJson.value("durationBeats", 0.25));
+                                note.pitch = static_cast<int>(ofClamp(noteJson.value("pitch", 60), 0, 127));
+                                note.velocity = ofClamp(noteJson.value("velocity", 1.0f), 0.0f, 1.0f);
+                                lane.pianoSourceNotes.push_back(note);
+                            }
                         if(lane.type == ofxOceanodeTimelineLaneType::MultiCurve)
                             ofxOceanodeTimelineSetMultiCurveCount(lane, static_cast<int>(lane.multiCurves.size()),
                                                                   clip.contentDurationBeats);

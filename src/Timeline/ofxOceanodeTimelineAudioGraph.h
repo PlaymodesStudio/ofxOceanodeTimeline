@@ -92,6 +92,12 @@ public:
         error = "This audio addon cannot insert effects.";
         return nullptr;
     }
+    // `effect` moved right after `after` in its chain (the panel's drag): out
+    // of its place (what fed it feeds what it fed), then in after `after`.
+    virtual bool moveEffect(ofxOceanodeNodeModel& /*effect*/, ofxOceanodeNodeModel& /*after*/, std::string& error) {
+        error = "This audio addon cannot move effects.";
+        return false;
+    }
     // `effect` out of its chain (what fed it feeds what it fed) and deleted.
     // False with `error` when it is not a plain link of a chain.
     virtual bool removeEffect(ofxOceanodeNodeModel& /*effect*/, std::string& error) {

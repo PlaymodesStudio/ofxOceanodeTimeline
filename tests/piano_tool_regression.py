@@ -104,6 +104,42 @@ int main() {
     frame(laneId, true, ImVec2(1150, 880), false, true);
     ofxOceanodeTimelinePianoTools().clear();
 
+    // A tool's source notes and curves follow the clip's edits, like its notes.
+    {
+        auto same = [](const std::vector<ofxOceanodeTimelinePianoNote>& a, const std::vector<ofxOceanodeTimelinePianoNote>& b) {
+            if(a.size() != b.size()) return false;
+            for(size_t i = 0; i < a.size(); ++i)
+                if(std::abs(a[i].startBeat - b[i].startBeat) > 1e-9 || std::abs(a[i].durationBeats - b[i].durationBeats) > 1e-9 ||
+                   a[i].pitch != b[i].pitch) return false;
+            return true;
+        };
+        const auto editClip = model.createClip(trackId, "Edited", 16, 4);
+        const auto editLane = model.createLane(trackId, editClip, "Roll", ofxOceanodeTimelineLaneType::PianoRoll);
+        auto* l = model.getLane(trackId, editClip, editLane);
+        l->pianoSourceNotes = {{0, 1, 60, 0.8f, 1}, {3, 1, 67, 0.8f, 1}};
+        l->pianoNotes = l->pianoSourceNotes;   // (the same notes: each edit must treat both alike)
+        auto& curve = ofxOceanodeTimelineEnsurePianoToolCurve(*l, "test.level", "Level", 0.0f, 1.0f, 0.0f, 4.0);
+        curve.curvePoints = {{0.0, 0.0f}, {4.0, 1.0f}};
+        curve.curveTensions.assign(1, {});
+        assert(model.reverseClip(trackId, editClip));
+        l = model.getLane(trackId, editClip, editLane);
+        const auto* reversed = ofxOceanodeTimelinePianoToolCurve(*l, "test.level");
+        assert(l->pianoSourceNotes.size() == 2 && reversed != nullptr &&
+               std::abs(ofxOceanodeTimelinePianoToolCurveAt(*reversed, 0.0) - 1.0f) < 1e-3f);
+        double firstStart = 1e9;
+        for(const auto& note : l->pianoSourceNotes) firstStart = std::min(firstStart, note.startBeat);
+        assert(std::abs(firstStart - 0.0) < 1e-6);   // the note at 3..4 now at 0..1
+        const auto right = model.splitClip(model.editSequence(), trackId, editClip, 18.0);
+        assert(!right.empty());
+        const auto* rightClip = model.getClip(trackId, right);
+        // (A cut keeps or crops the content the same way for both.)
+        assert(rightClip != nullptr && rightClip->lanes.size() == 1 &&
+               same(rightClip->lanes.front().pianoSourceNotes, rightClip->lanes.front().pianoNotes) &&
+               ofxOceanodeTimelinePianoToolCurve(rightClip->lanes.front(), "test.level") != nullptr);
+        const auto* leftLane = model.getLane(trackId, editClip, editLane);
+        assert(same(leftLane->pianoSourceNotes, leftLane->pianoNotes));
+    }
+
 #ifdef HAS_ARPEGGIATOR
     // ofxOceanodeSuperCollider's Arpeggiator, kept in the lane: three notes
     // held 2 beats (and a bass note) become 16ths, up.
@@ -128,7 +164,7 @@ int main() {
     // On (as "Arpeggiate this roll" does): the chords and settings in the lane, its notes their arpeggio.
     {
         arp::State st;
-        st.chords = lane->pianoNotes;
+        lane->pianoSourceNotes = lane->pianoNotes;
         st.on = true;
         arp::render(st, *lane);
         arp::store(*lane, st);
@@ -145,15 +181,16 @@ int main() {
     const auto first = lane->pianoNotes;
     // The tab draws it and changes nothing while nothing changed.
     tab();
-    assert(same(lane->pianoNotes, first) && arp::load(*lane).on && same(arp::load(*lane).chords, chords));
+    assert(same(lane->pianoNotes, first) && arp::load(*lane).on && same(lane->pianoSourceNotes, chords));
     // The lane's grid as the rate: rewritten at once.
     lane->beatsPerStep = 0.5;
     tab();
     assert(lane->pianoNotes.size() == 6 && pitchesAt(0.5) == std::vector<int>({64}));   // 4 + 2 eighths
-    // A setting changed (as a control does): rewritten from the chords.
+    // A setting changed (as a control does: the tab writes the notes again).
     {
         auto st = arp::load(*lane);
         st.settings.order = arpbox::ROLL_DOWN;
+        arp::render(st, *lane);
         arp::store(*lane, st);
     }
     tab();
@@ -164,16 +201,70 @@ int main() {
         const auto saved = model.toJson();
         model.fromJson(saved);
         lane = model.getLane(trackId, clipId, laneId);
-        assert(lane != nullptr && same(lane->pianoNotes, down) && arp::load(*lane).on && same(arp::load(*lane).chords, chords) &&
+        assert(lane != nullptr && same(lane->pianoNotes, down) && arp::load(*lane).on && same(lane->pianoSourceNotes, chords) &&
                arp::load(*lane).settings.order == arpbox::ROLL_DOWN);
         // A file from before: no tool state, ordinary notes.
         auto older = saved;
-        for(auto& track : older["tracks"]) for(auto& clip : track["clips"]) for(auto& l : clip["lanes"]) l.erase("pianoToolState");
+        for(auto& track : older["tracks"]) for(auto& clip : track["clips"]) for(auto& l : clip["lanes"]) {
+            l.erase("pianoToolState"); l.erase("pianoSourceNotes"); l.erase("pianoToolCurves");
+        }
         model.fromJson(older);
         lane = model.getLane(trackId, clipId, laneId);
         assert(lane != nullptr && same(lane->pianoNotes, down) && lane->pianoToolState.is_null());
         model.fromJson(saved);
         lane = model.getLane(trackId, clipId, laneId);
+    }
+    // A curve over the clip: each step takes its value where it plays (here
+    // Velocity, 0.2 to 1 across the chord), read again when a point moves,
+    // whichever tab the roll shows.
+    {
+        auto& curve = ofxOceanodeTimelineEnsurePianoToolCurve(*lane, arp::curveKey("velocity"), "Velocity", 0.0f, 1.0f, 0.8f, 8.0);
+        curve.curvePoints = {{0.0, 0.2f}, {2.0, 1.0f}};
+        curve.curveTensions.assign(1, {});
+    }
+    frame(laneId, true);   // (the roll alone: its refresh)
+    auto velocityAt = [&](double beat) {
+        for(const auto& note : lane->pianoNotes) if(std::abs(note.startBeat - beat) < 1e-9) return note.velocity;
+        return -1.0f;
+    };
+    assert(std::abs(velocityAt(0.0) - 0.2f) < 1e-3f && std::abs(velocityAt(1.0) - 0.6f) < 1e-3f && velocityAt(1.5) > velocityAt(1.0));
+    ofxOceanodeTimelinePianoToolCurve(*lane, arp::curveKey("velocity"))->curvePoints[1].value = 0.2f;
+    frame(laneId, true);
+    assert(std::abs(velocityAt(1.5) - 0.2f) < 1e-3f);
+    // Saved and loaded: the curve and the chords too.
+    {
+        const auto saved = model.toJson();
+        model.fromJson(saved);
+        lane = model.getLane(trackId, clipId, laneId);
+        const auto* curve = lane == nullptr ? nullptr : ofxOceanodeTimelinePianoToolCurve(*lane, arp::curveKey("velocity"));
+        assert(curve != nullptr && curve->name == "Velocity" && curve->curvePoints.size() == 2 && same(lane->pianoSourceNotes, chords));
+    }
+    // Without it, the one Velocity again.
+    ofxOceanodeTimelineRemovePianoToolCurve(*lane, arp::curveKey("velocity"));
+    frame(laneId, true);
+    assert(std::abs(velocityAt(0.0) - 0.8f) < 1e-3f);
+    // Octaves 2: the chord, then the same notes an octave up; the roll's
+    // range widens to show them.
+    {
+        lane->pianoHighPitch = 70;
+        lane->beatsPerStep = 0.25;   // (8 steps over the chord: room for both octaves)
+        auto st = arp::load(*lane);
+        st.settings.octaves = 2;
+        st.settings.order = arpbox::ROLL_UP;
+        arp::render(st, *lane);
+        arp::store(*lane, st);
+    }
+    frame(laneId, true);
+    {
+        std::set<int> pitches;
+        for(const auto& note : lane->pianoNotes) pitches.insert(note.pitch);
+        assert(pitches.count(60) && pitches.count(64) && pitches.count(67) && pitches.count(72) && pitches.count(76) && pitches.count(79));
+        assert(lane->pianoHighPitch >= 79);
+        auto st = arp::load(*lane);
+        st.settings.octaves = 1;
+        arp::render(st, *lane);
+        arp::store(*lane, st);
+        frame(laneId, true);
     }
     // A note edited by hand is not rewritten until a control changes.
     lane->pianoNotes[1].pitch = 61;
@@ -181,10 +272,11 @@ int main() {
     assert(lane->pianoNotes[1].pitch == 61);
     // Off puts the chords back; Bake keeps the notes.
     {
-        auto st = arp::load(*lane);
-        lane->pianoNotes = st.chords;
+        lane->pianoNotes = lane->pianoSourceNotes;
+        lane->pianoSourceNotes.clear();
+        arp::forgetCurves(*lane);
         arp::forget(*lane);
-        assert(same(lane->pianoNotes, chords) && lane->pianoToolState.is_null());
+        assert(same(lane->pianoNotes, chords) && lane->pianoToolState.is_null() && lane->pianoToolCurves.empty());
     }
 #else
     std::cout << "ofxOceanodeSuperCollider not found: its Arpeggiator was not run\n";

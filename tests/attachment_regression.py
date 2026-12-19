@@ -43,6 +43,9 @@ def production():
         if signature not in result:
             result += block(model_source, signature) + '\n'
     result += 'bool ofxOceanodeContainer::showParameterInCanvas(ofxOceanodeAbstractParameter&) { assert(false); return false; }\n'
+    # (The instrument panel's "View graph on canvas"; never reached headless.)
+    if 'ofxOceanodeContainer::showNodesInCanvas' not in result:
+        result += 'bool ofxOceanodeContainer::showNodesInCanvas(const vector<ofxOceanodeNode*>&, bool) { assert(false); return false; }\n'
     return result
 
 fixture.native_production = production

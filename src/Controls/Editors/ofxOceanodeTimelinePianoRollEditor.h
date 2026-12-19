@@ -77,6 +77,8 @@ private:
     // The lanes whose PROB strip edits the lane's chance curve instead of the
     // notes' own probability (session state), and the curve point dragged.
     std::set<std::string> pianoChanceCurveEditLanes;
+    // Per lane: the tool curve the PROB strip edits in curve mode (none: the chance curve).
+    std::map<std::string, std::string> pianoEditedCurveKeys;
     // The rolls already shown this session: their key range was centred on their notes once.
     std::set<std::string> pianoViewCentered;
     // The wheel over the keyboard zooms the pitch range: what a trackpad has

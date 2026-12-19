@@ -72,7 +72,7 @@ int main(int, char**) {
 
     auto& synthNode = *owner->createNodeFromName("Fake Synth");
     auto& synth = static_cast<FakeSynth&>(synthNode.getNodeModel());
-    auto& rollNode = *owner->createNodeFromName("Piano Roll");
+    auto& rollNode = *owner->createNodeFromName("Timeline Piano Roll");
     auto& roll = static_cast<scPianoRollNode&>(rollNode.getNodeModel());
     ofxOceanodeTimelineInstrument notes;
     synth.getTimelineInstrument(notes);
@@ -83,6 +83,8 @@ int main(int, char**) {
     check(!ofxOceanodeScheduling::dispatch(roll.gateOutput(), event), "No cable: not scheduled");
     check(owner->createConnection(*roll.pitchOutput(), *notes.pitch) != nullptr &&
           owner->createConnection(*roll.gateOutput(), *notes.gate) != nullptr, "Cables made");
+    roll.followTargets();   // (what its update does every frame)
+    check(ofxOceanodeScheduling::hasParameterTarget(roll.gateOutput()), "Cabled to a synth that schedules: it takes events");
 
     // Cabled: the event reaches the synth once, as it was.
     check(ofxOceanodeScheduling::dispatch(roll.gateOutput(), event), "Cabled: scheduled through");
@@ -102,6 +104,23 @@ int main(int, char**) {
     }
     check(synth.gate.get().size() == 4 && synth.gate.get()[0] == 1.0f, "The value reaches the synth on the frame");
     check(synth.untimedSends == 0, "No second, untimed send");
+
+    // A synth input that can't take timestamped events (a voice SynthDef's
+    // own Gate): the output doesn't either, so the timeline sends the gate on
+    // the frame, unsuppressed, as when bound directly.
+    ofxOceanodeScheduling::unregisterParameterTarget(notes.gate);
+    roll.followTargets();
+    check(!ofxOceanodeScheduling::hasParameterTarget(roll.gateOutput()), "Behind it no target: it takes no events");
+    synth.untimedSends = 0;
+    roll.gateOutput()->cast<std::vector<float>>().getParameter().set(std::vector<float>{0, 1, 0, 0});
+    check(synth.untimedSends == 1 && synth.gate.get()[1] == 1.0f, "The gate reaches the synth on the frame");
+    ofxOceanodeScheduling::registerParameterTarget(notes.gate, &synth, [&synth](const ofxOceanodeScheduledParameterEvent& e) {
+        if(!synth.ready) return false;
+        synth.scheduled.push_back(e);
+        return true;
+    });
+    roll.followTargets();
+    check(ofxOceanodeScheduling::hasParameterTarget(roll.gateOutput()), "A target again: events again");
 
     // As an instrument: the synth's voices, no velocity (the synth takes none), its own outputs.
     ofxOceanodeTimelineInstrument played;
