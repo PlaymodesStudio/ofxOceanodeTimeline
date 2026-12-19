@@ -460,9 +460,10 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
   vector), and either a gate input or, now, a level input (Level, Levels,
   Amp, Gain, Volume): a drone such as SUPERSAW_BASS, whose level the notes
   open as its gate, one note at a time. In OceanAudio's AUDIO library that
-  is 43 macros instead of 21. Still left out: macros with an integer pitch
-  (FANTASY_KEY, SPACE_DRONE...), and those with no pitch input or no audio
-  out router (sequencers, pitch tools, macros ending in their own Output).
+  is 43 macros instead of 21. An integer pitch input counts too (the
+  roll's float Pitch cables into it: FANTASY_KEY, SPACE_DRONE...). Still
+  left out: those with no pitch input or no audio out router (sequencers,
+  pitch tools, macros ending in their own Output).
 
 ### Phase 2: a track behaves like a Reaper track (medium)
 
