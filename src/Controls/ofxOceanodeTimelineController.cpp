@@ -5265,14 +5265,21 @@ void ofxOceanodeTimelineController::draw() {
         };
         // An instrument track's record arm (a keyboard plays and records it):
         // on the second row under M, else on the first, before the meter.
+        // A track with a mixer strip (a channel, a return, a group, the
+        // master): a small volume knob left of its meter, on its strip's Level.
+        const bool hasVolume = (track.isChannelTrack() || track.isMixerTrack()) && ofxOceanodeTimelineAudioGraph::provider() != nullptr;
+        const float volumeSize = ImGui::GetFrameHeight();
+        const ImVec2 volumeAt(pad.muteX - 12.0f - volumeSize, pad.y);
+        const bool overVolume = hasVolume && hoverRect(volumeAt, ImVec2(volumeAt.x + volumeSize, volumeAt.y + volumeSize)) &&
+                                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         const bool armable = !track.isMarkerTrack && !track.isFolder && !track.noteGroups.empty();
         const float armSize = ImGui::GetFontSize();
         const ImVec2 armAt = pad.hasSecondRow ? ImVec2(pad.muteX, pad.secondY)
-                                              : ImVec2(pad.muteX - 12.0f - armSize, pad.y);
+                                              : ImVec2(pad.muteX - 12.0f - armSize - (hasVolume ? volumeSize + 3.0f : 0.0f), pad.y);
         const bool overArm = armable && hoverRect(armAt, ImVec2(armAt.x + armSize, armAt.y + armSize)) &&
                              !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         const bool overPadControl = overPadSwatch(pad) || overPadButtons(settingsX, leftGroupRight, pad.y) ||
-            overPadButtons(pad.muteX, pad.right, pad.y) || overArm ||
+            overPadButtons(pad.muteX, pad.right, pad.y) || overArm || overVolume ||
             (keyButtons && overPadButtons(globalKeysX, globalKeysX + globalKeysWidth, keysY));
         if(armable) {
             const auto shownRef = scopeRef();
@@ -5531,6 +5538,65 @@ void ofxOceanodeTimelineController::draw() {
             const bool soloed = track.solo; // (a Toggle lane driving it is the engine's playback state)
             if(playbackToggle("trackSolo" + track.id, "S", soloed, "Solo track (multiple solos allowed)"))
                 timeline.setTrackSolo(scope(timeline), track.id, !soloed);
+        }
+        // The volume knob: its strip's Level (drag up and down, Shift for fine,
+        // double-click for 0 dB; right-click to automate it).
+        if(hasVolume) {
+            auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+            ofxOceanodeNodeModel* stripMixer = nullptr;
+            int stripKind = 0, stripIndex = -1;
+            if(track.isMixerTrack()) {
+                stripMixer = timeline.mixerOf(track);
+                stripKind = ofxOceanodeTimelineManager::mixerKind(track);
+                stripIndex = track.mixerIndex;
+            } else if(auto* node = trackInstrumentNode(timeline, track)) {
+                stripMixer = provider->channelMixer(*node);
+                stripIndex = provider->channelStrip(*node);
+            }
+            ofxOceanodeTimelineAudioGraphProvider::StripControl level;
+            if(stripMixer != nullptr && (stripKind == 3 || stripIndex >= 0) &&
+               provider->stripControl(*stripMixer, stripKind, stripIndex, "Level", level)) {
+                ImGui::SetCursorScreenPos(volumeAt);
+                ImGui::PushID(("volume" + track.id).c_str());
+                ImGui::InvisibleButton("##volume", ImVec2(volumeSize, volumeSize));
+                const bool active = ImGui::IsItemActive();
+                float value = level.value;
+                if(active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+                    const float range = std::max(1e-3f, level.maximum - level.minimum);
+                    const float speed = (ImGui::GetIO().KeyShift ? 0.1f : 1.0f) * range / 200.0f;
+                    value = ofClamp(value - ImGui::GetIO().MouseDelta.y * speed, level.minimum, level.maximum);
+                    if(value != level.value) provider->setStripControl(*stripMixer, stripKind, stripIndex, "Level", value);
+                }
+                if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    value = ofClamp(1.0f, level.minimum, level.maximum);
+                    provider->setStripControl(*stripMixer, stripKind, stripIndex, "Level", value);
+                }
+                const float t = ofClamp((value - level.minimum) / std::max(1e-3f, level.maximum - level.minimum), 0.0f, 1.0f);
+                const ImVec2 centre(volumeAt.x + volumeSize * 0.5f, volumeAt.y + volumeSize * 0.5f);
+                const float radius = volumeSize * 0.42f;
+                const float start = 0.75f * IM_PI, sweep = 1.5f * IM_PI;
+                dl->AddCircleFilled(centre, radius, IM_COL32(40, 40, 46, 255));
+                dl->PathArcTo(centre, radius - 1.0f, start, start + sweep * t, 16);
+                dl->PathStroke(IM_COL32(110, 190, 240, 255), 0, 2.0f);
+                const float angle = start + sweep * t;
+                dl->AddLine(centre, ImVec2(centre.x + std::cos(angle) * radius * 0.8f, centre.y + std::sin(angle) * radius * 0.8f),
+                            IM_COL32(235, 235, 235, 255), 1.5f);
+                if(ImGui::IsItemHovered() || active) {
+                    const float db = value > 1e-5f ? 20.0f * std::log10(value) : -120.0f;
+                    if(db > -120.0f) ImGui::SetTooltip("Volume: %.1f dB (its mixer strip)\nDrag; Shift for fine; double-click for 0 dB; right-click to automate", db);
+                    else ImGui::SetTooltip("Volume: silent (its mixer strip)");
+                }
+                if(ImGui::BeginPopupContextItem("##volumeMenu")) {
+                    // (Made on demand, used at once: the mixer keeps it while a track binds it.)
+                    auto* extension = container != nullptr ? container->getAutomationExtension() : nullptr;
+                    if(auto* parameter = provider->stripControlParameter(*stripMixer, stripKind, stripIndex, "Level");
+                       parameter != nullptr && extension != nullptr)
+                        extension->drawParameterMenu(*parameter);
+                    else ImGui::TextDisabled("Not automatable.");
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
+            }
         }
         // A mixer track's meter (a return, a group's bus, the master).
         float mixerLevel = -1.0f;

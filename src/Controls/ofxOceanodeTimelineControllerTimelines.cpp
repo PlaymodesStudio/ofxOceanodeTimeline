@@ -10,6 +10,7 @@
 
 #include "Managers/ofxOceanodeContainer.h"
 #include "Nodes/ofxOceanodeNodeMacro.h"
+#include "Managers/ofxOceanodeCustomGuiExtension.h"
 #include "ofxOceanodeShared.h"
 #ifdef OFXOCEANODE_USE_MIDI
 #include "Managers/ofxOceanodeMidiClock.h"
@@ -1610,6 +1611,47 @@ std::string padValueText(float value, float range, bool integer) {
 }
 
 namespace {
+// A macro's custom GUI (the optional custom GUI addon's panels inside it), as
+// the canvas's "Show Custom GUI" offers it: a "GUI" button beside the pad's
+// name (one panel: it toggles; several: a list), and items for its menu.
+ofxOceanodeCustomGuiExtension* customGuiOf(ofxOceanodeNodeModel* node) {
+    auto* macro = dynamic_cast<ofxOceanodeNodeMacro*>(node);
+    auto inner = macro == nullptr ? nullptr : macro->getContainer();
+    auto* gui = inner == nullptr ? nullptr : inner->getCustomGuiExtension();
+    return gui != nullptr && !gui->panelWindows().empty() ? gui : nullptr;
+}
+void customGuiButton(ofxOceanodeNodeModel* node) {
+    auto* gui = customGuiOf(node);
+    if(gui == nullptr) return;
+    const auto panels = gui->panelWindows();
+    const bool anyOpen = std::any_of(panels.begin(), panels.end(), [](const auto& panel) { return panel.open; });
+    ImGui::SameLine();
+    if(anyOpen) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+    const bool clicked = ImGui::SmallButton("GUI##customGui");
+    if(anyOpen) ImGui::PopStyleColor();
+    if(ImGui::IsItemHovered())
+        ImGui::SetTooltip(panels.size() == 1 ? (panels.front().open ? "Hide its custom GUI" : "Show its custom GUI")
+                                             : "Its custom GUI panels");
+    if(clicked) {
+        if(panels.size() == 1) gui->setPanelOpen(panels.front().id, !panels.front().open);
+        else ImGui::OpenPopup("##customGuiPanels");
+    }
+    if(ImGui::BeginPopup("##customGuiPanels")) {
+        for(const auto& panel : gui->panelWindows())
+            if(ImGui::MenuItem(panel.name.c_str(), nullptr, panel.open)) gui->setPanelOpen(panel.id, !panel.open);
+        ImGui::EndPopup();
+    }
+}
+void customGuiMenuItems(ofxOceanodeNodeModel* node) {
+    auto* gui = customGuiOf(node);
+    if(gui == nullptr) return;
+    const auto panels = gui->panelWindows();
+    for(const auto& panel : panels) {
+        const std::string label = panels.size() == 1 ? std::string("Show Custom GUI") : "Show Custom GUI: " + panel.name;
+        if(ImGui::MenuItem(label.c_str(), nullptr, panel.open)) gui->setPanelOpen(panel.id, !panel.open);
+    }
+}
+
 // A mixer strip's controls as knobs (and switches), side by side in a pad of
 // two rows: through the provider, each automatable from its right-click menu.
 void drawStripControls(ofxOceanodeTimelineAudioGraphProvider& provider, ofxOceanodeAutomationExtension* extension,
@@ -1957,6 +1999,7 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
                 if(found != byName.end() && found->second != nullptr) host->showNodeInCanvas(*found->second);
             }
             if(node.canShowNodeWindow() && ImGui::MenuItem("Open editor")) node.showNodeWindow();
+            customGuiMenuItems(&node);
             if(on != nullptr) {
                 if(ImGui::MenuItem(chainIndex > 0 ? "Bypass" : "Off", nullptr, !enabledNow))
                     on->cast<bool>().getParameter().set(!enabledNow);
@@ -1988,6 +2031,8 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
         if(ImGui::IsItemHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left))
             ImGui::SetTooltip(removable ? "Drag by its name to move it in the chain; right-click for replace, bypass, remove..."
                                         : "Right-click for replace, show in canvas...");
+        // A macro with a custom GUI (a library macro as the synth or an effect).
+        customGuiButton(&node);
         if(removable) {
             ImGui::SameLine();
             if(ImGui::SmallButton("x##removeEffect")) timeline.requestRemoveEffect(node);
@@ -2072,6 +2117,7 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
            ImGui::IsMouseHoveringRect(barMin, barMax) && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
             ImGui::OpenPopup("##macroPadMenu");
         if(ImGui::BeginPopup("##macroPadMenu")) {
+            customGuiMenuItems(macro);
             if(ImGui::MenuItem("Save track graph as macro...")) openSaveTrackMacro = true;
             if(ImGui::IsItemHovered())
                 ImGui::SetTooltip("Into the Macro library (Macros/AUDIO): its macro controls become the saved macro's inputs. "
@@ -2090,6 +2136,8 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
         if(ImGui::IsItemHovered())
             ImGui::SetTooltip("The track's macro controls. Right-click a knob on another pad: Add to macro controls. "
                               "Right-click this title to save the track's graph as a macro.");
+        // The track macro's custom GUI (a library macro with one, loaded as a track).
+        customGuiButton(macro);
         if(controls.empty()) {
             ImGui::TextDisabled("No controls yet:\nright-click a knob,\nAdd to macro controls.");
         } else {

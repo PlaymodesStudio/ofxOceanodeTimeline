@@ -456,6 +456,17 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     with scsynth: the step timing on a real server and the outward pins in
     the app are unverified.
 
+- **Custom GUIs and header volume (2026-12-19).**
+  - A macro with a custom GUI (the custom GUI addon's panels inside it) gets
+    a "GUI" button beside its name in the Track graph: on the Macro pad (the
+    track macro, e.g. a library macro loaded as a track) and on any pad that
+    is a macro (a library macro as synth or effect). One panel toggles;
+    several open a list. Their menus have "Show Custom GUI" too, as on the
+    canvas.
+  - Tracks with a mixer strip (channels, returns, groups, the master) have a
+    small volume knob left of their meter, on the strip's Level: drag, Shift
+    for fine, double-click for 0 dB, right-click to automate it.
+
 ### Phase 2: a track behaves like a Reaper track (medium)
 
 - **Device panel** (below the timeline, Ableton/Bitwig style): the selected
