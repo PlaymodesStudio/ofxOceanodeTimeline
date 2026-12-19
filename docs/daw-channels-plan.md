@@ -432,29 +432,16 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     and sends, so they don't sum to the master.
   - Not run here: it needs scsynth. Check it in the app.
 
-- **Arp part 2 (2026-12-19).** The arp lives on the Timeline Piano Roll
-  node, which stays in the Song beside the track macro (Santi's choice):
-  - Its parameters: Arp (on/off), Arp Rate (1/4 to 1/32, triplets), Arp
-    Pattern (Up, Down, Up Down, Played, Random), Arp Octaves, Arp Gate. They
-    show on the roll's pad in the Track graph, automatable like any.
-  - Computed as it plays: with Arp on, the timeline's timestamped gates and
-    pitches are kept as chords (not passed on) and the node schedules each
-    step itself, timestamped, 40 ms ahead (less than the timeline's 50 ms
-    minimum, so a chord's end is known before a step after it goes), on the
-    synth's first voice. The grid starts where a chord starts after silence;
-    a correction (stop, seek, edit) silences it. The clip's own arp tool
-    (part 1) is unchanged.
-  - "Add to macro controls" on one of them makes a router in the track macro
-    whose pin is cabled out to the roll (the router's edit, then the cable's
-    outside, so undo takes them back the other way round). Loading a saved
-    track macro as a track cables pins named like the roll's parameters to
-    the new roll, so these controls can't be renamed.
-  - It needs a synth input that takes timestamped events: a voice
-    SynthDef's own Gate plays on the frame, and there the chord plays as
-    written. It stops with the transport.
-  - Test: the arp case in `tests/piano_roll_node_regression.py`. Not tried
-    with scsynth: the step timing on a real server and the outward pins in
-    the app are unverified.
+- **Arp part 2: dropped (2026-12-19).** An arp computed by the Timeline
+  Piano Roll node was built and then removed at Santi's request: the roll's
+  own arp (the clip's piano tool) is the one. Its per-note controls (Length,
+  Len random, Velocity, Vel random, Note chance, Polyphony, Interval, Strum,
+  Octave jump, Jump range, Accent, Humanize, Bass velocity) are automated in
+  the clip: right-click one, "Automate in this clip", and its curve shows
+  over the roll's PROB strip. The right-click works on greyed-out controls
+  too; the controls that lay out the whole pattern (Rate, Pulses, Step
+  chance, Swing, Order, Octaves, Cycle, bass Every and Octave) say they
+  can't follow a curve.
 
 - **Custom GUIs and header volume (2026-12-19).**
   - A macro with a custom GUI (the custom GUI addon's panels inside it) gets
