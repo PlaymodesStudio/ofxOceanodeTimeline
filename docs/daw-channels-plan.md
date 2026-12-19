@@ -271,6 +271,11 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
   - Removing them with the track needs its own inverse: an `undoOrder` entry
     linked to the canvas edit's serial, and a strip removal at any index.
     That comes with phase 2's "Delete track".
+  - Replacing a node is one canvas edit (the old node deleted) and one
+    timeline step (paths and `channelSource`), not yet linked. Undoing only
+    the timeline step points the track back at the deleted node; undoing
+    only the canvas edit brings the old node back without the track. Until
+    phase 2 links them, replacing again is how to go back.
 - **Test:** `tests/channel_tracks_regression.py`, with a fake provider on
   the real core.
 - **After the first try (2026-12-19):**
@@ -282,7 +287,7 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
   - **Project channel count.** A new toolbar field beside the meter, saved
     with the global settings. A new Song mixer is made that wide, and new
     voice synthdefs get it as their N Chan.
-  - **Instrument panel, a first version of the device panel.** It is a
+  - **Track graph (first called the instrument panel), a first version of the device panel.** It is a
     strip inside the timeline window, under its scrollbar, shown while one
     instrument track is selected, with a header that folds it. (A first
     try as a separate window was easy to lose.) It shows the selected instrument track's chain as compact pads
@@ -292,6 +297,16 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
       by a cable or the timeline follows its value and can't be turned.
     - Shift-drag for fine changes, double-click to reset, Cmd-click to type
       a value.
+    - Each pad has a title bar washed in the track's colour. Right-click it
+      for Replace instrument/effect, Show in canvas, Open editor, Bypass
+      (or Off) and Remove. Effects drag by their name to reorder.
+  - **Replace.** "Replace instrument" (pad title bar, track header menu)
+    or "Replace effect" (pad title bar) puts another model in the node's
+    place (`requestReplaceNode` → provider `replaceNode`). Cables move by
+    role, and settings with the same name are copied. Automation of the old
+    node's parameters is retargeted to the new one (`retargetParameterPaths`)
+    in the timelines it touches, as one undo step. A track still named after
+    the old node takes the new name, and its strip follows.
   - **Track meter.** Instrument tracks have a small VU meter left of M. It
     reads their Mixer Pro strip (`stripLevel`, which keeps the strip's
     meters read while asked).

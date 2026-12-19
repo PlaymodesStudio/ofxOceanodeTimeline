@@ -2867,7 +2867,7 @@ void ofxOceanodeTimelineController::draw() {
         }
     }
     const float scrollbarHeight = ImGui::GetStyle().ScrollbarSize;
-    // The instrument panel's strip, under the scrollbar: while one
+    // The track graph's strip, under the scrollbar: while one
     // instrument track is selected.
     channelPanelTrack.clear();
     if(selectedTracks.size() == 1)
@@ -5756,15 +5756,20 @@ void ofxOceanodeTimelineController::draw() {
             }
             // Its synth, effects and mixer strip as compact pads.
             if((track.isChannelTrack() || !track.noteGroups.empty()) && trackInstrumentNode(timeline, track) != nullptr) {
-                if(ImGui::MenuItem("Instrument panel", nullptr, channelPanelOpen && selectedTracks.count(track.id) > 0)) {
+                if(ImGui::MenuItem("Track graph", nullptr, channelPanelOpen && selectedTracks.count(track.id) > 0)) {
                     selectedClips.clear();
                     selectedTracks = {track.id};
                     channelPanelOpen = true;
                     ImGui::CloseCurrentPopup();
                 }
                 if(ImGui::IsItemHovered())
-                    ImGui::SetTooltip("A window with this track's synth, its effects and its mixer strip,\n"
-                                      "as compact pads (dock it under the timeline).");
+                    ImGui::SetTooltip("Shows this track's synth, its effects and its mixer strip\n"
+                                      "as compact pads under the timeline.");
+                if(track.isChannelTrack()) {
+                    if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
+                        if(auto* synth = provider->soundSource(*trackInstrumentNode(timeline, track)))
+                            drawReplaceMenu(timeline, *synth, false);
+                }
             }
             contextMenuSection("Arrange");
             drawTrackArrangeMenu(timeline, track);
@@ -9531,7 +9536,7 @@ void ofxOceanodeTimelineController::draw() {
         };
         drawHandle(thumbMin.x, overStart || scrollbarDrag == ScrollbarDrag::Start);
         drawHandle(thumbMax.x - kHandleWidth, overEnd || scrollbarDrag == ScrollbarDrag::End);
-        // The instrument panel, in the strip reserved under the scrollbar.
+        // The track graph, in the strip reserved under the scrollbar.
         if(channelPanelReserve > 0.0f) {
             ImGui::SetCursorScreenPos(ImVec2(viewportMin.x, trackMax.y));
             drawChannelPanel(timeline, channelPanelReserve);

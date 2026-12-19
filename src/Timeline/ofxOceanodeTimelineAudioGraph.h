@@ -19,11 +19,13 @@
 #pragma once
 
 #include "ofColor.h"
+#include <functional>
 #include <string>
 #include <vector>
 
 class ofxOceanodeContainer;
 class ofxOceanodeNodeModel;
+class ofxOceanodeAbstractParameter;
 
 // A node type the timeline can make a channel from (or, later, put in one).
 struct ofxOceanodeTimelineAudioModel {
@@ -62,7 +64,7 @@ public:
     virtual bool setChannelStrip(ofxOceanodeNodeModel& source, const std::string& name, const ofColor& color) = 0;
 
     // The nodes `source`'s audio goes through on its way to a mixer, in
-    // signal order, starting with `source` itself (the instrument panel's
+    // signal order, starting with `source` itself (the track graph's
     // pads). Default: `source` alone.
     virtual std::vector<ofxOceanodeNodeModel*> channelChain(ofxOceanodeNodeModel& source) { return {&source}; }
     // The mixer that path reaches (the panel's last pad opens its window);
@@ -83,7 +85,7 @@ public:
         return nullptr;
     }
 
-    // Effects (the instrument panel's "+" and its pads' x). Called during
+    // Effects (the track graph's "+" and its pads' x). Called during
     // the root update, in a canvas edit of the nodes' container.
     // A node of `model` right after `after` in its chain: `after` feeds it,
     // and it feeds what `after` fed. The new node, or nullptr with `error`.
@@ -97,6 +99,18 @@ public:
     virtual bool moveEffect(ofxOceanodeNodeModel& /*effect*/, ofxOceanodeNodeModel& /*after*/, std::string& error) {
         error = "This audio addon cannot move effects.";
         return false;
+    }
+    // `node` (a chain's synth or one of its effects) replaced by a node of
+    // `model`, in its place: its cables (audio, and a synth's note inputs by
+    // role) and the values whose names match go to the new one, which is
+    // prepared as a new channel's would be (`channels` wide). `moved` is told
+    // each parameter carried over, old then new, before the old node goes.
+    // The new node, or nullptr with `error`.
+    virtual ofxOceanodeNodeModel* replaceNode(ofxOceanodeNodeModel& /*node*/, const std::string& /*model*/, int /*channels*/,
+            const std::function<void(ofxOceanodeAbstractParameter& from, ofxOceanodeAbstractParameter& to)>& /*moved*/,
+            std::string& error) {
+        error = "This audio addon cannot replace nodes.";
+        return nullptr;
     }
     // `effect` out of its chain (what fed it feeds what it fed) and deleted.
     // False with `error` when it is not a plain link of a chain.

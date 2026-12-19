@@ -1111,7 +1111,7 @@ private:
     std::unordered_map<std::string, ofxOceanodeNodeModel*> instrumentNodesThisFrame;
     int instrumentNodesFrame = -1;
     void serviceCreatedChannels(ofxOceanodeTimelineManager& timeline);
-    // The instrument panel: a strip under the timeline, shown while one
+    // The track graph: a strip under the timeline, shown while one
     // instrument track is selected, with its chain as compact pads: its
     // instrument first, then its effects, then its mixer. Its header folds
     // it (channelPanelOpen); the track menu and a new channel unfold it.
@@ -1119,6 +1119,9 @@ private:
     // The panel's track this frame (empty: no panel), and its height.
     std::string channelPanelTrack;
     float channelPanelHeight() const;
+    // "Replace instrument/effect": a submenu of the models of its kind; the
+    // chosen one takes the node's place (see requestReplaceNode).
+    void drawReplaceMenu(ofxOceanodeTimelineManager& timeline, ofxOceanodeNodeModel& node, bool effect);
     void drawChannelPanel(ofxOceanodeTimelineManager& timeline, float height);
     // The node a track plays: its channel's, else its note group's (gate or pitch).
     ofxOceanodeNodeModel* trackInstrumentNode(ofxOceanodeTimelineManager& timeline,

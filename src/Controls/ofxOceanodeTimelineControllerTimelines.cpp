@@ -946,7 +946,7 @@ void ofxOceanodeTimelineController::serviceCreatedChannels(ofxOceanodeTimelineMa
             requestChannelErrorPopup = true;
         }
         if(created.trackId.empty() || !(ofxOceanodeTimelineManager::normalizedRef(scopeRef()) == created.ref)) continue;
-        // After the selected track, selected, its instrument panel shown. Its
+        // After the selected track, selected, its track graph shown. Its
         // empty clip waits, closed, to be opened for drawing (a channel is
         // made in the DAW's way: no editor pops up).
         placeNewTrack(timeline, created.trackId);
@@ -1476,7 +1476,7 @@ void ofxOceanodeTimelineController::requestPlacedScope(ofxOceanodeTimelineManage
     pendingScopeRequested = true;
 }
 
-// ---- Instrument panel (channel tracks; docs/daw-channels-plan.md) ----
+// ---- Track graph (channel tracks; docs/daw-channels-plan.md) ----
 
 const std::vector<ofxOceanodeTimelineAudioModel>& ofxOceanodeTimelineController::cachedAudioModels(ofxOceanodeContainer& canvas) {
     const int frame = ImGui::GetFrameCount();
@@ -1526,6 +1526,55 @@ bool padParameter(ofxOceanodeAbstractParameter& parameter) {
     return notes.count(ofToLower(parameter.getName())) == 0;
 }
 
+// A search field and the provider's models, grouped by category (a flat,
+// filtered list while searching): instruments, or effects. pick() is told
+// which was chosen.
+void pickAudioModel(const std::vector<ofxOceanodeTimelineAudioModel>& models, char* filterText, size_t filterSize,
+                    bool effects, const std::function<void(const ofxOceanodeTimelineAudioModel&)>& pick) {
+    using Role = ofxOceanodeTimelineAudioModel::Role;
+    if(ImGui::IsWindowAppearing()) {
+        filterText[0] = '\0';
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::SetNextItemWidth(220.0f);
+    ImGui::InputTextWithHint("##modelFilter", effects ? "Search effects" : "Search", filterText, filterSize);
+    const std::string filter = ofToLower(std::string(filterText));
+    auto wanted = [&](const ofxOceanodeTimelineAudioModel& model) { return (model.role == Role::Effect) == effects; };
+    auto item = [&](const ofxOceanodeTimelineAudioModel& model, bool withCategory) {
+        std::string label = model.label;
+        if(model.role == Role::Drum) label += "  (drum)";
+        if(withCategory && !model.category.empty()) label += "  - " + model.category;
+        if(ImGui::MenuItem((label + "##" + model.name).c_str())) pick(model);
+    };
+    bool any = false;
+    if(!filter.empty()) {
+        for(const auto& model : models) {
+            if(!wanted(model)) continue;
+            if(ofToLower(model.label).find(filter) == std::string::npos &&
+               ofToLower(model.category).find(filter) == std::string::npos) continue;
+            any = true;
+            item(model, true);
+        }
+    } else {
+        std::string category;
+        bool started = false, open = false;
+        for(const auto& model : models) {
+            if(!wanted(model)) continue;
+            any = true;
+            if(!started || model.category != category) {
+                if(open) ImGui::EndMenu();
+                started = true;
+                category = model.category;
+                open = ImGui::BeginMenu(((category.empty() ? std::string("Other") : category) + "##modelCategory").c_str());
+            }
+            if(open) item(model, false);
+        }
+        if(open) ImGui::EndMenu();
+    }
+    if(!any) ImGui::TextDisabled(filter.empty() ? (effects ? "No effects are available." : "No instruments are available.")
+                                                : (effects ? "No effect matches." : "No instrument matches."));
+}
+
 std::string padValueText(float value, float range, bool integer) {
     char text[32];
     if(integer) std::snprintf(text, sizeof(text), "%d", static_cast<int>(std::round(value)));
@@ -1534,6 +1583,21 @@ std::string padValueText(float value, float range, bool integer) {
     else std::snprintf(text, sizeof(text), "%.2f", value);
     return text;
 }
+}
+
+void ofxOceanodeTimelineController::drawReplaceMenu(ofxOceanodeTimelineManager& timeline, ofxOceanodeNodeModel& node, bool effect) {
+    auto* host = node.getHostContainer();
+    if(host == nullptr || ofxOceanodeTimelineAudioGraph::provider() == nullptr) return;
+    if(ImGui::BeginMenu(effect ? "Replace effect" : "Replace instrument")) {
+        pickAudioModel(cachedAudioModels(*host), channelFilter, sizeof(channelFilter), effect,
+                       [&](const ofxOceanodeTimelineAudioModel& model) {
+                           timeline.requestReplaceNode(node, model.name, model.label);
+                           ImGui::CloseCurrentPopup();
+                       });
+        ImGui::EndMenu();
+    }
+    if(ImGui::IsItemHovered())
+        ImGui::SetTooltip("Another in its place: its cables, the settings that share a name, and its automation move to it.");
 }
 
 float ofxOceanodeTimelineController::channelPanelHeight() const {
@@ -1560,10 +1624,10 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
         ImGui::SetCursorScreenPos(ImVec2(at.x + 4.0f, at.y + 1.0f));
         if(ImGui::ArrowButton("##foldInstrumentPanel", channelPanelOpen ? ImGuiDir_Down : ImGuiDir_Right))
             channelPanelOpen = !channelPanelOpen;
-        if(ImGui::IsItemHovered()) ImGui::SetTooltip(channelPanelOpen ? "Fold the instrument panel" : "Unfold the instrument panel");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip(channelPanelOpen ? "Fold the track graph" : "Unfold the track graph");
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(("Instrument: " + track->name).c_str());
+        ImGui::TextUnformatted(("Track graph: " + track->name).c_str());
         if(!channelPanelOpen) {
             ImGui::EndChild();
             return;
@@ -1717,6 +1781,43 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
         const float width = std::max(150.0f * scale, columns * columnWidth + 14.0f * scale);
         ImGui::PushID(&node);
         ImGui::BeginChild("##pad", ImVec2(width, padHeight), true, ImGuiWindowFlags_NoScrollbar);
+        // Its title bar: a soft wash of the track's colour; right-click for its menu.
+        const ImVec2 barMin = ImGui::GetWindowPos();
+        const ImVec2 barMax(barMin.x + width, barMin.y + ImGui::GetStyle().WindowPadding.y + ImGui::GetFrameHeight() + 1.0f * scale);
+        {
+            ImVec4 wash = ImGui::ColorConvertU32ToFloat4(accent);
+            wash.w = 0.22f;
+            ImGui::GetWindowDrawList()->AddRectFilled(barMin, barMax, ImGui::ColorConvertFloat4ToU32(wash),
+                                                      ImGui::GetStyle().ChildRounding, ImDrawFlags_RoundCornersTop);
+        }
+        const bool enabledNow = on == nullptr || on->cast<bool>().getParameter().get();
+        if(ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+           ImGui::IsMouseHoveringRect(barMin, barMax) && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+            ImGui::OpenPopup("##padMenu");
+        if(ImGui::BeginPopup("##padMenu")) {
+            const bool instrument = chainIndex == 0;
+            const bool effect = removable && chainIndex > 0;
+            auto* host = node.getHostContainer();
+            if((instrument || effect) && host != nullptr) {
+                drawReplaceMenu(timeline, node, effect);
+            }
+            if(ImGui::MenuItem("Show in canvas") && host != nullptr) {
+                const auto& byName = host->getParameterGroupNodesMap();
+                const auto found = byName.find(node.getParameterGroup().getEscapedName());
+                if(found != byName.end() && found->second != nullptr) host->showNodeInCanvas(*found->second);
+            }
+            if(node.canShowNodeWindow() && ImGui::MenuItem("Open editor")) node.showNodeWindow();
+            if(on != nullptr) {
+                if(ImGui::MenuItem(chainIndex > 0 ? "Bypass" : "Off", nullptr, !enabledNow))
+                    on->cast<bool>().getParameter().set(!enabledNow);
+            }
+            if(removable) {
+                ImGui::Separator();
+                if(ImGui::MenuItem("Remove")) timeline.requestRemoveEffect(node);
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y - 1.0f * scale));
         if(on != nullptr) {
             auto& p = on->cast<bool>().getParameter();
             bool enabled = p.get();
@@ -1734,8 +1835,9 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             ImGui::Text("Move %s: drop it on the pad it goes after", label.c_str());
             ImGui::EndDragDropSource();
         }
-        if(removable && ImGui::IsItemHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left))
-            ImGui::SetTooltip("Drag by its name to move it in the chain");
+        if(ImGui::IsItemHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+            ImGui::SetTooltip(removable ? "Drag by its name to move it in the chain; right-click for replace, bypass, remove..."
+                                        : "Right-click for replace, show in canvas...");
         if(removable) {
             ImGui::SameLine();
             if(ImGui::SmallButton("x##removeEffect")) timeline.requestRemoveEffect(node);
@@ -1758,12 +1860,16 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             }
         }
         ImGui::EndChild();
-        // A dragged effect dropped here goes right after this pad.
+        // A dragged effect dropped here takes this pad's place: dragged left,
+        // it goes before the pad (after the one before it); dragged right,
+        // after it. On the synth's pad: the first effect.
         if(chainIndex >= 0 && ImGui::BeginDragDropTarget()) {
             if(const auto* payload = ImGui::AcceptDragDropPayload("TIMELINE_CHAIN_EFFECT")) {
                 const int from = *static_cast<const int*>(payload->Data);
-                if(from > 0 && from < static_cast<int>(chain.size()) && from != chainIndex && chain[from] != nullptr)
-                    timeline.requestMoveEffect(*chain[from], node);
+                if(from > 0 && from < static_cast<int>(chain.size()) && from != chainIndex && chain[from] != nullptr) {
+                    const int after = from > chainIndex ? std::max(0, chainIndex - 1) : chainIndex;
+                    if(chain[after] != nullptr && after != from) timeline.requestMoveEffect(*chain[from], *chain[after]);
+                }
             }
             ImGui::EndDragDropTarget();
         }
@@ -1771,14 +1877,6 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
     };
 
     // Between two pads (and before the mixer): "+", an effect after the pad on its left.
-    const auto effects = [&]() {
-        std::vector<ofxOceanodeTimelineAudioModel> list;
-        auto* host = source->getHostContainer();
-        if(provider != nullptr && host != nullptr)
-            for(const auto& model : cachedAudioModels(*host))
-                if(model.role == ofxOceanodeTimelineAudioModel::Role::Effect) list.push_back(model);
-        return list;
-    };
     auto insertAfter = [&](ofxOceanodeNodeModel& after) {
         ImGui::SameLine(0.0f, 3.0f * scale);
         const float y = ImGui::GetCursorPosY();
@@ -1790,43 +1888,12 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
         }
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Add an effect here");
         if(ImGui::BeginPopup("##effectMenu")) {
-            if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-            ImGui::SetNextItemWidth(220.0f);
-            ImGui::InputTextWithHint("##effectFilter", "Search effects", channelFilter, sizeof(channelFilter));
-            const std::string filter = ofToLower(std::string(channelFilter));
-            const auto list = effects();
-            bool any = false;
-            auto pick = [&](const ofxOceanodeTimelineAudioModel& model, bool withCategory) {
-                std::string label = model.label;
-                if(withCategory && !model.category.empty()) label += "  - " + model.category;
-                if(ImGui::MenuItem((label + "##" + model.name).c_str())) {
-                    timeline.requestInsertEffect(after, model.name);
-                    ImGui::CloseCurrentPopup();
-                }
-            };
-            if(!filter.empty()) {
-                for(const auto& model : list) {
-                    if(ofToLower(model.label).find(filter) == std::string::npos &&
-                       ofToLower(model.category).find(filter) == std::string::npos) continue;
-                    any = true;
-                    pick(model, true);
-                }
-            } else {
-                std::string category;
-                bool started = false, open = false;
-                for(const auto& model : list) {
-                    any = true;
-                    if(!started || model.category != category) {
-                        if(open) ImGui::EndMenu();
-                        started = true;
-                        category = model.category;
-                        open = ImGui::BeginMenu(((category.empty() ? std::string("Other") : category) + "##effectCategory").c_str());
-                    }
-                    if(open) pick(model, false);
-                }
-                if(open) ImGui::EndMenu();
-            }
-            if(!any) ImGui::TextDisabled(filter.empty() ? "No effects are available." : "No effect matches.");
+            if(auto* host = source->getHostContainer())
+                pickAudioModel(cachedAudioModels(*host), channelFilter, sizeof(channelFilter), true,
+                               [&](const ofxOceanodeTimelineAudioModel& model) {
+                                   timeline.requestInsertEffect(after, model.name);
+                                   ImGui::CloseCurrentPopup();
+                               });
             ImGui::EndPopup();
         }
         ImGui::PopID();

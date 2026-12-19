@@ -923,12 +923,17 @@ public:
     // rename or a colour change), at the next update: strips rename node
     // parameters, never while a GUI draws them. Nothing for an ordinary track.
     void syncChannelStrip(const ofxOceanodeTimelineTrack& track);
-    // Effects of a chain (the instrument panel), by the node's escaped name
+    // Effects of a chain (the track graph), by the node's escaped name
     // in its canvas: a node of `model` inserted right after `node`, or
     // `node` itself removed. At the next update, as a channel is made.
     void requestInsertEffect(ofxOceanodeNodeModel& after, const std::string& model);
     void requestRemoveEffect(ofxOceanodeNodeModel& effect);
     void requestMoveEffect(ofxOceanodeNodeModel& effect, ofxOceanodeNodeModel& after);
+    // `node` (a synth or an effect) replaced by a node of `model` (shown as
+    // `label`): the bindings and automation on it follow to the new node, a
+    // channel track that played it plays the new one, and a track named
+    // after the old instrument takes the new one's name.
+    void requestReplaceNode(ofxOceanodeNodeModel& node, const std::string& model, const std::string& label);
     // Why the last ones failed, for the editor to show.
     bool consumeChannelError(std::string& error) {
         if(channelErrors.empty()) return false;
@@ -2049,7 +2054,7 @@ private:
     struct StripLook { std::string canvas, source, name; ofColor color; };
     std::vector<StripLook> pendingStripLooks;
     // (model: the effect's model to insert; for a move, the node it goes after)
-    struct EffectEdit { std::string canvas, node, model; bool remove = false, move = false; };
+    struct EffectEdit { std::string canvas, node, model; bool remove = false, move = false, replace = false; std::string label; };
     std::vector<EffectEdit> pendingEffectEdits;
     std::deque<std::string> channelErrors;
     mutable std::string failedLoadPath; // timeline.json that could not be read

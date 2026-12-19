@@ -60,6 +60,21 @@ struct FakeProvider : ofxOceanodeTimelineAudioGraphProvider {
         looks.emplace_back(name, color);
         return true;
     }
+    // A new node of the model; the note inputs move to it (the old one stays: enough here).
+    ofxOceanodeNodeModel* replaceNode(ofxOceanodeNodeModel& node, const std::string& model, int,
+            const std::function<void(ofxOceanodeAbstractParameter&, ofxOceanodeAbstractParameter&)>& moved,
+            std::string& error) override {
+        auto* canvas = node.getHostContainer();
+        canvas->beginCanvasEdit();
+        auto* made = canvas->createNodeFromName(model);
+        canvas->endCanvasEdit();
+        if(made == nullptr) { error = "Unknown."; return nullptr; }
+        auto& fresh = made->getNodeModel();
+        for(const char* name : {"Pitch", "Gate", "Velocity"})
+            moved(static_cast<ofxOceanodeAbstractParameter&>(node.getParameterGroup().get(name)),
+                  static_cast<ofxOceanodeAbstractParameter&>(fresh.getParameterGroup().get(name)));
+        return &fresh;
+    }
 };
 
 static int failures = 0;
@@ -211,9 +226,45 @@ int main(int, char**) {
         check(model.consumeChannelError(effectError) && !effectError.empty(), "An effect the provider cannot insert: its error");
     } else check(false, "The channel's node for the effect check");
 
+    // Replace: the track plays the new node, its automation follows, and a
+    // track still named after the old node takes the new one's name.
+    {
+        auto& lead = sequence->tracks.front();
+        auto* old = model.channelNode(lead);
+        check(old != nullptr, "The channel's node for the replace check");
+        if(old != nullptr) {
+            model.renameTrack(*sequence, lead.id, "Key Synth");
+            model.serviceChannelRequests();
+            const std::string oldName = lead.channelSource;
+            std::vector<std::string> oldPaths;
+            for(const auto& binding : lead.bindings) oldPaths.push_back(binding.parameterPath);
+            const size_t looksBefore = provider.looks.size();
+            model.requestReplaceNode(*old, "Key Synth", "Fresh Synth");
+            check(model.channelNode(sequence->tracks.front()) == old, "The replace waits for the update");
+            model.serviceChannelRequests();
+            auto& replaced = sequence->tracks.front();
+            auto* fresh = model.channelNode(replaced);
+            check(fresh != nullptr && fresh != old && replaced.channelSource != oldName, "The track plays the new node");
+            bool moved = !replaced.bindings.empty();
+            for(const auto& binding : replaced.bindings) {
+                auto* parameter = owner->findTimelineParameter(binding.parameterPath);
+                moved = moved && parameter != nullptr && parameter->getNodeModel() == fresh;
+            }
+            check(moved, "Its note bindings point at the new node");
+            check(replaced.name == "Fresh Synth", "Named after the new node");
+            model.serviceChannelRequests();
+            check(provider.looks.size() == looksBefore + 1 && provider.looks.back().first == "Fresh Synth", "Its strip renamed");
+            check(model.endTimelineEdit(*sequence), "The replace is a timeline edit");
+            check(model.undoTimelineEdit(*sequence) && sequence->tracks.front().channelSource == oldName &&
+                  sequence->tracks.front().bindings.front().parameterPath == oldPaths.front(), "Undo brings the old node's paths back");
+            std::string replaceError;
+            check(!model.consumeChannelError(replaceError), "No error");
+        }
+    }
+
     ofxOceanodeTimelineAudioGraph::setProvider(nullptr);
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Channel tracks passed: queue, track, undo, save/load, older files, copies, strip sync, errors, kits.\n";
+    std::cout << "Channel tracks passed: queue, track, undo, save/load, older files, copies, strip sync, errors, kits, replace.\n";
     return 0;
 }
 '''

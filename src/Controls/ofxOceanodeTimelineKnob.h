@@ -2,7 +2,7 @@
 //  ofxOceanodeTimelineKnob.h
 //  ofxOceanodeTimeline
 //
-//  A small knob, Ableton-sized, for the instrument panel's pads: drag up or
+//  A small knob, Ableton-sized, for the track graph's pads: drag up or
 //  down to turn it (Shift: fine), double-click to reset it. Its label and
 //  value sit under it. Header only.
 //

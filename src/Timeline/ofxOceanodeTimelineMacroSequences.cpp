@@ -1775,7 +1775,51 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
         if(node == nullptr) { channelErrors.push_back("Its node is gone."); continue; }
         std::string error;
         bool done = false;
-        if(edit.move) {
+        if(edit.replace) {
+            // The new node's parameter paths, for what pointed at the old one's.
+            std::map<std::string, std::string> paths;
+            const std::string oldName = node->getParameterGroup().getEscapedName();
+            const std::string oldLabel = [&] {
+                std::string label = node->nodeName();
+                if(label.rfind("SC ", 0) == 0) label = label.substr(3);
+                if(!label.empty() && label.back() == '*') label.pop_back();
+                return label;
+            }();
+            auto* fresh = provider->replaceNode(*node, edit.model, projectChannels,
+                [&](ofxOceanodeAbstractParameter& from, ofxOceanodeAbstractParameter& to) {
+                    paths[container->getTimelineParameterPath(from)] = container->getTimelineParameterPath(to);
+                }, error);
+            done = fresh != nullptr;
+            if(done) {
+                const std::string freshName = fresh->getParameterGroup().getEscapedName();
+                // Only the timelines it touches: the track that plays it, and
+                // automation of its parameters (a Global Track's keyframes too).
+                auto touches = [&](const ofxOceanodeTimelineSequence& sequence) {
+                    for(const auto& track : sequence.tracks) {
+                        if(track.channelCanvas == edit.canvas && track.channelSource == oldName) return true;
+                        for(const auto& binding : track.bindings) if(paths.count(binding.parameterPath) > 0) return true;
+                        for(const auto& clip : track.clips) for(const auto& keyframe : clip.globalKeyframes) {
+                            if(!keyframe.values) continue;
+                            for(const auto& entry : *keyframe.values) if(paths.count(entry.first) > 0) return true;
+                        }
+                    }
+                    return false;
+                };
+                for(auto& [ref, sequence] : allTimelineSequences()) {
+                    if(!touches(*sequence)) continue;
+                    beginTimelineEdit(*sequence);   // (closed and recorded by the editor, with the click)
+                    if(!paths.empty()) retargetParameterPaths(*sequence, paths);
+                    for(auto& track : sequence->tracks) {
+                        if(track.channelCanvas != edit.canvas || track.channelSource != oldName) continue;
+                        track.channelSource = freshName;
+                        if(track.name == oldLabel && !edit.label.empty()) {
+                            renameTrack(*sequence, track.id, edit.label);
+                            if(auto* renamed = getTrack(*sequence, track.id)) syncChannelStrip(*renamed);
+                        }
+                    }
+                }
+            }
+        } else if(edit.move) {
             ofxOceanodeTimelineTrack afterNamed;
             afterNamed.channelCanvas = edit.canvas;
             afterNamed.channelSource = edit.model;
@@ -1867,6 +1911,13 @@ void ofxOceanodeTimelineManager::requestMoveEffect(ofxOceanodeNodeModel& effect,
     if(host == nullptr || after.getHostContainer() != host || &effect == &after) return;
     EffectEdit edit{host->getCanvasID(), effect.getParameterGroup().getEscapedName(),
                     after.getParameterGroup().getEscapedName(), false, true};
+    pendingEffectEdits.push_back(std::move(edit));
+}
+
+void ofxOceanodeTimelineManager::requestReplaceNode(ofxOceanodeNodeModel& node, const std::string& model, const std::string& label) {
+    auto* host = node.getHostContainer();
+    if(host == nullptr || model.empty()) return;
+    EffectEdit edit{host->getCanvasID(), node.getParameterGroup().getEscapedName(), model, false, false, true, label};
     pendingEffectEdits.push_back(std::move(edit));
 }
 
