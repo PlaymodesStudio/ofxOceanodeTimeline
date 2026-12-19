@@ -210,7 +210,7 @@ bool pianoProbabilityPasses(const ofxOceanodeTimelinePianoNote& note, double cyc
 // Some note of the lane can actually change: the lane deviates at random, or
 // a note has a mutation amount and its group's rules can change something.
 bool pianoLaneMutates(const ofxOceanodeTimelineLane& lane) {
-    return lane.randomDeviates() || std::any_of(lane.pianoNotes.begin(), lane.pianoNotes.end(), [&](const auto& note) {
+    return lane.randomDeviates() || ofxOceanodeTimelinePianoToolRerolls(lane) || std::any_of(lane.pianoNotes.begin(), lane.pianoNotes.end(), [&](const auto& note) {
         return note.mutation > 0.0f && lane.mutationStrength > 0.0f && ofxOceanodeTimelineMutationRulesFor(lane, note.mutationGroup).active();
     });
 }
@@ -522,7 +522,7 @@ void computePianoVoicing(const ofxOceanodeTimelineClip& clip, const ofxOceanodeT
         out.end[i] = noteEnds == nullptr ? pianoNoteEnd(notes[i]) : (*noteEnds)[i];
         if(notes[i].probability < 1.0f || notes[i].mutation > 0.0f) out.chance = true;
     }
-    if(lane.randomDeviates() || ofxOceanodeTimelineHasPianoChanceCurve(lane)) out.chance = true;
+    if(lane.randomDeviates() || ofxOceanodeTimelineHasPianoChanceCurve(lane) || ofxOceanodeTimelinePianoToolRerolls(lane)) out.chance = true;
 
     std::vector<size_t> order(count);
     for(size_t i = 0; i < count; ++i) order[i] = i;
@@ -1363,7 +1363,8 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
                 computePianoVoicing(clip, playback->lane, voices, kit, playback->voicing, &ends, nullptr,
                                     held.empty() ? nullptr : &held);
                 for(const auto* part : entry.second)
-                    if(part->randomDeviates() || part->chance < 1.0f || ofxOceanodeTimelineHasPianoChanceCurve(*part))
+                    if(part->randomDeviates() || part->chance < 1.0f || ofxOceanodeTimelineHasPianoChanceCurve(*part) ||
+                       ofxOceanodeTimelinePianoToolRerolls(*part))
                         playback->voicing.chance = true;
                 playback->voicing.outputWidth = std::max(playback->voicing.width, instrumentVoices);
                 playback->voicing.instrument = instrumentVoices > 0;
@@ -1621,7 +1622,12 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
         deviatePianoNotes(lane, notes, repeat, mutationEpoch, sourceLength);
         return notes;
     };
-    if(lane.mutationDrift <= 0.0f) return deviated(mutatedPianoNotes(lane, lane.pianoNotes, repeat, mutationEpoch, sourceLength));
+    // A tool may roll some of its choices again in each repeat (the Arp's
+    // "each loop" boxes): those notes are this repeat's written ones.
+    std::vector<ofxOceanodeTimelinePianoNote> rolled;
+    const uint64_t rollSalt = (mutationEpoch * 0x9e3779b97f4a7c15ULL) ^ (static_cast<uint64_t>(repeat) * 0xbf58476d1ce4e5b9ULL) ^ 0x7A11ULL;
+    const auto& written = ofxOceanodeTimelinePianoToolRepeatNotes(lane, rollSalt, rolled) ? rolled : lane.pianoNotes;
+    if(lane.mutationDrift <= 0.0f) return deviated(mutatedPianoNotes(lane, written, repeat, mutationEpoch, sourceLength));
     // Repeats are asked for in play order (the scheduler's lookahead first, then
     // the frame's), so a new one drifts from the latest; known ones are kept.
     auto& steps = playback.pianoDrift[PlayKey{context.instanceKey, lane.id}];
@@ -1629,7 +1635,7 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
     for(const auto& step : steps) if(step.first == key) return deviated(step.second);
     // Each note drifts (builds on the previous repeat) with the drift chance,
     // else mutates from how it is written.
-    auto base = lane.pianoNotes;
+    auto base = written;
     if(!steps.empty() && steps.back().second.size() == base.size()) {
         const auto& previous = steps.back().second;
         for(size_t n = 0; n < base.size(); ++n) {
@@ -2752,6 +2758,8 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     hash.add(lane.randomOffset); hash.add(lane.randomOffsetRange); hash.add(lane.randomOffsetDirection);
     hash.add(lane.randomLength); hash.add(lane.randomLengthRange); hash.add(lane.randomLengthDirection);
     hash.add(lane.randomVelocity); hash.add(lane.randomVelocityRange); hash.add(lane.randomVelocityDirection);
+    // A tool's state (small): what it rolls again each repeat plays from it.
+    if(!lane.pianoToolState.is_null()) hash.add(lane.pianoToolState.dump());
     auto hashRules = [&](const ofxOceanodeTimelineMutationRules& rules) {
         hash.add(rules.pitchStrength); hash.add(rules.pitchRange); hash.add(rules.pitchDirection); hash.add(rules.scaleMask);
         hash.add(rules.offsetStrength); hash.add(rules.offsetSteps); hash.add(rules.lengthStrength); hash.add(rules.lengthSteps); hash.add(rules.lengthQuantum); hash.add(rules.lengthDirection);

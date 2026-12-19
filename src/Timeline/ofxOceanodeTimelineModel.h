@@ -1766,10 +1766,46 @@ struct ofxOceanodeTimelinePianoTool {
     // lane's notes in step with what it derives them from (the arpeggio of
     // the source notes and curves). Must cost nothing when nothing changed.
     std::function<void(ofxOceanodeTimelinePianoToolContext&)> refresh;
+    // Optional: choices the tool rolls again in every repeat of the clip (the
+    // Arp's "each loop" boxes). rerolls: whether the lane has any (cheap: asked
+    // as playback is laid out). repeatNotes: the lane's notes for one repeat
+    // (salt: that repeat and pass, never 0), as many as the lane has and in
+    // its order; false when they play as written. May run off the UI thread,
+    // on the playing engine's copy of the lane: it reads the lane only.
+    std::function<bool(const ofxOceanodeTimelineLane&)> rerolls;
+    std::function<bool(const ofxOceanodeTimelineLane&, uint64_t salt, std::vector<ofxOceanodeTimelinePianoNote>&)> repeatNotes;
 };
 inline std::vector<ofxOceanodeTimelinePianoTool>& ofxOceanodeTimelinePianoTools() {
     static std::vector<ofxOceanodeTimelinePianoTool> tools;
     return tools;
+}
+// Whether a tool rolls some of the lane's notes again in each repeat.
+inline bool ofxOceanodeTimelinePianoToolRerolls(const ofxOceanodeTimelineLane& lane) {
+    if(lane.pianoToolState.is_null()) return false;
+    for(const auto& tool : ofxOceanodeTimelinePianoTools())
+        if(tool.rerolls && tool.rerolls(lane)) return true;
+    return false;
+}
+// The lane's notes as a tool rolls them for one repeat: pitch, start, length
+// and velocity from the tool, everything else (chance, mutation, handles...)
+// from the written note at the same place. False: they play as written.
+inline bool ofxOceanodeTimelinePianoToolRepeatNotes(const ofxOceanodeTimelineLane& lane, uint64_t salt,
+                                                     std::vector<ofxOceanodeTimelinePianoNote>& out) {
+    if(lane.pianoToolState.is_null()) return false;
+    for(const auto& tool : ofxOceanodeTimelinePianoTools()) {
+        if(!tool.repeatNotes) continue;
+        std::vector<ofxOceanodeTimelinePianoNote> rolled;
+        if(!tool.repeatNotes(lane, salt == 0 ? 1 : salt, rolled) || rolled.size() != lane.pianoNotes.size()) continue;
+        out = lane.pianoNotes;
+        for(size_t n = 0; n < out.size(); ++n) {
+            out[n].pitch = rolled[n].pitch;
+            out[n].startBeat = rolled[n].startBeat;
+            out[n].durationBeats = rolled[n].durationBeats;
+            out[n].velocity = rolled[n].velocity;
+        }
+        return true;
+    }
+    return false;
 }
 // (Registering a name again replaces that tool.)
 inline void ofxOceanodeTimelineRegisterPianoTool(ofxOceanodeTimelinePianoTool tool) {

@@ -51,6 +51,7 @@ private:
     std::string pianoKeyboardPreviewPitchBindingId;
     int pianoKeyboardPreviewPitch = -1;
     enum class PianoDragMode { None, Move, Resize, Velocity, Probability, Mutation, Stretch };
+    float pianoEdgeScrollTravel = 0.0f;   // keys owed by the edge scroll of a note drag
     PianoDragMode pianoDragMode = PianoDragMode::None;
     int pianoDragNoteIndex = -1;
     double pianoDragBeatOffset = 0.0;

@@ -928,6 +928,10 @@ public:
     // `node` itself removed. At the next update, as a channel is made.
     void requestInsertEffect(ofxOceanodeNodeModel& after, const std::string& model);
     void requestRemoveEffect(ofxOceanodeNodeModel& effect);
+    // The project's channel count applied to every channel track's graph (its
+    // synth, effects and mixer), at the next update. Whether any track is one.
+    void requestChannelWidth(int channels) { pendingChannelWidth = std::clamp(channels, 1, 64); }
+    bool hasChannelTracks() const;
     void requestMoveEffect(ofxOceanodeNodeModel& effect, ofxOceanodeNodeModel& after);
     // `node` (a synth or an effect) replaced by a node of `model` (shown as
     // `label`): the bindings and automation on it follow to the new node, a
@@ -2053,6 +2057,7 @@ private:
     std::deque<CreatedChannel> createdChannels;
     struct StripLook { std::string canvas, source, name; ofColor color; };
     std::vector<StripLook> pendingStripLooks;
+    int pendingChannelWidth = 0;   // 0: none asked
     // (model: the effect's model to insert; for a move, the node it goes after)
     struct EffectEdit { std::string canvas, node, model; bool remove = false, move = false, replace = false; std::string label; };
     std::vector<EffectEdit> pendingEffectEdits;

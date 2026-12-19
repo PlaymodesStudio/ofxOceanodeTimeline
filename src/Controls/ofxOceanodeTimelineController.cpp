@@ -1876,9 +1876,13 @@ void ofxOceanodeTimelineController::drawBeforeWindows() {
         if(pianoWindowOpen) beginHistoryGesture(timeline);
         // The playhead as it is now, from the shown timeline's transport (the
         // timeline's window may be a hidden tab: nothing it last knew is current).
+        // Wrapped in the timeline's loop as its window shows it (the transport's
+        // own position runs on past the loop's end after the first pass).
         double playhead = pianoWindowBeat;
-        if(pianoWindowOpen)
-            if(auto transport = timeline.transportFor(scopeRef())) playhead = transport->getState().beatPosition;
+        if(pianoWindowOpen) {
+            double shown = 0.0;
+            if(timeline.timelinePlayheadBeat(scopeRef(), shown)) playhead = shown;
+        }
         drawPianoRollWindow(timeline, pianoWindowEndBeat, playhead);
         if(pianoWindowOpen) finishHistoryGesture(timeline);
     }
@@ -2477,13 +2481,35 @@ void ofxOceanodeTimelineController::draw() {
             groupSeparator();
             int channels = timeline.getProjectChannels();
             ImGui::SetNextItemWidth(28.0f);
+            // (The value before an edit: taken while nothing is being edited.)
+            if(!ImGui::IsAnyItemActive()) projectChannelsAtEdit = channels;
             if(ImGui::DragInt("##projectChannels", &channels, 0.1f, 1, 64)) timeline.setProjectChannels(channels);
+            // Done changing it, with channel tracks made: ask whether they follow.
+            if(ImGui::IsItemDeactivatedAfterEdit() && timeline.getProjectChannels() != projectChannelsAtEdit &&
+               timeline.hasChannelTracks()) {
+                projectChannelsToApply = timeline.getProjectChannels();
+                ImGui::OpenPopup("Project channels##applyProjectChannels");
+            }
             if(ImGui::IsItemHovered())
                 ImGui::SetTooltip("The project's channel count: how wide the Song mixer is made, and how many\n"
-                                  "channels a new instrument plays on. Instruments already made keep theirs.");
+                                  "channels a new instrument plays on. Changed, it asks whether the tracks\n"
+                                  "already made follow.");
             ImGui::SameLine(0.0f, 3.0f);
             ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("ch");
+            if(ImGui::BeginPopupModal("Project channels##applyProjectChannels", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::Text("The project now has %d channel%s.", projectChannelsToApply, projectChannelsToApply == 1 ? "" : "s");
+                ImGui::TextUnformatted("Apply it to every channel track's synth, effects and mixer?");
+                ImGui::TextDisabled("New tracks use it either way. A channel count set by a cable stays as it is.");
+                ImGui::Spacing();
+                if(ImGui::Button("Apply to every track")) {
+                    timeline.requestChannelWidth(projectChannelsToApply);
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if(ImGui::Button("I'll change them by hand") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
         }
     }
     endScopeBar(timeline, scopeBarTop);
@@ -10398,6 +10424,15 @@ void ofxOceanodeTimelineController::openPianoRollWindow(const std::string& track
     if(!same) { pianoWindowZoom = 1.0f; pianoWindowScrollX = 0.0f; }
 }
 
+// The side panels' controls stop short of their right edge, clear of the
+// panel's scrollbar and of the section ending there: widgets that fill the
+// width (GetContentRegionAvail) end this many pixels earlier.
+static void reservePanelRightMargin(float margin = 8.0f) {
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    window->ContentRegionRect.Max.x = std::max(window->DC.CursorPos.x + 40.0f, window->ContentRegionRect.Max.x - margin);
+    window->WorkRect.Max.x = std::max(window->DC.CursorPos.x + 40.0f, window->WorkRect.Max.x - margin);
+}
+
 void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManager& timeline, double endBeat, double beatPosition) {
     if(!pianoWindowOpen) return;
     // The loop Space replaced with the clip's range, back as it was.
@@ -10514,6 +10549,7 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
 
         // The lane's tabs, as in its inline editor (Lane first: the one it opens on).
         ImGui::BeginChild("##pianoWindowProperties", ImVec2(panelWidth, available.y), false);
+        reservePanelRightMargin();
         if(ImGui::BeginTabBar("##pianoWindowTabs", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
             if(ImGui::BeginTabItem("Lane")) {
                 laneEditor.drawProperties(context);
@@ -10579,7 +10615,9 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         ImGui::InvisibleButton("##pianoWindowCanvas", ImVec2(canvasMax.x - canvasMin.x, canvasMax.y - canvasMin.y));
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         const bool canvasHovered = ImGui::IsItemHovered() && mouse.x >= zoneLeft;
-        if(ImGui::IsItemHovered()) {
+        // (Over the keys, and with Alt over the notes, the wheel is the
+        // roll's: up and down, Cmd/Ctrl to zoom the keys.)
+        if(ImGui::IsItemHovered() && mouse.x >= zoneLeft && !ImGui::GetIO().KeyAlt) {
             const auto& io = ImGui::GetIO();
             if(io.KeyCtrl && io.MouseWheel != 0.0f) {
                 // Zoom keeping the beat under the mouse where it is.
@@ -11564,6 +11602,7 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
             focusLane();
         drawLanePlayback(playbackRight);
     }
+    reservePanelRightMargin();
     if(ImGui::BeginTabBar("##clipPropertyTabs", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
         if(ImGui::BeginTabItem("Targets")) {
             if(ofxOceanodeTimelineLaneUsesNoteRoles(lane->type)) {

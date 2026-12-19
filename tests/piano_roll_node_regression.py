@@ -17,6 +17,7 @@ ROLL = native.ADDON.parent / "ofxOceanodeSuperCollider/src/nodes/timeline/scPian
 native.fixture.CASES = r'''
 #include "ofxOceanodeTimeline.h"
 #include "scPianoRollNode.h"
+#include "Nodes/ofxOceanodeNodeMacro.h"
 // A synth as the SuperCollider nodes are: note inputs that schedule
 // timestamped events, and that send on their own unless suppressed.
 class FakeSynth : public ofxOceanodeNodeModel {
@@ -61,6 +62,7 @@ int main(int, char**) {
     auto registry = std::make_shared<ofxOceanodeNodeRegistry>();
     registry->registerModel<FakeSynth>("Test");
     registry->registerModel<scPianoRollNode>("Test");
+    registry->registerModel<router<std::vector<float>>>("Router", "v_f", 0, 0, 1);
     auto types = std::make_shared<ofxOceanodeTypesRegistry>();
     // (Cables of vectors of floats, as the app registers them.)
     types->registerType<std::vector<float>>("vf");
@@ -157,6 +159,60 @@ int main(int, char**) {
     check(!direct.scheduled.empty(), "Bound directly: notes scheduled as before (" + ofToString(direct.scheduled.size()) + ")");
     check(synth.untimedSends == 0, "Through the node: never also untimed (" + ofToString(synth.untimedSends) + ")");
     check(direct.untimedSends == 0, "Bound directly: never also untimed (" + ofToString(direct.untimedSends) + ")");
+
+    // Through a macro: the synth inside it behind routers named Pitch and
+    // Gate, the node outside cabled to the macro's pins (a channel track's
+    // graph, scTimelineChannels.h). The same as a direct cable.
+    {
+        auto& macroNode = owner->createNode(std::make_unique<ofxOceanodeNodeMacro>(), 1);
+        auto& macro = static_cast<ofxOceanodeNodeMacro&>(macroNode.getNodeModel());
+        auto inside = macro.getContainer();
+        check(inside != nullptr, "Macro made");
+        auto& innerSynthNode = *inside->createNodeFromName("Fake Synth");
+        auto& innerSynth = static_cast<FakeSynth&>(innerSynthNode.getNodeModel());
+        ofxOceanodeTimelineInstrument innerNotes;
+        innerSynth.getTimelineInstrument(innerNotes);
+        auto pinFor = [&](const char* name, ofxOceanodeAbstractParameter* input) -> ofxOceanodeAbstractParameter* {
+            auto* node = inside->createNodeFromName("Router v_f");
+            auto* r = node == nullptr ? nullptr : dynamic_cast<abstractRouter*>(&node->getNodeModel());
+            if(r == nullptr) return nullptr;
+            r->getNameParam().set(name);
+            // (As scTimelineChannels makes them: as wide as the synth's input.)
+            if(auto* wide = dynamic_cast<router<std::vector<float>>*>(r)) {
+                auto& range = input->cast<std::vector<float>>().getParameter();
+                wide->getMin().set(range.getMin());
+                wide->getMax().set(range.getMax());
+            }
+            inside->createConnection(*scMacroPins::routerValue(*r), *input);
+            return scMacroPins::pinNamed(macro, name);
+        };
+        auto* pitchPin = pinFor("Pitch", innerNotes.pitch);
+        auto* gatePin = pinFor("Gate", innerNotes.gate);
+        check(pitchPin != nullptr && gatePin != nullptr, "The macro has Pitch and Gate pins");
+        auto& outerRollNode = *owner->createNodeFromName("Timeline Piano Roll");
+        auto& outerRoll = static_cast<scPianoRollNode&>(outerRollNode.getNodeModel());
+        if(pitchPin != nullptr && gatePin != nullptr) {
+            owner->createConnection(*outerRoll.pitchOutput(), *pitchPin);
+            owner->createConnection(*outerRoll.gateOutput(), *gatePin);
+        }
+        outerRoll.followTargets();
+        check(ofxOceanodeScheduling::hasParameterTarget(outerRoll.gateOutput()), "Through a macro: it takes events");
+        check(outerRoll.synthBehind() == &innerSynth, "Through a macro: the synth behind the pins");
+        innerSynth.scheduled.clear();
+        check(ofxOceanodeScheduling::dispatch(outerRoll.gateOutput(), event), "Through a macro: scheduled through");
+        check(innerSynth.scheduled.size() == 1 && innerSynth.scheduled[0].dueSteadyTimeUs == 123456,
+              "Through a macro: the same event, once (" + ofToString(innerSynth.scheduled.size()) + ")");
+        innerSynth.untimedSends = 0;
+        {
+            ofxOceanodeScheduling::ScopedBackendSuppression suppression(true);
+            outerRoll.gateOutput()->cast<std::vector<float>>().getParameter().set(std::vector<float>{0, 0, 1, 0});
+        }
+        check(innerSynth.gate.get().size() == 4 && innerSynth.gate.get()[2] == 1.0f, "Through a macro: the frame value reaches the synth");
+        check(innerSynth.untimedSends == 0, "Through a macro: no second, untimed send");
+        outerRoll.pitchOutput()->cast<std::vector<float>>().getParameter().set(std::vector<float>{64, 60, 72, 48});
+        check(innerSynth.pitch.get().size() == 4 && innerSynth.pitch.get()[0] == 64.0f && innerSynth.pitch.get()[2] == 72.0f,
+              "Through a macro: pitches arrive unchanged (" + ofToString(innerSynth.pitch.get()) + ")");
+    }
 
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Piano Roll node passed: pass-through, once, no untimed duplicate, voices, direct tracks unchanged.\n";

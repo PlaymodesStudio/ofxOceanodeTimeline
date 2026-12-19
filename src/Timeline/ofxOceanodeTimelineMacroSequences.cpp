@@ -1741,8 +1741,16 @@ void ofxOceanodeTimelineManager::requestChannel(const TimelineRef& ref, const st
 
 void ofxOceanodeTimelineManager::serviceChannelRequests() {
     if(pendingChannels.empty() && pendingStripLooks.empty() && pendingEffectEdits.empty() &&
-       pendingWaveChannels.empty()) return;
+       pendingWaveChannels.empty() && pendingChannelWidth == 0) return;
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    if(const int width = std::exchange(pendingChannelWidth, 0); width > 0 && provider != nullptr) {
+        // Each graph once (tracks of several timelines may share one).
+        std::set<ofxOceanodeNodeModel*> done;
+        for(const auto& entry : allTimelineSequences())
+            for(const auto& track : entry.second->tracks)
+                if(auto* node = channelNode(track); node != nullptr && done.insert(node).second)
+                    provider->setChannelWidth(*node, width);
+    }
     auto waves = std::move(pendingWaveChannels);
     pendingWaveChannels.clear();
     for(const auto& [ref, trackId] : waves) {
@@ -1884,6 +1892,13 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
         if(!result.error.empty()) ofLogWarning("ofxOceanodeTimeline") << "Channel: " << result.error;
         createdChannels.push_back(std::move(result));
     }
+}
+
+bool ofxOceanodeTimelineManager::hasChannelTracks() const {
+    for(const auto& entry : allTimelineSequences())
+        for(const auto& track : entry.second->tracks)
+            if(track.isChannelTrack()) return true;
+    return false;
 }
 
 ofxOceanodeNodeModel* ofxOceanodeTimelineManager::channelNode(const ofxOceanodeTimelineTrack& track) const {

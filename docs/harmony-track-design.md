@@ -1,0 +1,282 @@
+# The harmony track: design
+
+Status: proposal for discussion, nothing built. Written 2026-12-19.
+
+The song's chords live in one place on the timeline, and everything that plays
+pitches can follow them without being rewired: synths through Global Pitch,
+piano rolls by showing, snapping to or following the chords, the Arp by taking
+its chords from them, and patch nodes by reading them. Changing a chord in one
+place changes the whole song.
+
+The model to beat is the chord track of Cubase, Studio One and Logic: chords
+as blocks above the arrangement, and tracks that follow them. What Oceanode
+can add on top is the patch: the harmony is also a source any node can read,
+and Global Pitch already carries a scale to every synth.
+
+## What exists today, and what it gives
+
+| Piece | What it is | Use for the harmony track |
+|---|---|---|
+| **HarmonyBox engine** (SC, `scHarmonyBoxEngine.h`) | Chord model (`root`, `bass`, intervals, quality), a symbol parser/printer ("Dm9", "F/C"), 9 modes, `chordScale(chord, key)`, voicing with minimal movement, a generator in 7 styles, tension | The theory library. No openFrameworks dependency and already tested. |
+| **Timeline "Chords" lane** (HarmonyBox's MultiGate lane) | Row k gate on = play chord k of the node's bank | Too weak to build on: it stores no chords, only indices into one node. Keep it as is for HarmonyBox users. |
+| **ChordBox** (SC) | A step sequencer of chords (functional, cypher, degree modes, voicings, Markov), deterministic per beat, with a `chordlink` provider | A generator: something to *bake into* the harmony track, not the track itself. |
+| **`chordlink::Provider`** (SC, `scChordLink.h`) | "notes / root / chord start at beat b", which the ArpeggiatorBox reads | The right shape for "follow the chords at this beat". |
+| **Global Pitch** (core) | One scale (root + degrees) and transpose per scope, applied to every follower by a nearest-degree snap, with glides in SuperCollider | The bus to every synth. The harmony track sets its Root and Scale. |
+| **Roll scale overlay** (`pianoScaleMask`) | One static 12-bit mask per lane: shading, snap, mutation and random deviation stay on scale | The same predicates take a mask that changes over time. |
+| **Forms v2 `Harmony`** | Sections, scale, degree steps, `HarmonyAt(beat)`, Follow modes (Chord / ScaleOnly / Pedal / Off), a "timeline" source reserved for "the Oceanode chord track later" | A design reference and a ready consumer. |
+| **Pitchclass data** | chords.txt (139), scales.txt (76), functional harmony, chord_progressions.json, JazzStandards.json | Libraries for the palette and generator. |
+
+## Principles
+
+1. **The harmony is data on the timeline**, not a node. It is saved with the
+   timeline, undoable, and copied, moved and looped with the arrangement, like
+   notes. Nodes read it; nobody has to cable it.
+2. **Following is per destination, and off by default.** A project without a
+   harmony track behaves exactly as today. A synth or roll follows only once
+   you choose so (one click).
+3. **One theory library.** The HarmonyBox engine moves to a shared header that
+   both the timeline and SuperCollider include. The timeline must not depend
+   on SuperCollider, so the header goes to ofxOceanode core or the timeline
+   addon, and HarmonyBox includes it from there.
+4. **Show before you snap, snap before you transform.** Three levels of
+   following, each one more invasive, each its own choice (see the roll below).
+
+## The track itself
+
+A **Harmony** track, at most one per timeline, pinned at the top under the
+ruler (like the tempo track). Two thin rows:
+
+- **Key row**: key sections (tonic + mode: "D dorian"). Most songs have one.
+  A new key starts where you click; it lasts until the next one.
+- **Chord row**: chord blocks over time, each `{chord, start, length}`. A chord
+  is HarmonyBox's `Chord` (root, bass, intervals), plus an optional **scale
+  override** (by default the chord's scale is `chordScale(chord, key)`: the key
+  bent to the chord's notes).
+
+Blocks show the symbol ("Dm9", "F/C") and, small, the Roman numeral in the key
+("ii9", "IV/I"). They are coloured by function: tonic, subdominant, dominant,
+borrowed and secondary chords each have a colour.
+
+### Writing chords: four ways, from fastest to most guided
+
+1. **Type them.** Select a span and type `Dm7 G7 Cmaj7 Cmaj7`, or numerals
+   `ii7 V7 I I` (relative to the key). Each word becomes one equal block. A bar
+   line `|` sets the bars: `Dm7 G7 | Cmaj7 |`.
+2. **Palette.** A strip above the track shows the key's diatonic chords as
+   buttons (I ii iii IV V vi vii°), with a second row of common colours:
+   secondary dominants, borrowed iv and bVII, sus and add9 versions. Click to
+   put the chord at the playhead for one bar, or drag onto the track. While
+   the transport plays, clicking writes on the beat: you "play" the
+   progression in.
+3. **Generate.** Select a span → Generate → a style (HarmonyBox's: Functional,
+   Jazz, Glass, Reich, Neo-Riemann, Neo-Soul, Modal) with its Color, Extension
+   and Tension knobs, or a progression from the library (chord_progressions,
+   standards). The result is ordinary blocks: edit them afterwards.
+4. **From notes.** Select notes in a roll → "Chords from these notes" writes
+   blocks where the notes change chord (the old harmonyDetector logic). Or bake
+   a ChordBox or HarmonyBox playback into blocks.
+
+### Editing
+
+- Drag a block's edges to resize it and its middle to move it; Alt-drag
+  duplicates. Snaps to the grid.
+- Mouse wheel on a block moves its root by a fifth. Shift + wheel cycles its
+  quality: maj, min, 7, maj7, m7, sus4, dim…
+- Double-click opens the chord editor: a 12-key keyboard to toggle notes, the
+  bass, inversion and scale override.
+- Click a block (or press a key while it's hovered) to **audition** it, on the
+  preview synth or the first following channel.
+- Right-click: substitutions (tritone sub, relative minor or major, the
+  parallel chord, a secondary dominant before this one).
+
+## Who follows it, and how
+
+### 1. Synths, through Global Pitch (the backbone)
+
+A Global Pitch node gets a **"Follow harmony"** setting. Its choices are Off,
+Key, Chord scale and Chord tones; the scope stays the node's own (All, Level,
+Subtree). While it follows:
+- Its **Scale Root** and **Scale** come from the harmony at the playhead:
+  - **Key:** the key's scale.
+  - **Chord scale:** `chordScale(chord, key)`.
+  - **Chord tones:** the chord's own notes only, the strongest setting.
+- Its own Transpose and Shift stay yours, as do its glides, which become the
+  chord-change glide.
+- Its Scale parameters show the values but you can't edit them while it
+  follows (no fight between automation and harmony).
+
+The SuperCollider side sees no change: it already reads Root and Scale from
+Global Pitch through buses, with glides. Every synth already ticked for Global
+Pitch follows the chords the moment the node follows.
+
+**Timing:** the change is scheduled like a note, so the synths change
+scale exactly on the chord's beat (the scheduling path already exists for
+parameters).
+
+**Limit, stated plainly:** Global Pitch snaps each note to the nearest scale
+degree. That keeps everything in harmony, but it doesn't voice-lead: a line
+drawn over C keeps its shape over F only as far as the snap allows. For
+lines that should *move* with the chords, use the roll's Follow mode (below).
+
+### 2. Piano rolls: three levels
+
+Each piano roll lane gets a **Harmony** setting in its Lane tab, with four
+levels. Each adds to the one before:
+
+| Level | What you see | What is stored | What plays |
+|---|---|---|---|
+| **Off** | As today | Absolute notes | As written |
+| **Show** | Chord names above the roll; the rows shaded per chord over time: chord tones bright, scale tones mid, others dark | Absolute notes | As written |
+| **Snap** | As Show, and drawing or moving a note snaps to the scale (or chord tones, with Shift) *at that time* | Absolute notes | As written |
+| **Follow** | As Show, notes drawn at the pitch they play now | **Degrees relative to the chord or scale** | Recomputed from the harmony at each note's start |
+
+**Follow** is the powerful one. It's what Cubase calls "Chords" or "Scales"
+and Studio One calls "Parallel":
+- A note is stored as `{degree, octave, chromatic offset}` relative to the
+  chord (or scale) sounding where it starts. A bass line drawn as "root, fifth,
+  octave" stays root, fifth and octave when you change the chords above it,
+  and an arp-like figure keeps its shape.
+- Changing a chord re-voices every following lane at once.
+- **Sub-mode:**
+  - *Chord:* degrees count chord tones (1st, 3rd, 5th, 7th…).
+  - *Scale:* degrees count the chord scale's steps.
+  - *Bass:* the root, with intervals above it, for bass lines.
+- **Notes held over a chord change:**
+  - *Hold:* keeps its pitch, the default.
+  - *Retrigger:* plays the new degree.
+  - *Glide:* slides to the new degree.
+- **Switching a lane to Follow** converts its notes from absolute to degrees
+  against the current harmony, losing nothing (chromatic offsets keep notes
+  outside the chord). Switching back bakes the sounding pitches.
+- Mutation, random deviation and the scale mask already work in pitch classes.
+  In Follow they work in degrees: "a note may move one degree" stays in
+  harmony by construction.
+
+**A chord brush** for any roll: hold C (or choose "Chord" as the draw tool) and
+one click draws the chord sounding at that time as a stack of notes, in the
+current voicing (close, open or drop-2, with the HarmonyBox voicer keeping
+movement minimal from the previous chord). With Follow on, it draws degrees, so
+the stack re-voices as the chords change.
+
+### 3. The Arp: "Chords from"
+
+The Arp tab gets **Chords from: this roll / the harmony track**:
+- **This roll:** as today.
+- **The harmony track:** the arp plays the chord sounding at each step. The
+  roll then holds only *where* it plays and over which range: draw one long
+  note per section to set the register and the active spans.
+  - Each "chord" in the roll is a range marker (lowest to highest note).
+  - The arp takes the harmony's chord within that range, voiced from the bass
+    up.
+- Every Arp control stays as it is (order, octaves, Each loop…).
+
+### 4. A chord instrument: the harmony made audible
+
+**"+ Track > Harmony pad"** makes an instrument channel (any synth) whose notes
+come from the harmony itself:
+- A rhythm lane (gates) says when it strikes.
+- The harmony says what: the voiced chord, with minimal movement between
+  chords.
+- Options: voicing (close, open, drop-2, shell), range, with or without bass,
+  and a separate bass channel playing the root or bass note.
+
+This covers "I just want to hear the chords" in one click, and it's the
+reference sound for writing over the progression.
+
+### 5. The patch: a Harmony node
+
+A **Timeline Harmony** node (core or timeline addon, no SuperCollider) reads
+its timeline's harmony at the playhead.
+- **Outputs:**
+  - Root (0–11)
+  - Bass
+  - Chord (pitch classes, or MIDI notes voiced in a range)
+  - Scale (relative to Root, as Global Pitch and HarmonyBox use it)
+  - Key tonic and mode
+  - Tension
+  - Chord phase (0–1 through the current chord)
+  - Chord change (a trigger)
+- **Timing:** a chord change is scheduled like a note, so synths fed from it
+  change exactly on the beat.
+- It registers a `chordlink` provider, so the ArpeggiatorBox and anything
+  else that already reads ChordBox can read the timeline's harmony instead,
+  with no changes there.
+- Forms v2 takes it as its "timeline" source (`setTimelineSteps`), which was
+  reserved for this.
+
+This is the general escape hatch: graphics, lights and custom patches can
+follow the song's chords as easily as the synths.
+
+## ChordBox and HarmonyBox afterwards
+
+Both stay as they are, as patch generators. Two bridges:
+- **Bake:** "Write to harmony track" on either node renders its progression
+  over a selected span, or over the song, into blocks. Edit them from there.
+- **Read:** "Chords from: the harmony track" on HarmonyBox replaces its bank
+  with the timeline's chords. Its voicer, tension and outputs keep working,
+  driven by the song.
+
+Live linking the other way (a ChordBox *driving* the harmony track) is
+possible, but I'd leave it out: the track would then show chords it doesn't
+own, and editing them would make no sense. Baking keeps one source of truth.
+
+## Macro and nested timelines
+
+A macro timeline (or a dependent one) uses the harmony of the timeline that
+places it, at its placed position, unless it has a harmony track of its own.
+Global Pitch scopes (Level, Subtree) already let a macro carry its own key.
+
+## Storage
+
+On the sequence:
+
+```
+harmony: {
+  keys:   [{beat, tonic, mode}],                // sorted, first at 0
+  chords: [{beat, length, root, bass, iv[], scale?}]
+}
+```
+
+On each piano lane: `harmonyMode` (Off, Show, Snap, Follow), `followAs`
+(Chord, Scale, Bass), `heldNotes` (Hold, Retrigger, Glide). In Follow, each
+note gets `{degree, octave, offset}` next to its pitch. The pitch is kept as
+the last sounding value, so older builds still open the file.
+
+## Phases
+
+1. **Track and view** (medium):
+   - The harmony track: key and chord rows; typing, palette, editing, audition.
+   - The theory header shared out of HarmonyBox.
+   - Rolls: **Show** and **Snap**.
+   - Global Pitch **Follow harmony**.
+   - *Result: write a progression, see it in every roll, and every Global
+     Pitch synth is in key, on the chord's beat.*
+2. **Reading it everywhere** (small to medium):
+   - The Timeline Harmony node and its chordlink provider.
+   - Arp **Chords from: harmony track**.
+   - Bake from ChordBox and HarmonyBox.
+   - Forms v2 source.
+3. **Follow** (large):
+   - Degree-relative notes, conversion both ways, and held-note policies.
+   - Mutation and deviation in degrees.
+   - The chord brush.
+4. **Composition aids** (medium):
+   - Generate over a span, the progression library, chords from notes.
+   - Substitutions.
+   - The Harmony pad and bass channels.
+
+## Open questions for you
+
+1. **One harmony per timeline, or per folder?** One per timeline is simpler and
+   matches Cubase. Per folder would let two song parts use different
+   progressions at once (a polytonal piece). My recommendation: one per
+   timeline, with macro timelines able to have their own.
+2. **Should Global Pitch's Follow default to Chord scale or Key?** Chord scale
+   sounds "right" sooner. Key is less surprising when you add a harmony track
+   to a finished piece.
+3. **Is Follow (degree-relative notes) worth phase 3's size for you?** It's
+   the feature that makes changing a progression painless. Without it, Show,
+   Snap and Global Pitch already cover a lot.
+4. **The palette while playing:** should clicking write on the next beat or the
+   next bar (or follow the grid)?
+5. **Microtonal scales** (Forms v2 has cents): in scope, or 12-TET only?

@@ -39,6 +39,15 @@ void zoomPianoPitchRange(ofxOceanodeTimelineLane& lane, float factor, float anch
     lane.pianoHighPitch = newLow + newSpan - 1;
 }
 
+// The pitch range moved by `semitones` (up: positive), the same size.
+void scrollPianoPitchRange(ofxOceanodeTimelineLane& lane, int semitones) {
+    const int low = ofClamp(lane.pianoLowPitch, 0, 127);
+    const int span = ofClamp(lane.pianoHighPitch, low, 127) - low + 1;
+    const int newLow = std::clamp(low + semitones, 0, 128 - span);
+    lane.pianoLowPitch = newLow;
+    lane.pianoHighPitch = newLow + span - 1;
+}
+
 bool inPianoScale(const ofxOceanodeTimelineLane& lane, int pitch) {
     return !lane.pianoScaleEnabled || ((lane.pianoScaleMask >> (((pitch % 12) + 12) % 12)) & 1);
 }
@@ -183,11 +192,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
                               "Off: the roll takes the whole lane. The notes keep their values.");
     }
     drawDivision(*lane);
-    propertyLabel("Low");
-    ImGui::DragInt("##Low", &lane->pianoLowPitch, 0.25f, 0, 127);
-    propertyLabel("High");
-    ImGui::DragInt("##High", &lane->pianoHighPitch, 0.25f, 0, 127);
-    lane->pianoHighPitch = std::max(lane->pianoLowPitch, lane->pianoHighPitch);
+    // (The keys in view: the roll's scrollbar, the wheel over its keys,
+    // Cmd/Ctrl + wheel to zoom, and its - / + buttons.)
     ImGui::TextDisabled("Right-click a note: slide (G)");
     if(ImGui::IsItemHovered())
         ImGui::SetTooltip("A slide note plays no note of its own: over its length, the notes sounding when it starts\n"
@@ -743,10 +749,11 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         lane->pianoLowPitch = low;
         lane->pianoHighPitch = low + span - 1;
     }
-    // The note height with the mouse: the wheel over the keyboard (or its
-    // scrollbar), or Alt + wheel over the notes, zooms the pitch range
-    // around the key under the mouse. The timeline does not also take that
-    // wheel (pianoPitchWheelClaimed: it looks before the lanes are drawn).
+    // The keys in view with the mouse: the wheel over the keyboard (or its
+    // scrollbar), or Alt + wheel over the notes, scrolls up and down;
+    // with Cmd/Ctrl it zooms around the key under the mouse. The timeline
+    // does not also take that wheel (pianoPitchWheelClaimed: it looks
+    // before the lanes are drawn).
     {
         const auto& io = ImGui::GetIO();
         const bool overKeys = withinLane && hoverRect(ImVec2(pianoScrollbarLeft, rollTop), ImVec2(keyboardRight, rollBottom));
@@ -754,12 +761,15 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         if(overKeys || overNotes) {
             ofxOceanodeTimelineLaneEditorUi::claimPianoPitchWheel();
             if(std::abs(io.MouseWheel) > 0.001f) {
-                // A trackpad sends small steps: one zoom step per notch's worth.
+                // A trackpad sends small steps: one step per notch's worth.
                 if(pianoPitchWheelLaneId != lane->id) { pianoPitchWheelLaneId = lane->id; pianoPitchWheelTravel = 0.0f; }
-                pianoPitchWheelTravel += io.MouseWheel;
+                const bool zoom = io.KeyCtrl || io.KeySuper;
+                // (Scrolling: a notch is two keys, a trackpad moves key by key.)
+                pianoPitchWheelTravel += zoom ? io.MouseWheel : io.MouseWheel * 2.0f;
                 while(std::abs(pianoPitchWheelTravel) >= 1.0f) {
                     const float step = pianoPitchWheelTravel > 0.0f ? 1.0f : -1.0f;
                     pianoPitchWheelTravel -= step;
+                    if(!zoom) { scrollPianoPitchRange(*lane, step > 0.0f ? 1 : -1); continue; }
                     const int low = ofClamp(lane->pianoLowPitch, 0, 127);
                     const int high = ofClamp(lane->pianoHighPitch, low, 127);
                     const float span = static_cast<float>(high - low + 1);
@@ -769,6 +779,20 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 }
             }
         }
+    }
+    // Moving notes past the roll's top or bottom scrolls the keys that way,
+    // faster the further out the mouse is, so a note can go anywhere.
+    if(isFocused && pianoSelectionLaneId == lane->id && pianoDragMode == PianoDragMode::Move &&
+       pianoDragNoteIndex >= 0 && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const auto& io = ImGui::GetIO();
+        const float beyond = io.MousePos.y < rollTop ? rollTop - io.MousePos.y
+                           : io.MousePos.y > rollBottom ? io.MousePos.y - rollBottom : 0.0f;
+        if(beyond > 0.0f) {
+            pianoEdgeScrollTravel += io.DeltaTime * (8.0f + beyond * 0.6f);   // keys a second
+            const int keys = static_cast<int>(pianoEdgeScrollTravel);
+            pianoEdgeScrollTravel -= keys;
+            if(keys > 0) scrollPianoPitchRange(*lane, io.MousePos.y < rollTop ? keys : -keys);
+        } else pianoEdgeScrollTravel = 0.0f;
     }
     const int lowPitch = ofClamp(lane->pianoLowPitch, 0, 127);
     const int highPitch = ofClamp(lane->pianoHighPitch, lowPitch, 127);
@@ -924,12 +948,14 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             }
         }
         dl->AddRectFilled(pianoScrollThumbMin, pianoScrollThumbMax,
-                          pianoThumbActive ? IM_COL32(150, 150, 160, 255)
-                                            : pianoThumbHovered ? IM_COL32(120, 120, 130, 255) : IM_COL32(90, 90, 100, 255), 3.0f);
+                          pianoThumbActive ? IM_COL32(185, 185, 195, 255)
+                                            : pianoThumbHovered ? IM_COL32(155, 155, 165, 255) : IM_COL32(120, 120, 130, 255), 3.0f);
+        if(pianoThumbHovered && !pianoThumbActive)
+            ImGui::SetTooltip("Drag, or the wheel over the keys: up and down.\nCmd/Ctrl + wheel: zoom.");
 
     }
     // "-" and "+" across the top of the keyboard zoom the pitch range (the
-    // note height) around its middle, as the wheel over the keys does
+    // note height) around its middle, as Cmd/Ctrl + wheel over the keys does
     // around the mouse. Drawn by hand (InvisibleButton + fill and text), as
     // every other control placed on this canvas.
     if(zoomButtonsShown) {
@@ -949,8 +975,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             if(hovered) ImGui::SetTooltip("%s", tip);
             if(ImGui::IsItemClicked()) zoomPianoPitchRange(*lane, factor, 0.5f * (lowPitch + highPitch + 1));
         };
-        zoomButton("Out", keyboardLeft, "-", 1.2f, "Smaller notes: more keys in view.\nWheel over the keys, or Alt + wheel over the notes, zooms at the mouse.");
-        zoomButton("In", keyboardLeft + buttonWidth, "+", 1.0f / 1.2f, "Taller notes: fewer keys in view.\nWheel over the keys, or Alt + wheel over the notes, zooms at the mouse.");
+        zoomButton("Out", keyboardLeft, "-", 1.2f, "Smaller notes: more keys in view.\nCmd/Ctrl + wheel over the keys zooms at the mouse; the wheel alone scrolls.");
+        zoomButton("In", keyboardLeft + buttonWidth, "+", 1.0f / 1.2f, "Taller notes: fewer keys in view.\nCmd/Ctrl + wheel over the keys zooms at the mouse; the wheel alone scrolls.");
     }
 
     // The strips are lighter than the roll, to tell them from the notes above.
@@ -1066,17 +1092,23 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                             selected ? IM_COL32(250, 210, 90, 150) : IM_COL32(track.color.r, track.color.g, track.color.b, cycle == 0 ? 110 : 60), 2.0f, 0, 1.0f);
             }
             if(shown) {
+                // Shaded by velocity: a soft note fades toward the roll's
+                // background, a full one is the track's colour.
+                const float shade = 0.3f + 0.7f * ofClamp(note.velocity, 0.0f, 1.0f);
+                const ImU32 noteColor = IM_COL32(static_cast<int>(40 + (track.color.r - 40) * shade),
+                                                 static_cast<int>(40 + (track.color.g - 40) * shade),
+                                                 static_cast<int>(45 + (track.color.b - 45) * shade),
+                                                 cycle == 0 ? 225 : 135);
                 if(note.slide) {
                     // A slide note: a ramp instead of a block (it plays no note
                     // of its own, the sounding ones glide to it over its length).
-                    const ImU32 slideColor = selected ? IM_COL32(250, 210, 90, 245)
-                        : IM_COL32(track.color.r, track.color.g, track.color.b, cycle == 0 ? 225 : 135);
+                    const ImU32 slideColor = selected ? IM_COL32(250, 210, 90, 245) : noteColor;
                     dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), (slideColor & 0x00FFFFFF) | 0x50000000, 2.0f);
                     dl->AddTriangleFilled(ImVec2(x1 + 1.0f, y2), ImVec2(x2 - 1.0f, y1), ImVec2(x2 - 1.0f, y2), slideColor);
                     dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), slideColor, 2.0f, 0, 1.0f);
                 } else
                 dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2),
-                                  selected ? IM_COL32(250, 210, 90, 245) : IM_COL32(track.color.r, track.color.g, track.color.b, cycle == 0 ? 225 : 135), 2.0f);
+                                  selected ? IM_COL32(250, 210, 90, 245) : noteColor, 2.0f);
                 dl->AddLine(ImVec2(x2 - 3.0f, y1 + 1.0f), ImVec2(x2 - 3.0f, y2 - 1.0f), IM_COL32(255, 255, 255, 180), 1.0f);
             }
             const float handleX = x1 + 3.0f;

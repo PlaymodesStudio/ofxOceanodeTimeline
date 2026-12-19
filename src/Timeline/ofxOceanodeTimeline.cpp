@@ -6306,7 +6306,13 @@ ofxOceanodeNodeModel* ofxOceanodeTimelineManager::pianoPitchNode(const ofxOceano
     if(lane.pianoPitchBindingId.empty()) return nullptr;
     const auto* binding = getBinding(sequence, trackId, lane.pianoPitchBindingId);
     auto* parameter = binding == nullptr ? nullptr : findParameterCached(absolutePathOf(sequence, binding->parameterPath));
-    return parameter == nullptr ? nullptr : parameter->getNodeModel();
+    auto* node = parameter == nullptr ? nullptr : parameter->getNodeModel();
+    // Notes that go through a node first (a channel's Timeline Piano Roll):
+    // the synth behind it applies Global Pitch, so the roll shows its pitches.
+    if(node != nullptr)
+        if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
+            if(auto* sound = provider->soundSource(*node)) node = sound;
+    return node;
 }
 
 const ofxOceanodeTimelineParameterBinding* ofxOceanodeTimelineManager::getBinding(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& bindingId) const {

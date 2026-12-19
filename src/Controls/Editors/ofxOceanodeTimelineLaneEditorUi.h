@@ -24,7 +24,7 @@ bool laneChanceControl(ofxOceanodeTimelineManager& timeline, ofxOceanodeTimeline
 bool laneNameSelectable(const std::string& label, bool focused, const ImVec2& size);
 constexpr double kPPQ = ofxOceanodeTimelineEditorView::ppq;
 constexpr float kPianoKeyboardWidth = 38.0f;
-constexpr float kPianoScrollbarWidth = 10.0f;
+constexpr float kPianoScrollbarWidth = 14.0f;
 constexpr float kPianoZoomButtonHeight = 14.0f;
 constexpr float kLaneResizeHandleHeight = 10.0f;
 // A piano roll whose keyboard (or, with Alt, notes) has the mouse takes the

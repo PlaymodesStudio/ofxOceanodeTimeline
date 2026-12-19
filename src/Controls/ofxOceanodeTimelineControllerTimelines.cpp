@@ -9,6 +9,7 @@
 #include "Editors/ofxOceanodeTimelineLaneEditorUi.h"
 
 #include "Managers/ofxOceanodeContainer.h"
+#include "Nodes/ofxOceanodeNodeMacro.h"
 #include "ofxOceanodeShared.h"
 #ifdef OFXOCEANODE_USE_MIDI
 #include "Managers/ofxOceanodeMidiClock.h"
@@ -1942,7 +1943,20 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
     // Right-click on the row's empty space: the track's graph on the canvas.
     if(ImGui::BeginPopupContextWindow("##instrumentPadsMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
         if(ImGui::MenuItem("View graph on canvas")) {
-            if(auto* host = source->getHostContainer()) {
+            // A graph in a macro of its own (the notes' node and the mixer
+            // outside it): that macro, its notes and its mixer, on their canvas.
+            auto* inside = source->getHostContainer();
+            auto* outer = played != nullptr ? played->getHostContainer() : nullptr;
+            if(inside != nullptr && outer != nullptr && outer != inside) {
+                std::vector<ofxOceanodeNode*> nodes;
+                for(auto* node : outer->getAllModules()) {
+                    auto& model = node->getNodeModel();
+                    auto* macro = dynamic_cast<ofxOceanodeNodeMacro*>(&model);
+                    if(&model == played || &model == mixer || (macro != nullptr && macro->getContainer().get() == inside))
+                        nodes.push_back(node);
+                }
+                if(!nodes.empty()) outer->showNodesInCanvas(nodes);
+            } else if(auto* host = inside) {
                 std::vector<ofxOceanodeNodeModel*> models(chain.begin(), chain.end());
                 if(played != nullptr) models.push_back(played);
                 if(mixer != nullptr) models.push_back(mixer);

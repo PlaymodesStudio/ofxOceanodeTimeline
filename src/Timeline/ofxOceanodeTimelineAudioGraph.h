@@ -112,6 +112,10 @@ public:
         error = "This audio addon cannot replace nodes.";
         return nullptr;
     }
+    // The channel count of `source`'s graph: its synth, its effects and its
+    // mixer, as far as they have one and no cable sets it. False when nothing
+    // took it. Called during the root update.
+    virtual bool setChannelWidth(ofxOceanodeNodeModel& /*source*/, int /*channels*/) { return false; }
     // `effect` out of its chain (what fed it feeds what it fed) and deleted.
     // False with `error` when it is not a plain link of a chain.
     virtual bool removeEffect(ofxOceanodeNodeModel& /*effect*/, std::string& error) {

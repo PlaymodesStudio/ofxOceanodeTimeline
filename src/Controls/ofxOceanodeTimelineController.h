@@ -858,6 +858,8 @@ private:
     // The piano roll window's properties pane, as dragged by the handle
     // between it and the roll (0: the default width).
     float pianoWindowPanelWidth = 0.0f;
+    int projectChannelsAtEdit = 0;   // the project channel count when its field was grabbed
+    int projectChannelsToApply = 0;  // asked about in the "apply to every track" dialog
     // Space in it loops the clip: the timeline's loop as it was before, put
     // back when Space stops it there or the window closes.
     bool pianoWindowLoopSaved = false, pianoWindowPrevLoopEnabled = false;
