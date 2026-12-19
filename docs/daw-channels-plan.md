@@ -276,8 +276,9 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
   - When other canvas edits came after (the patch moved on), only the
     timeline steps.
   - Linked: making a channel (and a wave channel), insert / move / remove /
-    replace an effect, macro controls (add, with its wrap; rename; remove),
-    Delete track and Duplicate track.
+    replace an effect, macro controls (add, with its wrap; remove; rename,
+    whose router names the step keeps, as it is no canvas edit), Delete
+    track and Duplicate track.
   - Cmd+Z on the canvas still steps the canvas alone (core's history knows
     nothing of the timeline).
   - A router made in a macro the same action wrapped has no canvas edit of
@@ -362,11 +363,14 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     core's `addNewMidiMessageListener`). Notes on and off, the sustain pedal
     (CC 64) and all notes off (CC 120 / 123).
   - Who plays: the armed tracks (the round button on an instrument track's
-    header, under M), else the selected instrument track of the timeline
-    window last focused. Notes go to the track's note inputs (its first note
+    header, under M), else the selected channel track of the timeline window
+    last focused. A preset's plain instrument tracks play only when armed,
+    so nothing changes for projects that don't use channels. Notes go to the track's note inputs (its first note
     group's pitch, gate and velocity), each on a free voice from the top (the
     timeline's notes take them from the bottom), the oldest stolen when all
-    are held.
+    are held. While a timeline plays, its piano lanes rewrite those vectors
+    each frame; the held voices are kept in those writes
+    (`ofxOceanodeTimelineLiveOverlay`).
   - Record (the toolbar's round button, beside play): while it is on and
     their timeline plays, armed tracks capture what is played. A take ends
     when Record goes off or the timeline stops, and goes into the piano roll

@@ -239,7 +239,17 @@ int main(int, char**) {
     check(renamed != nullptr, "Its pin has the new name");
     check(renamed != nullptr && bindingPath(cutoffBinding) == owner->getTimelineParameterPath(*renamed),
           "The automation follows the rename: " + bindingPath(cutoffBinding));
-    model.endTimelineEdit(*sequence);
+    check(model.endTimelineEdit(*sequence), "The rename is a timeline step");
+    // One undo: the old name and the automation on it; redo: the new again.
+    auto named = [&](const std::string& name) -> ofxOceanodeAbstractParameter* {
+        for(const auto& control : model.macroControls(*macro)) if(control.pin->getName() == name) return control.pin;
+        return nullptr;
+    };
+    check(model.undoTimelineEdit(*sequence) && named("Cutoff") != nullptr && named("Brightness") == nullptr &&
+          bindingPath(cutoffBinding) == owner->getTimelineParameterPath(*named("Cutoff")), "Undo the rename: name and automation back");
+    check(model.redoTimelineEdit(*sequence) && named("Brightness") != nullptr &&
+          bindingPath(cutoffBinding) == owner->getTimelineParameterPath(*named("Brightness")), "Redo it");
+    renamed = named("Brightness");
 
     // ---- Save as a library macro: its routers are the controls.
     model.requestSaveTrackMacro(ref, trackId, "Lead Macro", false);
@@ -275,6 +285,11 @@ int main(int, char**) {
         check(std::abs(inner->cutoff.get() - 4.25f) < 1e-5f, "Cutoff keeps its value: " + ofToString(inner->cutoff.get()));
         check(bindingPath(cutoffBinding) == owner->getTimelineParameterPath(inner->getOceanodeParameter(inner->cutoff)),
               "Cutoff takes its automation back: " + bindingPath(cutoffBinding));
+        check(model.endTimelineEdit(*sequence), "The removal is a timeline step");
+        check(model.undoTimelineEdit(*sequence), "Undo the removal");
+        auto* back = named("Brightness");
+        check(back != nullptr && model.macroControls(*macro).size() == 3 && bindingPath(cutoffBinding) == owner->getTimelineParameterPath(*back),
+              "Undo: the control, its cable and its automation are back");
     }
 
     ofxOceanodeTimelineAudioGraph::setProvider(nullptr);

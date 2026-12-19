@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -48,6 +49,36 @@ public:
 private:
     std::mutex mutex;
     std::vector<ofxOceanodeTimelineLiveNote> notes;
+};
+
+// Live voices over what the timeline writes: while a timeline plays, its
+// piano lanes write their notes' whole vectors (gate, pitch, velocity) each
+// frame; the voices the keyboard holds keep their values in those writes.
+// By parameter; main thread only.
+struct ofxOceanodeTimelineLiveOverlay {
+    static std::map<const void*, std::map<int, float>>& voices() {
+        static std::map<const void*, std::map<int, float>> all;
+        return all;
+    }
+    static void set(const void* parameter, int voice, float value) { voices()[parameter][voice] = value; }
+    static void clear(const void* parameter, int voice) {
+        auto& all = voices();
+        const auto found = all.find(parameter);
+        if(found == all.end()) return;
+        found->second.erase(voice);
+        if(found->second.empty()) all.erase(found);
+    }
+    static void apply(const void* parameter, std::vector<float>& values) {
+        auto& all = voices();
+        if(all.empty()) return;
+        const auto found = all.find(parameter);
+        if(found == all.end()) return;
+        for(const auto& [voice, value] : found->second) {
+            if(voice < 0) continue;
+            if(static_cast<size_t>(voice) >= values.size()) values.resize(static_cast<size_t>(voice) + 1, 0.0f);
+            values[static_cast<size_t>(voice)] = value;
+        }
+    }
 };
 
 #ifdef OFXOCEANODE_USE_MIDI

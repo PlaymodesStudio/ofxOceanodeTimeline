@@ -656,6 +656,8 @@ bool applyAutomationValue(ofxOceanodeAbstractParameter& parameter,
         automationText::forEachToken(value, [&](const char* begin, const char* end) {
             result.push_back(static_cast<float>(automationText::parse(begin, end)));
         });
+        // The voices a keyboard holds keep their values (ofxOceanodeTimelineLiveInput.h).
+        ofxOceanodeTimelineLiveOverlay::apply(&parameter, result);
         return setIfChanged(parameter.cast<std::vector<float>>().getParameter(), filtered(std::move(result)));
     }
     if(valueType == typeid(std::vector<int>).name()) {

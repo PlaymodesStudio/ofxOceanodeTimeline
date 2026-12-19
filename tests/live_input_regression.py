@@ -62,6 +62,12 @@ int main(int, char**) {
     const auto lead = model.createInstrumentTrack(*sequence, "Lead", instrument, 0.0, 4.0, &firstClip, &firstLane);
     const auto pad = model.createInstrumentTrack(*sequence, "Pad", otherInstrument, 0.0, 4.0);
     check(!lead.empty() && !pad.empty(), "Two instrument tracks");
+    // The lead is a channel track (the timeline's own); the pad a preset's plain instrument track.
+    if(auto* track = model.getTrack(*sequence, lead)) {
+        track->channelSource = synth.getParameterGroup().getEscapedName();
+        track->channelCanvas = "Canvas";
+    }
+    check(model.channelNode(*model.getTrack(*sequence, lead)) == &synth, "The lead is a channel track");
     auto note = [&](bool on, int pitch, float velocity = 0.8f) {
         ofxOceanodeTimelineLiveNote n; n.on = on; n.pitch = pitch; n.velocity = velocity;
         model.pushLiveNote(n);
@@ -91,6 +97,13 @@ int main(int, char**) {
     check(at(synth.gate, 2) == 0.0f && !model.isLivePlaying(ref, lead), "Lifted, the held note ends");
     check(other.gate.get().empty() || std::all_of(other.gate.get().begin(), other.gate.get().end(), [](float g) { return g == 0.0f; }),
           "The other track stays silent");
+    // A plain instrument track selected: the keyboard leaves it alone (a
+    // preset's tracks play only when armed).
+    model.setLiveTrack(ref, pad);
+    note(true, 50);
+    check(other.gate.get().size() < 4 || at(other.gate, 3) == 0.0f, "A plain track selected does not play");
+    note(false, 50);
+    model.setLiveTrack(ref, lead);
 
     // ---- Armed tracks play instead of the selected one.
     model.setTrackArmed(ref, pad, true);
@@ -128,6 +141,22 @@ int main(int, char**) {
     }
     check(model.endTimelineEdit(*sequence), "The take is a timeline step");
     check(model.undoTimelineEdit(*sequence) && model.getTrack(*sequence, pad)->clips.size() == clipsBefore, "Undo takes it away");
+
+    // ---- A live note held while the timeline plays a clip with notes: it keeps sounding.
+    model.setTrackArmed(ref, pad, false);
+    model.setPianoLaneNotes(*sequence, lead, firstClip, firstLane, {{0.0, 3.0, 48, 0.9f, 1.0f}});
+    seek(0.5);
+    model.applyAutomation();
+    note(true, 76);
+    for(double beat : {0.75, 1.0, 1.25}) { seek(beat); model.applyAutomation(); }
+    check(at(synth.gate, 3) == 1.0f && at(synth.pitch, 3) == 76.0f, "Held through playback: its voice stays open (" +
+          ofToString(at(synth.gate, 3)) + ")");
+    check(at(synth.gate, 0) > 0.0f && at(synth.pitch, 0) == 48.0f, "...beside the clip's note");
+    note(false, 76);
+    model.setPianoLaneNotes(*sequence, lead, firstClip, firstLane, {});
+    transport->stop();
+    model.applyAutomation();
+    transport->play();
 
     // ---- Record into the clip under the playhead (the lead's first clip).
     model.setTrackArmed(ref, pad, false);

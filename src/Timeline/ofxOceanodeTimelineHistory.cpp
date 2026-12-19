@@ -352,7 +352,7 @@ bool ofxOceanodeTimelineManager::endTimelineEdit(const ofxOceanodeTimelineSequen
     history.pending.reset();
     auto after = captureSequence(sequence);
     // (A channel action that changed only the patch is still a step.)
-    if(before.data == after.data && before.canvasTo == 0 && before.stripOps.empty()) return false;
+    if(before.data == after.data && before.canvasTo == 0 && before.stripOps.empty() && before.routerRenames.empty()) return false;
     after.gesture = before.gesture;
     history.redo.clear();
     history.undo.emplace_back(std::move(before), std::move(after));

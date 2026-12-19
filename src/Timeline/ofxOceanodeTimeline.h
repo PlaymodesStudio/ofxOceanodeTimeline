@@ -5,6 +5,7 @@
 #endif
 
 #include "ofxOceanodeTimelineModel.h"
+#include <array>
 #include "ofxOceanodeTransport.h"
 #include "ofxOceanodeScheduling.h"
 #include "ofxOceanodeTimelineAliases.h"
@@ -1612,6 +1613,8 @@ private:
         uint64_t canvasFrom = 0, canvasTo = 0;
         using StripOp = StripOpRecord;
         std::vector<StripOp> stripOps;
+        // Macro controls renamed: their macro's canvas, the old name, the new.
+        std::vector<std::array<std::string, 3>> routerRenames;
     };
     SequenceSnapshot captureSequence(const ofxOceanodeTimelineSequence& sequence) const;
     void restoreSequence(ofxOceanodeTimelineSequence& sequence, const SequenceSnapshot& snapshot);

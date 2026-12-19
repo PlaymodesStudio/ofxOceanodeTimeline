@@ -2359,9 +2359,24 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
                     if(auto* router = dynamic_cast<abstractRouter*>(&node->getNodeModel()))
                         if(router->getNameParam().get() == edit.text) clash = true;
             if(clash) { fail("\"" + edit.text + "\" is taken, or names the notes, the channels or the audio."); continue; }
+            const std::string oldName = control.router->getNameParam().get();
             control.router->getNameParam().set(edit.text);
             if(auto* renamed = pinOf(*macro, control.router->getNameParam().get()))
                 retargetEditedPaths({{edit.path, container->getTimelineParameterPath(*renamed)}});
+            // Undone with the timelines that play from it (a router's name is
+            // no canvas edit).
+            if(auto inside = macro->getContainer()) {
+                const std::string canvasId = inside->getCanvasID();
+                const std::string newName = control.router->getNameParam().get();
+                for(auto& [ref, sequence] : allTimelineSequences())
+                    for(const auto& track : sequence->tracks)
+                        if(auto* node = channelNode(track); node != nullptr && node->getHostContainer() == inside.get()) {
+                            beginTimelineEdit(*sequence);
+                            if(auto& pending = sequenceHistories[sequence].pending)
+                                pending->routerRenames.push_back({canvasId, oldName, newName});
+                            break;
+                        }
+            }
             continue;
         }
         // Remove: what it drove keeps its value, and its automation when it
@@ -2440,7 +2455,22 @@ void ofxOceanodeTimelineManager::linkChannelActionFor(const ofxOceanodeContainer
 }
 
 bool ofxOceanodeTimelineManager::stepLinkedPatch(const SequenceSnapshot& entry, bool undo) {
-    if(container == nullptr || (entry.canvasTo == 0 && entry.stripOps.empty())) return true;
+    if(container == nullptr || (entry.canvasTo == 0 && entry.stripOps.empty() && entry.routerRenames.empty())) return true;
+    // Macro controls renamed: their routers take the name back (or again).
+    auto renames = entry.routerRenames;
+    if(undo) std::reverse(renames.begin(), renames.end());
+    for(const auto& rename : renames) {
+        auto* inside = container->getContainerForCanvasID(rename[0]);
+        if(inside == nullptr) continue;
+        const std::string& from = undo ? rename[2] : rename[1];
+        const std::string& to = undo ? rename[1] : rename[2];
+        for(auto* node : inside->getAllModules())
+            if(auto* router = dynamic_cast<abstractRouter*>(&node->getNodeModel()); router != nullptr && router->getNameParam().get() == from) {
+                router->getNameParam().set(to);
+                break;
+            }
+    }
+    if(entry.canvasTo == 0 && entry.stripOps.empty()) return true;
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
     // Its canvas edits must be the next ones to step, else the patch moved on.
     const auto inRange = [&](uint64_t serial) { return serial > entry.canvasFrom && serial <= entry.canvasTo; };
@@ -2689,6 +2719,10 @@ void ofxOceanodeTimelineManager::liveNoteOn(LiveTrack& target, int pitch, float 
         p.set(values);
     }
     gates[slot] = to.velocity != nullptr ? 1.0f : velocity;
+    // Kept in the timeline's own writes while it plays.
+    ofxOceanodeTimelineLiveOverlay::set(to.gate, slot, gates[slot]);
+    if(to.pitch != nullptr) ofxOceanodeTimelineLiveOverlay::set(to.pitch, slot, static_cast<float>(pitch));
+    if(to.velocity != nullptr) ofxOceanodeTimelineLiveOverlay::set(to.velocity, slot, velocity);
     gate.set(gates);
     target.slots[slot] = pitch;
     target.ages[slot] = ++liveClock;
@@ -2708,6 +2742,9 @@ void ofxOceanodeTimelineManager::liveNoteOff(LiveTrack& target, int pitch) {
     for(size_t v = 0; v < target.slots.size(); ++v) {
         if(target.slots[v] != pitch) continue;
         target.slots[v] = -1;
+        // (Its pitch and velocity stay over the timeline's until the voice
+        // plays again: its release keeps its note.)
+        if(gate != nullptr) ofxOceanodeTimelineLiveOverlay::clear(gate, static_cast<int>(v));
         if(v < gates.size()) { gates[v] = 0.0f; any = true; }
     }
     if(any) gate->cast<std::vector<float>>().getParameter().set(gates);
@@ -2829,9 +2866,13 @@ void ofxOceanodeTimelineManager::serviceLiveInput() {
         ++it;
     }
     if(targets.empty() && !liveTrackId.empty()) {
+        // (Only a channel track: a preset's own instrument tracks play the
+        // keyboard only when armed, so nothing changes for them.)
         const auto key = liveKey(liveRef, liveTrackId);
         TimelineRef ref; std::string trackId;
-        if(exists(key, ref, trackId)) {
+        auto* liveSequence = timelineFor(liveRef);
+        const auto* selected = liveSequence == nullptr ? nullptr : getTrack(*liveSequence, liveTrackId);
+        if(selected != nullptr && selected->isChannelTrack() && exists(key, ref, trackId)) {
             auto& live = liveTracks[key];
             live.ref = ref;
             live.trackId = trackId;

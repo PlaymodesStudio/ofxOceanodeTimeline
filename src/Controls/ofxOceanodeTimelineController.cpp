@@ -5260,7 +5260,8 @@ void ofxOceanodeTimelineController::draw() {
         const float armSize = ImGui::GetFontSize();
         const ImVec2 armAt = pad.hasSecondRow ? ImVec2(pad.muteX, pad.secondY)
                                               : ImVec2(pad.muteX - 12.0f - armSize, pad.y);
-        const bool overArm = armable && ImGui::IsMouseHoveringRect(armAt, ImVec2(armAt.x + armSize, armAt.y + armSize));
+        const bool overArm = armable && hoverRect(armAt, ImVec2(armAt.x + armSize, armAt.y + armSize)) &&
+                             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         const bool overPadControl = overPadSwatch(pad) || overPadButtons(settingsX, leftGroupRight, pad.y) ||
             overPadButtons(pad.muteX, pad.right, pad.y) || overArm ||
             (keyButtons && overPadButtons(globalKeysX, globalKeysX + globalKeysWidth, keysY));
