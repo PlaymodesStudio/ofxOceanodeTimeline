@@ -25,13 +25,18 @@ public:
     explicit FakeSynth() : ofxOceanodeNodeModel("Fake Synth") {}
     ofParameter<std::vector<float>> pitch, gate;
     std::vector<ofxOceanodeScheduledParameterEvent> scheduled;   // gate events, as received
+    std::vector<ofxOceanodeScheduledParameterEvent> scheduledPitch;   // pitch events, as received
     int untimedSends = 0;                                        // gate sends outside a suppression
     bool ready = true;                                           // false: can't schedule (no synth yet)
     ofEventListeners listeners;
     void setup() override {
         auto p = addParameter(pitch.set("Pitch", {60, 60, 60, 60}, {0}, {127}));
         auto g = addParameter(gate.set("Gate", {0, 0, 0, 0}, {0}, {1}));
-        ofxOceanodeScheduling::registerParameterTarget(p.get(), this, [this](const auto&) { return ready; });
+        ofxOceanodeScheduling::registerParameterTarget(p.get(), this, [this](const ofxOceanodeScheduledParameterEvent& e) {
+            if(!ready) return false;
+            scheduledPitch.push_back(e);
+            return true;
+        });
         ofxOceanodeScheduling::registerParameterTarget(g.get(), this, [this](const ofxOceanodeScheduledParameterEvent& e) {
             if(!ready) return false;
             scheduled.push_back(e);
@@ -214,6 +219,47 @@ int main(int, char**) {
               "Through a macro: pitches arrive unchanged (" + ofToString(innerSynth.pitch.get()) + ")");
     }
 
+    // ---- Arp: held notes become an arpeggio the node schedules itself.
+    {
+        synth.scheduled.clear();
+        synth.scheduledPitch.clear();
+        roll.arp = true;
+        roll.arpRate = 3;       // 1/16: 125 ms at 120 BPM
+        roll.arpPattern = 0;    // Up
+        roll.arpOctaves = 1;
+        roll.arpGate = 0.5f;
+        roll.followTargets();
+        const uint64_t t0 = ofxOceanodeScheduling::steadyNowUs() + 2000000;
+        ofxOceanodeScheduledParameterEvent p, g, off;
+        p.value = "64, 60, 67, 60"; p.dueSteadyTimeUs = t0; p.generation = 9;
+        g.value = "1, 1, 1, 0"; g.dueSteadyTimeUs = t0; g.generation = 9;
+        off.value = "0, 0, 0, 0"; off.dueSteadyTimeUs = t0 + 500000; off.generation = 9;
+        check(ofxOceanodeScheduling::dispatch(roll.pitchOutput(), p) && ofxOceanodeScheduling::dispatch(roll.gateOutput(), g) &&
+              ofxOceanodeScheduling::dispatch(roll.gateOutput(), off), "Arp on: the chord is taken");
+        check(synth.scheduled.empty(), "The chord itself is not passed on");
+        roll.scheduleArp(t0 + 3000000);
+        std::vector<uint64_t> ons;
+        std::vector<float> onPitches;
+        for(const auto& e : synth.scheduled) {
+            const auto values = ofSplitString(e.value, ",", true, true);
+            if(!values.empty() && ofToFloat(values[0]) > 0.0f) {
+                ons.push_back(e.dueSteadyTimeUs);
+                for(const auto& q : synth.scheduledPitch)
+                    if(q.dueSteadyTimeUs == e.dueSteadyTimeUs) onPitches.push_back(ofToFloat(ofSplitString(q.value, ",", true, true)[0]));
+            }
+        }
+        check(ons.size() == 4, "Four steps of 1/16 in the half second held (" + ofToString(ons.size()) + ")");
+        if(ons.size() == 4)
+            check(ons[0] == t0 && ons[1] - ons[0] == 125000 && ons[3] - ons[0] == 375000, "On the grid from the chord's start");
+        check(onPitches.size() == 4 && onPitches[0] == 60 && onPitches[1] == 64 && onPitches[2] == 67 && onPitches[3] == 60,
+              "Up: 60 64 67 60");
+        bool closes = false;
+        for(const auto& e : synth.scheduled)
+            if(e.dueSteadyTimeUs == t0 + 62500 && ofToFloat(ofSplitString(e.value, ",", true, true)[0]) == 0.0f) closes = true;
+        check(closes, "Each step closes at its gate length");
+        check(!synth.scheduled.empty() && synth.scheduled.front().generation == 9, "The timeline's generation is kept");
+        roll.arp = false;
+    }
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Piano Roll node passed: pass-through, once, no untimed duplicate, voices, direct tracks unchanged.\n";
     return 0;

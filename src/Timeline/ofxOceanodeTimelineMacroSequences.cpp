@@ -2125,6 +2125,8 @@ std::vector<ofxOceanodeTimelineManager::MacroControl> ofxOceanodeTimelineManager
         control.pin = pinOf(macro, name);
         if(control.pin == nullptr) continue;
         for(auto* cable : value->getOutConnections()) control.drives.push_back(&cable->getSinkParameter());
+        // (A control of the notes' node beside the macro: its pin is cabled out.)
+        for(auto* cable : control.pin->getOutConnections()) control.drives.push_back(&cable->getSinkParameter());
         byName[name] = control;
     }
     // In the macro's router order, then any it doesn't list.
@@ -2278,9 +2280,21 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
                 continue;
             }
 
+            // In the macro, or on the node feeding it the notes (a Timeline
+            // Piano Roll beside it): then the control's pin is cabled out to it.
+            bool outward = false;
             if(parameter->getNodeModel()->getHostContainer() != graph.get()) {
-                fail("\"" + parameter->getName() + "\" is not in this track's macro.");
-                continue;
+                ofxOceanodeNodeModel* played = nullptr;
+                if(!track->noteGroups.empty())
+                    for(const auto& binding : track->bindings)
+                        if(binding.id == track->noteGroups.front().gateBindingId && !binding.parameterPath.empty())
+                            if(auto* gate = container->findTimelineParameter(binding.parameterPath)) played = gate->getNodeModel();
+                outward = played != nullptr && parameter->getNodeModel() == played &&
+                          played->getHostContainer() == macro->getHostContainer();
+                if(!outward) {
+                    fail("\"" + parameter->getName() + "\" is not in this track's macro.");
+                    continue;
+                }
             }
             // Its router: a list keeps its labels through a Dropdown router.
             const bool list = parameter->valueType() == typeid(int).name() && !parameter->getDropdownOptions().empty();
@@ -2333,11 +2347,25 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
                     below = std::max(below, node->getNodeGui().getPosition().y + 70.0f);
             routerNode->getNodeGui().setPosition(glm::vec2(left - 260.0f, below));
             router->getNameParam().set(name);
+            // A list keeps its labels (the router can't read them through its pin).
+            if(list && router->getParameterGroup().contains("Options"))
+                router->getParameter<std::vector<std::string>>("Options").set(parameter->getDropdownOptions());
             copyIntoRouter(*router, *parameter);
-            const bool cabled = graph->createConnection(*value, *parameter) != nullptr;
-            if(!cabled) routerNode->deleteSelf();
+            bool cabled = false;
+            ofxOceanodeAbstractParameter* pin = nullptr;
+            if(!outward) {
+                cabled = graph->createConnection(*value, *parameter) != nullptr;
+                pin = cabled ? pinOf(*macro, router->getNameParam().get()) : nullptr;
+            } else if((pin = pinOf(*macro, router->getNameParam().get())) != nullptr) {
+                auto* outer = macro->getHostContainer();
+                if(outer != nullptr) {
+                    outer->beginCanvasEdit();
+                    cabled = outer->createConnection(*pin, *parameter) != nullptr;
+                    outer->endCanvasEdit();
+                }
+            }
+            if(!cabled) { routerNode->deleteSelf(); pin = nullptr; }
             if(!wrapped) graph->endCanvasEdit();
-            auto* pin = cabled ? pinOf(*macro, router->getNameParam().get()) : nullptr;
             if(pin == nullptr) { fail("\"" + parameter->getName() + "\" could not be cabled to a macro control."); continue; }
             // Its automation moves to the control (from where it is now: inside
             // the macro, when the graph was just wrapped).

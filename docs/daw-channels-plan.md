@@ -421,11 +421,24 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     last clip's end); with one, its loop range as before.
   - Not run here: it needs scsynth. Check it in the app.
 
-- **Arp part 2: decided (2026-12-19).** The arp parameters live on the
-  Timeline Piano Roll node, which stays in the Song beside the track macro.
-  "Add to macro controls" on one of them makes a macro pin cabled out to it,
-  and loading a saved track macro as a track re-cables pins named like the
-  roll's arp parameters.
+- **Arp part 2 (2026-12-19).** The arp lives on the Timeline Piano Roll
+  node, which stays in the Song beside the track macro (Santi's choice):
+  - Its parameters: Arp (on/off), Arp Rate (1/4 to 1/32, triplets), Arp
+    Pattern (Up, Down, Up Down, Played, Random), Arp Octaves, Arp Gate. They
+    show on the roll's pad in the Track graph, automatable like any.
+  - Computed as it plays: with Arp on, the timeline's timestamped gates and
+    pitches are kept as chords (not passed on) and the node schedules each
+    step itself, timestamped, 40 ms ahead (less than the timeline's 50 ms
+    minimum, so a chord's end is known before a step after it goes), on the
+    synth's first voice. The grid starts where a chord starts after silence;
+    a correction (stop, seek, edit) silences it. The clip's own arp tool
+    (part 1) is unchanged.
+  - "Add to macro controls" on one of them makes a router in the track macro
+    whose pin is cabled out to the roll. Loading a saved track macro as a
+    track cables pins named like the roll's parameters to the new roll.
+  - Test: the arp case in `tests/piano_roll_node_regression.py`. Not tried
+    with scsynth: the step timing on a real server and the outward pins in
+    the app are unverified.
 
 ### Phase 2: a track behaves like a Reaper track (medium)
 
