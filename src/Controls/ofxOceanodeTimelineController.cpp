@@ -5804,6 +5804,8 @@ void ofxOceanodeTimelineController::draw() {
                 duplicateTrackId = track.id;
                 ImGui::CloseCurrentPopup();
             }
+            if(track.isChannelTrack() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("A new track with a copy of its graph (synth, effects, macro controls) on a strip of its own.");
             if(!track.isMorphTrack) {
                 const bool several = selectedTracks.size() > 1 && selectedTracks.count(track.id) > 0;
                 const std::string copyLabel = several ? "Copy " + ofToString(selectedTracks.size()) + " tracks" : "Copy track";
@@ -5822,6 +5824,8 @@ void ofxOceanodeTimelineController::draw() {
                 requestTrackDeletion = true;
                 ImGui::CloseCurrentPopup();
             }
+            if(track.isChannelTrack() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("Its graph and its mixer strip go too (one undo brings them all back).");
             ImGui::EndPopup();
         }
 
@@ -8492,11 +8496,19 @@ void ofxOceanodeTimelineController::draw() {
 
     serviceTrackPaste(timeline);
     if(!duplicateTrackId.empty()) {
-        const auto id = timeline.duplicateTrack(scope(timeline), duplicateTrackId);
-        duplicateTrackId.clear();
-        if(!id.empty()) {
-            selectedClips.clear();
-            selectedTracks = {id};
+        // A channel track gets a graph and a strip of its own, at the update
+        // (selected when made); any other, a copy now.
+        const auto* duplicated = timeline.getTrack(scope(timeline), duplicateTrackId);
+        if(duplicated != nullptr && duplicated->isChannelTrack() && ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
+            timeline.requestDuplicateChannelTrack(scopeRef(), duplicateTrackId);
+            duplicateTrackId.clear();
+        } else {
+            const auto id = timeline.duplicateTrack(scope(timeline), duplicateTrackId);
+            duplicateTrackId.clear();
+            if(!id.empty()) {
+                selectedClips.clear();
+                selectedTracks = {id};
+            }
         }
     }
 
@@ -8559,7 +8571,12 @@ void ofxOceanodeTimelineController::draw() {
     };
     if(requestTrackDeletion) {
         forgetTrackInEditor(trackDeletionId);
-        timeline.removeTrack(scope(timeline), trackDeletionId);
+        // A channel track takes its graph and its strip with it (at the update).
+        const auto* deleted = timeline.getTrack(scope(timeline), trackDeletionId);
+        if(deleted != nullptr && deleted->isChannelTrack() && ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
+            if(channelPanelTrack == trackDeletionId) channelPanelTrack.clear();
+            timeline.requestDeleteChannelTrack(scopeRef(), trackDeletionId);
+        } else timeline.removeTrack(scope(timeline), trackDeletionId);
         requestTrackDeletion = false;
         trackDeletionId.clear();
     }

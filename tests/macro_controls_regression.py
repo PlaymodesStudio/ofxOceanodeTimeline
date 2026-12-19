@@ -185,7 +185,22 @@ int main(int, char**) {
     const std::string pinPath = owner->getTimelineParameterPath(*pin);
     check(bindingPath(cutoffBinding) == pinPath, "The automation moved to the pin: " + bindingPath(cutoffBinding));
     check(model.endTimelineEdit(*sequence), "The move is a timeline step");
-    pinValue = 2.0f;
+    // One undo: the control and the wrap; the automation back on the loose synth.
+    check(model.undoTimelineEdit(*sequence), "Undo the macro control");
+    check(model.trackMacro(*track()) == nullptr && bindingPath(cutoffBinding) == loosePath && model.channelNode(*track()) != nullptr,
+          "Undo: no macro, the track and its automation on the loose synth: " + bindingPath(cutoffBinding));
+    check(model.redoTimelineEdit(*sequence), "Redo it");
+    macro = model.trackMacro(*track());
+    check(macro != nullptr, "Redo: wrapped again");
+    if(macro == nullptr) return 1;
+    inner = dynamic_cast<KeySynth*>(model.channelNode(*track()));
+    controls = model.macroControls(*macro);
+    check(controls.size() == 1 && inner != nullptr && bindingPath(cutoffBinding) == owner->getTimelineParameterPath(*controls[0].pin),
+          "Redo: the control and its automation again: " + ofToString(controls.size()) + " controls, inner " + ofToString(inner != nullptr) +
+          ", binding " + bindingPath(cutoffBinding) + (controls.empty() ? std::string() : ", pin " + owner->getTimelineParameterPath(*controls[0].pin)));
+    if(controls.size() != 1 || inner == nullptr) return 1;
+    pin = controls[0].pin;
+    pin->cast<float>().getParameter() = 2.0f;
     check(std::abs(inner->cutoff.get() - 2.0f) < 1e-5f, "The pin drives the parameter");
     check(inner->getOceanodeParameter(inner->cutoff).hasInConnection(), "Cabled from its router");
 

@@ -976,6 +976,15 @@ public:
     void requestSaveTrackMacro(const TimelineRef& ref, const std::string& trackId, const std::string& name, bool overwrite);
     // Where requestSaveTrackMacro writes `name`.
     static std::string trackMacroLibraryPath(const std::string& name);
+    // Delete track for a channel track: its graph and its mixer strip go
+    // too. Duplicate track: a new identical graph on a new strip, the copy's
+    // automation pointing at it. At the next update; each is one undo step
+    // (timeline, canvas and strips together). Other tracks: as before.
+    void requestDeleteChannelTrack(const TimelineRef& ref, const std::string& trackId);
+    // A mixer strip a channel action added (present: there after it) or
+    // took out, with its settings: kept with the action's undo step.
+    struct StripOpRecord { std::string canvas, mixer; int index = -1; ofJson state; bool present = true; };
+    void requestDuplicateChannelTrack(const TimelineRef& ref, const std::string& trackId);
     // Why the last ones failed, for the editor to show.
     bool consumeChannelError(std::string& error) {
         if(channelErrors.empty()) return false;
@@ -1572,6 +1581,13 @@ private:
         uint64_t nextTrack = 1, nextBinding = 1, nextClip = 1, nextLane = 1, nextGroup = 1;
         size_t bytes = 0;
         uint64_t gesture = 0; // on an entry's snapshots: the gesture that recorded it
+        // On an entry's first snapshot: the patch part of a channel action,
+        // undone and redone with it. The canvas edits numbered canvasFrom+1
+        // to canvasTo, and the mixer strips it added (present: there after
+        // the action) or took out, in the order it did.
+        uint64_t canvasFrom = 0, canvasTo = 0;
+        using StripOp = StripOpRecord;
+        std::vector<StripOp> stripOps;
     };
     SequenceSnapshot captureSequence(const ofxOceanodeTimelineSequence& sequence) const;
     void restoreSequence(ofxOceanodeTimelineSequence& sequence, const SequenceSnapshot& snapshot);
@@ -2119,6 +2135,23 @@ private:
     // `oldToNew` in every timeline whose automation uses one of them, each in
     // its own timeline edit (closed and recorded by the editor).
     void retargetEditedPaths(const std::map<std::string, std::string>& oldToNew);
+    // Combined undo: a channel action's canvas edits (those recorded since
+    // `canvasBefore`, core's numbering) and strip operations tied to the step
+    // it opened in `sequence` (opened here when it didn't), so one undo or
+    // redo of that step does both.
+    void linkChannelAction(ofxOceanodeTimelineSequence& sequence, uint64_t canvasBefore,
+                           const std::vector<SequenceSnapshot::StripOp>& strips = {});
+    // The same for every timeline with a channel track playing from `host`.
+    void linkChannelActionFor(const ofxOceanodeContainer* host, uint64_t canvasBefore);
+    // An entry's patch part, stepped (undo: backwards) around the canvas
+    // history; false when the canvas has moved on (other edits since):
+    // then only the timeline steps.
+    bool stepLinkedPatch(const SequenceSnapshot& entry, bool undo);
+    uint64_t canvasSerial() const;
+    ofxOceanodeNodeModel* nodeAt(const std::string& canvas, const std::string& name) const;
+    struct TrackRequest { TimelineRef ref; std::string trackId; bool duplicate = false; };
+    std::vector<TrackRequest> pendingTrackRequests;
+    void serviceTrackRequests();
     std::deque<std::string> channelErrors;
     mutable std::string failedLoadPath; // timeline.json that could not be read
     // Per-update cache of parameter lookups by path (see update()).

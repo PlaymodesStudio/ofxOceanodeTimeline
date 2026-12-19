@@ -262,20 +262,37 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     the macro). Voice synthdefs are made with Voice Mode on.
   - Mixer Pro has `claimStrip`, `stripInput`, `stripOfInput` and
     `setStripLook`, built on its existing internals.
-- **Undo, for now:**
-  - Creating a channel is one timeline undo step: undo removes the track,
-    redo brings it back.
-  - The node and its strip stay in the Song macro as plain patch. Canvas
-    history records no parameter values, so undoing them through the canvas
-    would leave an empty strip.
-  - Removing them with the track needs its own inverse: an `undoOrder` entry
-    linked to the canvas edit's serial, and a strip removal at any index.
-    That comes with phase 2's "Delete track".
-  - Replacing a node is one canvas edit (the old node deleted) and one
-    timeline step (paths and `channelSource`), not yet linked. Undoing only
-    the timeline step points the track back at the deleted node; undoing
-    only the canvas edit brings the old node back without the track. Until
-    phase 2 links them, replacing again is how to go back.
+- **Undo (combined since 2026-12-19).** A channel action is one step of the
+  timeline's history that also steps its patch part:
+  - Core numbers canvas edits across the root and its macros
+    (`getCanvasHistorySerial`, `nextCanvasUndoSerial`,
+    `nextCanvasRedoSerial`). The step opened by an action keeps the range of
+    edits it made (`SequenceSnapshot::canvasFrom/canvasTo`), and Mixer Pro
+    strips it added or took out, with their settings (`stripOps`).
+  - Undo restores the timeline, then puts back a strip the canvas edits
+    cable into, undoes those canvas edits, and takes out a strip they leave
+    unused. Redo does the opposite, before checking the timeline (its paths
+    may be the ones the canvas edits make: nodes moved into a macro).
+  - When other canvas edits came after (the patch moved on), only the
+    timeline steps.
+  - Linked: making a channel (and a wave channel), insert / move / remove /
+    replace an effect, macro controls (add, with its wrap; rename; remove),
+    Delete track and Duplicate track.
+  - Cmd+Z on the canvas still steps the canvas alone (core's history knows
+    nothing of the timeline).
+  - A router made in a macro the same action wrapped has no canvas edit of
+    its own: undoing the wrap deletes the macro with its history, and redo
+    makes it again from its snapshot, router included.
+- **Delete track** on a channel track deletes its graph (its track macro, or
+  its loose synth and effects, and the Piano Roll node feeding it) and takes
+  its Mixer Pro strip out (`scMixerPro::removeStrip`, the window's Delete: the
+  strips after it move up with their sources). Undo puts the strip back in
+  its place with its settings (`insertStrip`), then the nodes and cables.
+- **Duplicate track** on a channel track copies its graph and notes' node
+  (copy and paste with their cables, through the canvas clipboard) onto a new
+  strip with the old one's settings; the copy's bindings point at the new
+  nodes. Other tracks keep today's copy. Duplicate folder still makes plain
+  copies of channel tracks.
 - **Test:** `tests/channel_tracks_regression.py`, with a fake provider on
   the real core.
 - **After the first try (2026-12-19):**

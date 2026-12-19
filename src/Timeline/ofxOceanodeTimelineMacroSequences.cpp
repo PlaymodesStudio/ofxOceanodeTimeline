@@ -1739,6 +1739,43 @@ bool ofxOceanodeTimelineManager::stripOutsideTargets(ofxOceanodeTimelineSequence
 // Here, with the other code that walks the real patch: the regression
 // fixture compiles the model without it.
 
+namespace {
+// Each channel mixer's strip count now, for what an action added.
+std::map<ofxOceanodeNodeModel*, int> mixerStrips(const ofxOceanodeTimelineManager& manager) {
+    std::map<ofxOceanodeNodeModel*, int> counts;
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    if(provider == nullptr) return counts;
+    for(const auto& entry : manager.allTimelineSequences())
+        for(const auto& track : entry.second->tracks)
+            if(auto* node = manager.channelNode(track))
+                if(auto* mixer = provider->channelMixer(*node)) counts[mixer] = provider->stripCount(*mixer);
+    return counts;
+}
+
+// The strips each mixer has more than in `before`: added by an action, there
+// after it (undo takes them out again).
+std::vector<ofxOceanodeTimelineManager::StripOpRecord> appendedStripsOf(const std::map<ofxOceanodeNodeModel*, int>& before,
+                                                                       const std::map<ofxOceanodeNodeModel*, int>& after) {
+    std::vector<ofxOceanodeTimelineManager::StripOpRecord> ops;
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    if(provider == nullptr) return ops;
+    for(const auto& [mixer, now] : after) {
+        const auto was = before.find(mixer);
+        if(was == before.end() || mixer->getHostContainer() == nullptr) continue;
+        for(int index = was->second; index < now; ++index) {
+            ofxOceanodeTimelineManager::StripOpRecord op;
+            op.canvas = mixer->getHostContainer()->getCanvasID();
+            op.mixer = mixer->getParameterGroup().getEscapedName();
+            op.index = index;
+            op.present = true;
+            provider->stripState(*mixer, index, op.state);
+            ops.push_back(std::move(op));
+        }
+    }
+    return ops;
+}
+}
+
 void ofxOceanodeTimelineManager::requestChannel(const TimelineRef& ref, const std::string& model, const std::string& name,
                                                 const ofColor& color, double clipStart) {
     pendingChannels.push_back({normalizedRef(ref), model, name, color, clipStart});
@@ -1746,6 +1783,7 @@ void ofxOceanodeTimelineManager::requestChannel(const TimelineRef& ref, const st
 
 void ofxOceanodeTimelineManager::serviceChannelRequests() {
     serviceMacroControlEdits();
+    serviceTrackRequests();
     if(pendingChannels.empty() && pendingStripLooks.empty() && pendingEffectEdits.empty() &&
        pendingWaveChannels.empty() && pendingChannelWidth == 0) return;
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
@@ -1765,6 +1803,8 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
         auto* track = sequence == nullptr ? nullptr : getTrack(*sequence, trackId);
         if(provider == nullptr || canvas == nullptr || track == nullptr || !track->isWaveTrack || track->isChannelTrack()) continue;
         std::string error;
+        const uint64_t canvasBefore = canvasSerial();
+        const auto stripsBefore = mixerStrips(*this);
         auto* node = provider->createWaveChannel(*canvas, timeSourceId(ref) + "|" + trackId, track->name, track->color,
                                                  projectChannels, error);
         if(node == nullptr) {
@@ -1778,6 +1818,7 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
             track->channelSource = node->getParameterGroup().getEscapedName();
             track->channelCanvas = host->getCanvasID();
         }
+        linkChannelAction(*sequence, canvasBefore, appendedStripsOf(stripsBefore, mixerStrips(*this)));
     }
     auto edits = std::move(pendingEffectEdits);
     pendingEffectEdits.clear();
@@ -1789,6 +1830,9 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
         if(node == nullptr) { channelErrors.push_back("Its node is gone."); continue; }
         std::string error;
         bool done = false;
+        // One undo step with the timelines that play from its canvas.
+        const uint64_t canvasBefore = canvasSerial();
+        const ofxOceanodeContainer* editedHost = node->getHostContainer();
         if(edit.replace) {
             // The new node's parameter paths, for what pointed at the old one's.
             std::map<std::string, std::string> paths;
@@ -1848,6 +1892,7 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
             ofLogWarning("ofxOceanodeTimeline") << "Effect: " << error;
             channelErrors.push_back(error);
         }
+        linkChannelActionFor(editedHost, canvasBefore);
     }
     auto looks = std::move(pendingStripLooks);
     pendingStripLooks.clear();
@@ -1863,14 +1908,17 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
     for(auto& request : requests) {
         CreatedChannel result;
         result.ref = request.ref;
+        uint64_t canvasBefore = 0;
+        std::map<ofxOceanodeNodeModel*, int> stripsBefore;
         auto* sequence = timelineFor(request.ref);
         auto* canvas = canvasContainer(request.ref.canvas);
         if(provider == nullptr) {
             result.error = "No audio addon builds channels in this app.";
         } else if(sequence == nullptr || canvas == nullptr) {
             result.error = "The timeline is gone.";
-        } else if(auto* node = provider->createChannel(*canvas, request.model, request.name, request.color,
-                                                        projectChannels, result.error)) {
+        } else if(auto* node = (canvasBefore = canvasSerial(), stripsBefore = mixerStrips(*this),
+                                provider->createChannel(*canvas, request.model, request.name, request.color,
+                                                        projectChannels, result.error))) {
             ofxOceanodeTimelineInstrument instrument;
             if(!node->getTimelineInstrument(instrument)) {
                 result.error = "\"" + request.name + "\" was made, but takes no notes.";
@@ -1891,6 +1939,8 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
                 } else {
                     result.error = "\"" + request.name + "\" was made, but its track could not be.";
                 }
+                // Undo takes the patch away with the track.
+                linkChannelAction(*sequence, canvasBefore, appendedStripsOf(stripsBefore, mixerStrips(*this)));
             }
         } else if(result.error.empty()) {
             result.error = "\"" + request.name + "\" could not be made.";
@@ -2179,6 +2229,7 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
     };
     for(auto& edit : edits) {
         using Kind = MacroControlEdit::Kind;
+        const uint64_t canvasBefore = canvasSerial();
         if(edit.kind == Kind::Add || edit.kind == Kind::Save) {
             auto* sequence = timelineFor(edit.ref);
             const auto* track = sequence == nullptr ? nullptr : getTrack(*sequence, edit.trackId);
@@ -2198,7 +2249,9 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
             }
             // Its macro; a graph still loose in the Song gets one first.
             auto* macro = trackMacro(*track);
+            bool wrapped = false;
             if(macro == nullptr) {
+                wrapped = true;
                 std::string error;
                 macro = wrapTrackGraph(*track, error);
                 if(macro == nullptr) { fail(error); continue; }
@@ -2249,13 +2302,17 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
             }
             for(int n = 2; taken(name); ++n) name = parameter->getName() + " " + std::to_string(n);
 
-            graph->beginCanvasEdit();
+            // In a canvas edit of the macro; but in a macro the wrap just made,
+            // none: its content then belongs to the wrap's step (undoing the
+            // wrap deletes the macro and its history; redo makes it again as
+            // it was, router included).
+            if(!wrapped) graph->beginCanvasEdit();
             auto* routerNode = graph->createNodeFromName(routerModel);
             auto* router = routerNode == nullptr ? nullptr : dynamic_cast<abstractRouter*>(&routerNode->getNodeModel());
             auto* value = router == nullptr ? nullptr : routerValueOf(*router);
             if(value == nullptr) {
                 if(routerNode != nullptr) routerNode->deleteSelf();
-                graph->endCanvasEdit();
+                if(!wrapped) graph->endCanvasEdit();
                 fail("No \"" + routerModel + "\" in this app.");
                 continue;
             }
@@ -2276,12 +2333,13 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
             copyIntoRouter(*router, *parameter);
             const bool cabled = graph->createConnection(*value, *parameter) != nullptr;
             if(!cabled) routerNode->deleteSelf();
-            graph->endCanvasEdit();
+            if(!wrapped) graph->endCanvasEdit();
             auto* pin = cabled ? pinOf(*macro, router->getNameParam().get()) : nullptr;
             if(pin == nullptr) { fail("\"" + parameter->getName() + "\" could not be cabled to a macro control."); continue; }
             // Its automation moves to the control (from where it is now: inside
             // the macro, when the graph was just wrapped).
             retargetEditedPaths({{container->getTimelineParameterPath(*parameter), container->getTimelineParameterPath(*pin)}});
+            linkChannelAction(*sequence, canvasBefore);
             continue;
         }
 
@@ -2336,5 +2394,194 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
         inside->endCanvasEdit();
         for(auto& restore : keep) restore();
         retargetEditedPaths(back);
+        linkChannelActionFor(inside.get(), canvasBefore);
+    }
+}
+
+// ---- Combined undo of channel actions; Delete and Duplicate track ----
+
+uint64_t ofxOceanodeTimelineManager::canvasSerial() const {
+    return container == nullptr ? 0 : container->getCanvasHistorySerial();
+}
+
+ofxOceanodeNodeModel* ofxOceanodeTimelineManager::nodeAt(const std::string& canvas, const std::string& name) const {
+    auto* host = container == nullptr ? nullptr : container->getContainerForCanvasID(canvas);
+    if(host == nullptr) return nullptr;
+    const auto& nodes = host->getParameterGroupNodesMap();
+    const auto found = nodes.find(name);
+    return found == nodes.end() || found->second == nullptr ? nullptr : &found->second->getNodeModel();
+}
+
+void ofxOceanodeTimelineManager::linkChannelAction(ofxOceanodeTimelineSequence& sequence, uint64_t canvasBefore,
+                                                   const std::vector<SequenceSnapshot::StripOp>& strips) {
+    if(replayingTimelineEdit) return;
+    const uint64_t now = canvasSerial();
+    if(now <= canvasBefore && strips.empty()) return;
+    beginTimelineEdit(sequence);   // (closed and recorded by the editor, with the click)
+    auto& history = sequenceHistories[&sequence];
+    if(!history.pending) return;
+    auto& pending = *history.pending;
+    if(now > canvasBefore) {
+        if(pending.canvasTo == 0) pending.canvasFrom = canvasBefore;
+        pending.canvasTo = std::max(pending.canvasTo, now);
+    }
+    pending.stripOps.insert(pending.stripOps.end(), strips.begin(), strips.end());
+}
+
+void ofxOceanodeTimelineManager::linkChannelActionFor(const ofxOceanodeContainer* host, uint64_t canvasBefore) {
+    if(host == nullptr || canvasSerial() <= canvasBefore) return;
+    for(auto& [ref, sequence] : allTimelineSequences())
+        for(const auto& track : sequence->tracks)
+            if(auto* node = channelNode(track); node != nullptr && node->getHostContainer() == host) {
+                linkChannelAction(*sequence, canvasBefore);
+                break;
+            }
+}
+
+bool ofxOceanodeTimelineManager::stepLinkedPatch(const SequenceSnapshot& entry, bool undo) {
+    if(container == nullptr || (entry.canvasTo == 0 && entry.stripOps.empty())) return true;
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    // Its canvas edits must be the next ones to step, else the patch moved on.
+    const auto inRange = [&](uint64_t serial) { return serial > entry.canvasFrom && serial <= entry.canvasTo; };
+    if(entry.canvasTo > 0) {
+        const uint64_t next = undo ? container->nextCanvasUndoSerial() : container->nextCanvasRedoSerial();
+        if(!inRange(next)) {
+            ofLogNotice("ofxOceanodeTimeline") << "Undo: the patch changed since this step; only the timeline steps.";
+            return false;
+        }
+    }
+    auto strip = [&](const SequenceSnapshot::StripOp& op, bool insert) {
+        auto* mixer = provider == nullptr ? nullptr : nodeAt(op.canvas, op.mixer);
+        if(mixer == nullptr) return;
+        if(insert) provider->insertStrip(*mixer, op.index, op.state);
+        else provider->removeStrip(*mixer, op.index);
+    };
+    // A strip the canvas edits cable into is there before they step; one
+    // they leave unused goes after. Undo walks the action backwards.
+    const auto& ops = entry.stripOps;
+    if(undo) {
+        for(auto it = ops.rbegin(); it != ops.rend(); ++it) if(!it->present) strip(*it, true);
+    } else {
+        for(const auto& op : ops) if(op.present) strip(op, true);
+    }
+    if(entry.canvasTo > 0)
+        for(int guard = 0; guard < 64; ++guard) {
+            const uint64_t next = undo ? container->nextCanvasUndoSerial() : container->nextCanvasRedoSerial();
+            if(!inRange(next)) break;
+            if(!(undo ? container->undoCanvasEdit() : container->redoCanvasEdit())) break;
+        }
+    if(undo) {
+        for(auto it = ops.rbegin(); it != ops.rend(); ++it) if(it->present) strip(*it, false);
+    } else {
+        for(const auto& op : ops) if(!op.present) strip(op, false);
+    }
+    return true;
+}
+
+void ofxOceanodeTimelineManager::requestDeleteChannelTrack(const TimelineRef& ref, const std::string& trackId) {
+    pendingTrackRequests.push_back({normalizedRef(ref), trackId, false});
+}
+
+void ofxOceanodeTimelineManager::requestDuplicateChannelTrack(const TimelineRef& ref, const std::string& trackId) {
+    pendingTrackRequests.push_back({normalizedRef(ref), trackId, true});
+}
+
+void ofxOceanodeTimelineManager::serviceTrackRequests() {
+    if(pendingTrackRequests.empty() || container == nullptr) return;
+    auto requests = std::move(pendingTrackRequests);
+    pendingTrackRequests.clear();
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    for(const auto& request : requests) {
+        auto* sequence = timelineFor(request.ref);
+        auto* track = sequence == nullptr ? nullptr : getTrack(*sequence, request.trackId);
+        if(track == nullptr) continue;
+        auto* source = provider == nullptr ? nullptr : channelNode(*track);
+        auto* mixer = source == nullptr ? nullptr : provider->channelMixer(*source);
+        auto* mixerHost = mixer == nullptr ? nullptr : mixer->getHostContainer();
+        const uint64_t before = canvasSerial();
+        if(!request.duplicate) {
+            // Delete: its graph, then its strip, then the track.
+            std::vector<SequenceSnapshot::StripOp> strips;
+            std::string error;
+            if(source != nullptr && mixer != nullptr && mixerHost != nullptr) {
+                const int index = provider->channelStrip(*source);
+                SequenceSnapshot::StripOp op;
+                op.canvas = mixerHost->getCanvasID();
+                op.mixer = mixer->getParameterGroup().getEscapedName();
+                op.index = index;
+                op.present = false;
+                provider->stripState(*mixer, index, op.state);
+                if(provider->removeChannel(*source, error)) {
+                    if(index >= 0 && provider->removeStrip(*mixer, index)) strips.push_back(std::move(op));
+                } else channelErrors.push_back(error);
+            } else if(source != nullptr || track->isChannelTrack()) {
+                channelErrors.push_back("\"" + track->name + "\": its graph reaches no mixer, so only the track was deleted.");
+            }
+            beginTimelineEdit(*sequence);
+            removeTrack(*sequence, request.trackId);
+            linkChannelAction(*sequence, before, strips);
+            continue;
+        }
+        // Duplicate: the track first (its name), then its graph.
+        beginTimelineEdit(*sequence);
+        const std::string copyId = duplicateTrack(*sequence, request.trackId);
+        auto* copy = copyId.empty() ? nullptr : getTrack(*sequence, copyId);
+        if(copy == nullptr) continue;
+        if(source == nullptr || mixer == nullptr) {
+            channelErrors.push_back("\"" + copy->name + "\" plays the same nodes: its graph reaches no mixer to copy.");
+            continue;
+        }
+        const auto countsBefore = mixerStrips(*this);
+        std::vector<std::pair<ofxOceanodeNodeModel*, ofxOceanodeNodeModel*>> copies;
+        std::string error;
+        auto* fresh = provider->duplicateChannel(*source, copy->name, copy->color, copies, error);
+        copy = getTrack(*sequence, copyId);
+        if(fresh == nullptr || copy == nullptr) {
+            if(!error.empty()) channelErrors.push_back(error);
+            linkChannelAction(*sequence, before);
+            continue;
+        }
+        // The copy's paths: each copied node's (and inside a copied macro, its canvas's).
+        auto prefix = [](const std::string& canvas) {
+            return canvas.empty() || canvas == "Canvas" || canvas == "0" ? std::string() : canvas + "::";
+        };
+        std::vector<std::pair<std::string, std::string>> moves;   // old prefix -> new prefix
+        for(const auto& [old, made] : copies) {
+            auto* oldHost = old->getHostContainer();
+            auto* newHost = made->getHostContainer();
+            if(oldHost == nullptr || newHost == nullptr) continue;
+            moves.emplace_back(prefix(oldHost->getCanvasID()) + old->getParameterGroup().getEscapedName() + "/",
+                               prefix(newHost->getCanvasID()) + made->getParameterGroup().getEscapedName() + "/");
+            auto* oldMacro = dynamic_cast<ofxOceanodeNodeMacro*>(old);
+            auto* newMacro = dynamic_cast<ofxOceanodeNodeMacro*>(made);
+            if(oldMacro != nullptr && newMacro != nullptr && oldMacro->getContainer() && newMacro->getContainer()) {
+                const std::string from = oldMacro->getContainer()->getCanvasID(), to = newMacro->getContainer()->getCanvasID();
+                moves.emplace_back(from + "::", to + "::");
+                moves.emplace_back(from + " / ", to + " / ");
+            }
+        }
+        auto moved = [&](const std::string& path) {
+            for(const auto& [from, to] : moves)
+                if(path.compare(0, from.size(), from) == 0) return to + path.substr(from.size());
+            return path;
+        };
+        for(auto& binding : copy->bindings) binding.parameterPath = moved(binding.parameterPath);
+        for(auto& clip : copy->clips)
+            for(auto& lane : clip.lanes) {
+                std::decay_t<decltype(lane.targetProbability)> renamed;
+                for(const auto& [path, chance] : lane.targetProbability) renamed[moved(path)] = chance;
+                lane.targetProbability = std::move(renamed);
+            }
+        copy->channelSource = fresh->getParameterGroup().getEscapedName();
+        copy->channelCanvas = fresh->getHostContainer() != nullptr ? fresh->getHostContainer()->getCanvasID() : std::string();
+        invalidateEvaluationIndexes();
+        invalidateSchedule();
+        // A strip it added: taken out again by undo.
+        const auto strips = appendedStripsOf(countsBefore, mixerStrips(*this));
+        linkChannelAction(*sequence, before, strips);
+        CreatedChannel created;
+        created.ref = request.ref;
+        created.trackId = copyId;
+        createdChannels.push_back(std::move(created));
     }
 }

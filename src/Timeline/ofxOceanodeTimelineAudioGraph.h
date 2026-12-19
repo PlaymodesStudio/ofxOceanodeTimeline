@@ -19,6 +19,7 @@
 #pragma once
 
 #include "ofColor.h"
+#include "ofJson.h"
 #include <functional>
 #include <string>
 #include <vector>
@@ -121,6 +122,39 @@ public:
     virtual bool removeEffect(ofxOceanodeNodeModel& /*effect*/, std::string& error) {
         error = "This audio addon cannot remove effects.";
         return false;
+    }
+
+    // Mixer strips, by index in channelMixer's strips (Delete and Duplicate
+    // track, and their undo). The strip `source` plays into (-1: none).
+    virtual int channelStrip(ofxOceanodeNodeModel& /*source*/) { return -1; }
+    virtual int stripCount(ofxOceanodeNodeModel& /*mixer*/) { return 0; }
+    // A strip's settings (name, colour, fader, sends...), to put back later.
+    virtual bool stripState(ofxOceanodeNodeModel& /*mixer*/, int /*index*/, ofJson& /*state*/) { return false; }
+    virtual bool setStripState(ofxOceanodeNodeModel& /*mixer*/, int /*index*/, const ofJson& /*state*/) { return false; }
+    // Strip `index` taken out (the ones after it move up, with their
+    // sources), or a new one put in at `index` with `state` (the ones from
+    // there move down). Outside any canvas edit: the timeline's undo puts
+    // them back around the canvas edits it steps.
+    virtual bool removeStrip(ofxOceanodeNodeModel& /*mixer*/, int /*index*/) { return false; }
+    virtual bool insertStrip(ofxOceanodeNodeModel& /*mixer*/, int /*index*/, const ofJson& /*state*/) { return false; }
+    // Delete track: `source`'s graph (its track macro, or its loose synth
+    // and effects) and the notes' node feeding it, deleted in one canvas edit
+    // of the mixer's canvas. Its strip stays (removeStrip). False with `error`.
+    virtual bool removeChannel(ofxOceanodeNodeModel& /*source*/, std::string& error) {
+        error = "This audio addon cannot delete a track's graph.";
+        return false;
+    }
+    // Duplicate track: `source`'s graph and notes' node copied (with the
+    // cables between them) into a new strip named `name`, of `color`, with
+    // the old strip's settings. `copies` is told each copied node of the
+    // mixer's canvas, old then new. The copy's sound source, or nullptr with
+    // `error`.
+    virtual ofxOceanodeNodeModel* duplicateChannel(ofxOceanodeNodeModel& /*source*/, const std::string& /*name*/,
+                                                   const ofColor& /*color*/,
+                                                   std::vector<std::pair<ofxOceanodeNodeModel*, ofxOceanodeNodeModel*>>& /*copies*/,
+                                                   std::string& error) {
+        error = "This audio addon cannot copy a track's graph.";
+        return nullptr;
     }
 };
 

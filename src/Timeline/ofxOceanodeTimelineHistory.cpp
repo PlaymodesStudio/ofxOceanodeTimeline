@@ -351,7 +351,8 @@ bool ofxOceanodeTimelineManager::endTimelineEdit(const ofxOceanodeTimelineSequen
     auto before = std::move(*history.pending);
     history.pending.reset();
     auto after = captureSequence(sequence);
-    if(before.data == after.data) return false;
+    // (A channel action that changed only the patch is still a step.)
+    if(before.data == after.data && before.canvasTo == 0 && before.stripOps.empty()) return false;
     after.gesture = before.gesture;
     history.redo.clear();
     history.undo.emplace_back(std::move(before), std::move(after));
@@ -385,6 +386,9 @@ bool ofxOceanodeTimelineManager::undoTimelineEdit(ofxOceanodeTimelineSequence& s
     if(sequenceContentToJson(sequence) != history.undo.back().second.data) { history.undo.clear(); history.redo.clear(); return false; }
     replayingTimelineEdit = true;
     restoreSequence(sequence, history.undo.back().first);
+    // Then its patch part (a channel action's canvas edits and strips), which
+    // may move this timeline's paths back as nodes leave a macro.
+    stepLinkedPatch(history.undo.back().first, true);
     replayingTimelineEdit = false;
     history.redo.push_back(std::move(history.undo.back()));
     history.undo.pop_back();
@@ -395,6 +399,11 @@ bool ofxOceanodeTimelineManager::redoTimelineEdit(ofxOceanodeTimelineSequence& s
     endTimelineEdit(sequence);
     auto& history = sequenceHistories[&sequence];
     if(history.redo.empty()) return false;
+    // Its patch part first: the paths the step was recorded with may be
+    // the ones its canvas edits make (nodes moved into a macro).
+    replayingTimelineEdit = true;
+    stepLinkedPatch(history.redo.back().first, false);
+    replayingTimelineEdit = false;
     if(sequenceContentToJson(sequence) != history.redo.back().first.data) { history.undo.clear(); history.redo.clear(); return false; }
     replayingTimelineEdit = true;
     restoreSequence(sequence, history.redo.back().second);
