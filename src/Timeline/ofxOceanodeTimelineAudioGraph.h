@@ -137,6 +137,39 @@ public:
     // them back around the canvas edits it steps.
     virtual bool removeStrip(ofxOceanodeNodeModel& /*mixer*/, int /*index*/) { return false; }
     virtual bool insertStrip(ofxOceanodeNodeModel& /*mixer*/, int /*index*/, const ofJson& /*state*/) { return false; }
+    // ---- The mixer's structure: returns, groups, the master ----
+    // kind: 0 a track strip, 1 a bus (a group), 2 an aux return, 3 the master.
+    // The Song's mixer on `canvas` (made, with the Song, when `make`,
+    // `channels` wide); nullptr when none. During the root update.
+    virtual ofxOceanodeNodeModel* songMixer(ofxOceanodeContainer& /*canvas*/, bool /*make*/, int /*channels*/) { return nullptr; }
+    // A new bus or return at the end, named and coloured (a return: a shared
+    // reverb, its reverb on and fully wet). Its index; -1 when it can't.
+    virtual int addMixerStrip(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, const std::string& /*name*/,
+                              const ofColor& /*color*/) { return -1; }
+    virtual int mixerStripCount(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/) { return 0; }
+    // The last bus or return out (undo), or back with its settings (redo).
+    virtual bool removeLastMixerStrip(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/) { return false; }
+    virtual bool appendMixerStrip(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, const ofJson& /*state*/) { return false; }
+    virtual bool mixerStripState(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, ofJson& /*state*/) { return false; }
+    // Where track strip `strip` plays: 0 the master, k bus k (1-based).
+    virtual int stripOutput(ofxOceanodeNodeModel& /*mixer*/, int /*strip*/) { return 0; }
+    virtual bool setStripOutput(ofxOceanodeNodeModel& /*mixer*/, int /*strip*/, int /*output*/) { return false; }
+    // A strip's control by name ("Level", "Pan", "Mute", "Solo", "Send N",
+    // "Reverb", "Reverb Mix", "Decay", "Size", "Predelay"; the master's
+    // "Level"): its value and range, set it, and the parameter that automates
+    // it (made on demand: use it at once, never keep it).
+    struct StripControl { float value = 0.0f, minimum = 0.0f, maximum = 1.0f, reset = 0.0f; bool toggle = false; };
+    virtual bool stripControl(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, const std::string& /*control*/,
+                              StripControl& /*out*/) { return false; }
+    virtual bool setStripControl(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, const std::string& /*control*/,
+                                 float /*value*/) { return false; }
+    virtual ofxOceanodeAbstractParameter* stripControlParameter(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/,
+                                                                const std::string& /*control*/) { return nullptr; }
+    virtual bool setMixerStripLook(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, const std::string& /*name*/,
+                                   const ofColor& /*color*/) { return false; }
+    // Its level, as channelLevel (negative: none).
+    virtual float mixerStripLevel(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/) { return -1.0f; }
+
     // Delete track: `source`'s graph (its track macro, or its loose synth
     // and effects) and the notes' node feeding it, deleted in one canvas edit
     // of the mixer's canvas. Its strip stays (removeStrip). False with `error`.

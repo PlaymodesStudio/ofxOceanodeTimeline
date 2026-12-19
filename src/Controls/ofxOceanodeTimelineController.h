@@ -1104,6 +1104,8 @@ private:
     // The Track graph's Macro pad: a control's new name, the name to save the
     // track's macro as (and whether to replace one there), and a request to
     // open that prompt.
+    // The Track graph of a mixer track (a return, a group, the master): its strip's controls.
+    void drawMixerTrackPanel(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineTrack& track, float height);
     char macroControlName[64] = "";
     char trackMacroName[64] = "";
     bool trackMacroOverwrite = false;

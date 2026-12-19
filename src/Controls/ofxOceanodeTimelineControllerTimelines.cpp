@@ -787,6 +787,18 @@ void ofxOceanodeTimelineController::drawAddTrackMenu(ofxOceanodeTimelineManager&
     // An instrument made for this track, with its mixer strip (channel tracks;
     // only when an audio addon builds them).
     drawInstrumentMenu(timeline, playheadBeat);
+    if(ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
+        // The Song mixer's other strips, as tracks.
+        if(ImGui::MenuItem("Return (shared reverb)")) timeline.requestMixerTrack(scopeRef(), "return");
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("An aux return on the Song's Mixer Pro, its reverb on: every channel track\n"
+                              "sends to it from the mixer pad of its track graph (Send knobs).");
+        bool hasMaster = false;
+        for(const auto& track : scope(timeline).tracks) if(track.mixerRole == "master") hasMaster = true;
+        if(ImGui::MenuItem("Master", nullptr, false, !hasMaster)) timeline.requestMixerTrack(scopeRef(), "master");
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(hasMaster ? "This timeline has its Master track." : "The Song's master strip as a track: its meter and level (automatable).");
+    }
     // A Wave Track is made together with its first audio clip: the file is
     // chosen first (after the track loop), so cancelling leaves no empty track.
     if(ImGui::MenuItem("Wave track...")) {
@@ -1586,6 +1598,94 @@ std::string padValueText(float value, float range, bool integer) {
 }
 }
 
+namespace {
+// A mixer strip's controls as knobs (and switches), side by side in a pad of
+// two rows: through the provider, each automatable from its right-click menu.
+void drawStripControls(ofxOceanodeTimelineAudioGraphProvider& provider, ofxOceanodeAutomationExtension* extension,
+                       ofxOceanodeNodeModel& mixer, int kind, int index,
+                       const std::vector<std::pair<std::string, std::string>>& controls, ImU32 accent,
+                       float columnWidth, float rowHeight, float scale) {
+    const ImVec2 base(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + 2.0f * scale);
+    int shown = 0;
+    for(const auto& [control, label] : controls) {
+        ofxOceanodeTimelineAudioGraphProvider::StripControl now;
+        if(!provider.stripControl(mixer, kind, index, control, now)) continue;
+        ImGui::SetCursorScreenPos(ImVec2(base.x + static_cast<float>(shown / 2) * columnWidth,
+                                         base.y + static_cast<float>(shown % 2) * rowHeight));
+        ++shown;
+        ImGui::PushID(control.c_str());
+        if(now.toggle) {
+            const bool on = now.value >= 0.5f;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImGui::PushStyleColor(ImGuiCol_Button, on ? ImGui::ColorConvertU32ToFloat4(accent) : ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+            if(ImGui::Button(on ? "On##b" : "Off##b", ImVec2(columnWidth - 6.0f * scale, 0.0f)))
+                provider.setStripControl(mixer, kind, index, control, on ? 0.0f : 1.0f);
+            ImGui::PopStyleColor();
+            ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + 2.0f * scale));
+            ImGui::TextDisabled("%s", label.c_str());
+        } else {
+            float value = now.value;
+            char text[32];
+            std::snprintf(text, sizeof(text), std::abs(now.maximum - now.minimum) >= 10.0f ? "%.1f" : "%.2f", value);
+            if(ofxOceanodeTimelineKnob::knob("##knob", value, now.minimum, now.maximum, now.reset, label.c_str(), text,
+                                             false, false, false, accent))
+                provider.setStripControl(mixer, kind, index, control, value);
+        }
+        if(ImGui::BeginPopupContextItem("##stripControlMenu")) {
+            // (Made on demand, used at once: the mixer keeps it while a track binds it.)
+            if(auto* parameter = provider.stripControlParameter(mixer, kind, index, control); parameter != nullptr && extension != nullptr)
+                extension->drawParameterMenu(*parameter);
+            else ImGui::TextDisabled("Not automatable.");
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+    if(shown == 0) ImGui::TextDisabled("Its strip is gone.");
+}
+}
+
+void ofxOceanodeTimelineController::drawMixerTrackPanel(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineTrack& track,
+                                                        float height) {
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    auto* mixer = timeline.mixerOf(track);
+    if(provider == nullptr || mixer == nullptr) return;
+    const int kind = ofxOceanodeTimelineManager::mixerKind(track);
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float scale = ImGui::GetFontSize() / 13.0f;
+    ImGui::BeginChild("##instrumentPanel", ImVec2(width, height), false, ImGuiWindowFlags_NoScrollbar);
+    {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + width, at.y + ImGui::GetFrameHeight() + 2.0f), IM_COL32(28, 28, 32, 255));
+        ImGui::SetCursorScreenPos(ImVec2(at.x + 4.0f, at.y + 1.0f));
+        if(ImGui::ArrowButton("##foldInstrumentPanel", channelPanelOpen ? ImGuiDir_Down : ImGuiDir_Right)) channelPanelOpen = !channelPanelOpen;
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        const char* what = kind == 1 ? "Group bus" : kind == 2 ? "Return" : "Master";
+        ImGui::TextUnformatted((std::string(what) + ": " + track.name).c_str());
+        if(!channelPanelOpen) { ImGui::EndChild(); return; }
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + 4.0f));
+    }
+    const ImU32 accent = ImGui::ColorConvertFloat4ToU32(ImVec4(track.color.r / 255.0f, track.color.g / 255.0f, track.color.b / 255.0f, 1.0f));
+    const float columnWidth = ofxOceanodeTimelineKnob::kWidth * scale, rowHeight = ofxOceanodeTimelineKnob::kHeight * scale;
+    const float padHeight = ImGui::GetFrameHeight() + 4.0f * scale + 2.0f * rowHeight + 12.0f * scale;
+    std::vector<std::pair<std::string, std::string>> controls;
+    if(kind == 3) controls = {{"Level", "Level"}};
+    else if(kind == 1) controls = {{"Level", "Level"}, {"Pan", "Pan"}};
+    else controls = {{"Level", "Level"}, {"Pan", "Pan"}, {"Reverb", "Reverb"}, {"Reverb Mix", "Mix"},
+                     {"Decay", "Decay"}, {"Size", "Size"}, {"Predelay", "Predelay"}};
+    const int columns = static_cast<int>((controls.size() + 1) / 2);
+    ImGui::BeginChild("##pad", ImVec2(std::max(150.0f * scale, columns * columnWidth + 14.0f * scale), padHeight), true,
+                      ImGuiWindowFlags_NoScrollbar);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(kind == 1 ? "Bus" : kind == 2 ? "Return" : "Master");
+    ImGui::SameLine();
+    if(ImGui::SmallButton("Open mixer")) mixer->showNodeWindow();
+    drawStripControls(*provider, container != nullptr ? container->getAutomationExtension() : nullptr, *mixer, kind,
+                      track.mixerIndex, controls, accent, columnWidth, rowHeight, scale);
+    ImGui::EndChild();
+    ImGui::EndChild();
+}
+
 void ofxOceanodeTimelineController::drawReplaceMenu(ofxOceanodeTimelineManager& timeline, ofxOceanodeNodeModel& node, bool effect) {
     auto* host = node.getHostContainer();
     if(host == nullptr || ofxOceanodeTimelineAudioGraph::provider() == nullptr) return;
@@ -1613,6 +1713,10 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
     if(container == nullptr || channelPanelTrack.empty()) return;
     auto& sequence = scope(timeline);
     const ofxOceanodeTimelineTrack* track = timeline.getTrack(sequence, channelPanelTrack);
+    if(track != nullptr && track->isMixerTrack()) {
+        drawMixerTrackPanel(timeline, *track, height);
+        return;
+    }
     ofxOceanodeNodeModel* source = track != nullptr ? trackInstrumentNode(timeline, *track) : nullptr;
     if(source == nullptr) return;
     const float width = ImGui::GetContentRegionAvail().x;
@@ -2017,11 +2121,23 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
     if(mixer != nullptr) {
         ImGui::SetCursorPosY(top);
         ImGui::PushID(mixer);
-        ImGui::BeginChild("##mixerPad", ImVec2(120.0f * scale, padHeight), true, ImGuiWindowFlags_NoScrollbar);
+        // Its strip: level, pan and a send to each return (the return tracks' names).
+        const int strip = provider != nullptr ? provider->channelStrip(*source) : -1;
+        std::vector<std::pair<std::string, std::string>> stripControls = {{"Level", "Level"}, {"Pan", "Pan"}};
+        if(strip >= 0)
+            for(const auto& [index, name] : timeline.returnsFor(*track))
+                stripControls.emplace_back("Send " + std::to_string(index + 1), "> " + name);
+        const int stripColumns = static_cast<int>((stripControls.size() + 1) / 2);
+        ImGui::BeginChild("##mixerPad", ImVec2(std::max(120.0f * scale, stripColumns * columnWidth + 14.0f * scale), padHeight), true,
+                          ImGuiWindowFlags_NoScrollbar);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Mixer");
-        ImGui::TextDisabled("Its strip: fader,\npan, sends, EQ...");
-        if(ImGui::Button("Open mixer", ImVec2(-1.0f, 0.0f))) mixer->showNodeWindow();
+        ImGui::SameLine();
+        if(ImGui::SmallButton("Open")) mixer->showNodeWindow();
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its strip in the Mixer Pro window: EQ, inserts, sidechain...");
+        if(strip >= 0 && provider != nullptr)
+            drawStripControls(*provider, extension, *mixer, 0, strip, stripControls, accent, columnWidth, rowHeight, scale);
+        else ImGui::TextDisabled("Its sound reaches\nno strip.");
         ImGui::EndChild();
         ImGui::PopID();
     }

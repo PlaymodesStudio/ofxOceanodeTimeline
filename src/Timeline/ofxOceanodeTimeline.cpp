@@ -1320,6 +1320,10 @@ std::string ofxOceanodeTimelineManager::insertTrackCopy(ofxOceanodeTimelineSeque
     // split) plays the same node as an ordinary instrument track.
     duplicate.channelSource.clear();
     duplicate.channelCanvas.clear();
+    duplicate.mixerRole.clear();
+    duplicate.mixerIndex = -1;
+    duplicate.mixerCanvas.clear();
+    duplicate.mixerNode.clear();
     std::map<std::string, std::string> bindings;
     for(auto& binding : duplicate.bindings) {
         const auto old = binding.id;

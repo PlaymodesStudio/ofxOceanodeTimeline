@@ -1008,7 +1008,26 @@ public:
     void serviceLiveInput();
     // A mixer strip a channel action added (present: there after it) or
     // took out, with its settings: kept with the action's undo step.
-    struct StripOpRecord { std::string canvas, mixer; int index = -1; ofJson state; bool present = true; };
+    // kind: 0 a track strip (by index), 1 a bus, 2 a return (the last one).
+    struct StripOpRecord { std::string canvas, mixer; int index = -1; ofJson state; bool present = true; int kind = 0; };
+    // ---- Mixer tracks: returns, groups, the master (phase 3) ----
+    // "+ Track > Return": a new aux return on the Song's mixer (a shared
+    // reverb: its reverb on, fully wet) and a track that shows it; channel
+    // tracks send to it from their mixer pad. "+ Track > Master": a track for
+    // the master strip (one per timeline). At the next update; one undo step.
+    void requestMixerTrack(const TimelineRef& ref, const std::string& role);
+    // A folder becomes a group (a new bus its channel tracks play into) or
+    // stops being one (they play into the master again).
+    void requestGroupFolder(const TimelineRef& ref, const std::string& folderId, bool group);
+    // The mixer a mixer track shows (nullptr when gone), and what it is
+    // there: 1 a bus, 2 a return, 3 the master (-1: not a mixer track).
+    ofxOceanodeNodeModel* mixerOf(const ofxOceanodeTimelineTrack& track) const;
+    static int mixerKind(const ofxOceanodeTimelineTrack& track) {
+        return track.mixerRole == "group" ? 1 : track.mixerRole == "return" ? 2 : track.mixerRole == "master" ? 3 : -1;
+    }
+    // The return tracks of the mixer a channel track plays into: their names
+    // by return index, for its sends.
+    std::vector<std::pair<int, std::string>> returnsFor(const ofxOceanodeTimelineTrack& track) const;
     void requestDuplicateChannelTrack(const TimelineRef& ref, const std::string& trackId);
     // Why the last ones failed, for the editor to show.
     bool consumeChannelError(std::string& error) {
@@ -2210,6 +2229,14 @@ private:
     ofxOceanodeNodeModel* nodeAt(const std::string& canvas, const std::string& name) const;
     struct TrackRequest { TimelineRef ref; std::string trackId; bool duplicate = false; };
     std::vector<TrackRequest> pendingTrackRequests;
+    struct MixerTrackRequest { TimelineRef ref; std::string role, folderId; bool group = true; };
+    std::vector<MixerTrackRequest> pendingMixerTracks;
+    void serviceMixerTracks();
+    // Channel tracks' outputs follow their group folders; mixer tracks' names,
+    // colours, mute and solo reach their strips. A few times a second.
+    void syncMixerTracks();
+    uint64_t mixerSyncFrame = 0;   // updates until the next sync
+    std::map<std::string, std::string> mixerLooksSent;   // what each strip was last given
     void serviceTrackRequests();
     std::deque<std::string> channelErrors;
     mutable std::string failedLoadPath; // timeline.json that could not be read

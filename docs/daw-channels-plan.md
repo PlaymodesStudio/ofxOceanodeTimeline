@@ -381,6 +381,35 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     loop takes yet.
   - Test: `tests/live_input_regression.py`.
 
+- **Mixer tracks (phase 3, 2026-12-19).** The Song's Mixer Pro strips
+  beyond the channels, as tracks (`mixerRole` on a track: "return",
+  "group", "master", with the mixer's canvas and node and the strip's index;
+  saved only when set, copies are plain):
+  - **Return** ("+ Track > Return (shared reverb)"): a Mixer Pro aux return
+    (4 at most), its reverb insert on and fully wet. Every channel track's
+    mixer pad in the Track graph has a send knob to each return, named after
+    the return's track. The return track's own pad: level, pan, reverb on,
+    mix, decay, size, predelay.
+  - **Group** (a folder's menu, "Group (its own mixer bus)"): a Mixer Pro bus
+    named after the folder; the channel tracks inside it (at any depth, the
+    nearest group wins) play into it, into the master again when they leave
+    or it stops being a group. Its pad: level and pan.
+  - **Master** ("+ Track > Master", one per timeline): the master strip's
+    meter and level.
+  - Mixer tracks have a meter on their header; their name, colour, mute and
+    solo reach their strip. Every strip control on a pad is automatable from
+    its right-click menu (the Mixer Pro's timeline handle for it).
+  - Channel tracks' mixer pads now show level, pan and the sends (no longer
+    a note pointing at the window; "Open" still opens it).
+  - Undo: making a return or a group, ungrouping and deleting a return track
+    are one step with the strip they add or take out (`StripOpRecord::kind`).
+    Only the last bus or return can go (sends and outputs point at them by
+    place); deleting another return track leaves its return in the mixer.
+  - Track graph strips aren't automated by default; the Mixer Pro still
+    owns the strips and its window shows everything else (EQ, inserts,
+    sidechain).
+  - Test: `tests/mixer_tracks_regression.py`.
+
 ### Phase 2: a track behaves like a Reaper track (medium)
 
 - **Device panel** (below the timeline, Ableton/Bitwig style): the selected

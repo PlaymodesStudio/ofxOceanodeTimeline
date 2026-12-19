@@ -1542,6 +1542,15 @@ struct ofxOceanodeTimelineTrack {
     std::string channelSource;
     std::string channelCanvas;
     bool isChannelTrack() const { return !channelSource.empty(); }
+    // A strip of the Song's mixer shown as a track (docs/daw-channels-plan.md,
+    // phase 3): "return" (an aux return: a shared reverb), "group" (on a
+    // folder: its channel tracks play into a bus) or "master". mixerIndex:
+    // the return's or bus's index. The mixer by its canvas and node name.
+    // Saved only when set; copies are plain tracks (or folders).
+    std::string mixerRole;
+    int mixerIndex = -1;
+    std::string mixerCanvas, mixerNode;
+    bool isMixerTrack() const { return !mixerRole.empty(); }
 };
 // Two neighbouring clips of a Macro Morphing Track that overlap: the
 // transition from the earlier one into the later one, over these beats.

@@ -2915,7 +2915,8 @@ void ofxOceanodeTimelineController::draw() {
     channelPanelTrack.clear();
     if(selectedTracks.size() == 1)
         if(const auto* selected = timeline.getTrack(scope(timeline), *selectedTracks.begin()))
-            if((selected->isChannelTrack() || !selected->noteGroups.empty()) && trackInstrumentNode(timeline, *selected) != nullptr)
+            if(((selected->isChannelTrack() || !selected->noteGroups.empty()) && trackInstrumentNode(timeline, *selected) != nullptr) ||
+               (selected->isMixerTrack() && timeline.mixerOf(*selected) != nullptr))
                 channelPanelTrack = selected->id;
     // The keyboard plays the selected instrument track (while none is armed):
     // the one in the window last focused.
@@ -5102,6 +5103,14 @@ void ofxOceanodeTimelineController::draw() {
                     pendingTrackName[sizeof(pendingTrackName) - 1] = '\0';
                     requestRenamePopup = true;
                 }
+                if(ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
+                    const bool group = track.mixerRole == "group";
+                    if(ImGui::MenuItem("Group (its own mixer bus)", nullptr, group))
+                        timeline.requestGroupFolder(scopeRef(), track.id, !group);
+                    if(ImGui::IsItemHovered())
+                        ImGui::SetTooltip(group ? "Its channel tracks play into a bus of the Song's Mixer Pro (named after the folder).\nClick to send them to the master again."
+                                                : "Its channel tracks play into a new bus of the Song's Mixer Pro (a submaster):\none fader, mute and effects for all of them.");
+                }
                 contextMenuSection("Arrange");
                 drawTrackArrangeMenu(timeline, track);
                 if(ImGui::MenuItem("Duplicate folder")) duplicateTrackId = track.id;
@@ -5522,6 +5531,24 @@ void ofxOceanodeTimelineController::draw() {
             const bool soloed = track.solo; // (a Toggle lane driving it is the engine's playback state)
             if(playbackToggle("trackSolo" + track.id, "S", soloed, "Solo track (multiple solos allowed)"))
                 timeline.setTrackSolo(scope(timeline), track.id, !soloed);
+        }
+        // A mixer track's meter (a return, a group's bus, the master).
+        float mixerLevel = -1.0f;
+        if(track.isMixerTrack())
+            if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
+                if(auto* mixer = timeline.mixerOf(track))
+                    mixerLevel = provider->mixerStripLevel(*mixer, ofxOceanodeTimelineManager::mixerKind(track), track.mixerIndex);
+        if(mixerLevel >= 0.0f) {
+            const float meterWidth = 5.0f, height = ImGui::GetFrameHeight();
+            const ImVec2 a(pad.muteX - meterWidth - 5.0f, pad.y), b(a.x + meterWidth, a.y + height);
+            dl->AddRectFilled(a, b, IM_COL32(16, 16, 18, 255), 1.0f);
+            const float db = mixerLevel > 1e-6f ? 20.0f * std::log10(mixerLevel) : -120.0f;
+            const float t = ofClamp((db + 60.0f) / 66.0f, 0.0f, 1.0f);
+            if(t > 0.0f)
+                dl->AddRectFilled(ImVec2(a.x, b.y - (b.y - a.y) * t), b,
+                                  db > 0.0f ? IM_COL32(235, 70, 60, 255) : db > -6.0f ? IM_COL32(230, 200, 70, 255) : IM_COL32(90, 200, 110, 255), 1.0f);
+            if(ImGui::IsMouseHoveringRect(a, b))
+                ImGui::SetTooltip(db > -120.0f ? "Level: %.1f dB" : "Level: silent", db);
         }
         // An instrument track's meter, left of M: the level of the mixer
         // strip its audio reaches (none when it reaches no mixer).
@@ -8622,7 +8649,8 @@ void ofxOceanodeTimelineController::draw() {
         forgetTrackInEditor(trackDeletionId);
         // A channel track takes its graph and its strip with it (at the update).
         const auto* deleted = timeline.getTrack(scope(timeline), trackDeletionId);
-        if(deleted != nullptr && deleted->isChannelTrack() && ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
+        if(deleted != nullptr && (deleted->isChannelTrack() || deleted->isMixerTrack()) &&
+           ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
             if(channelPanelTrack == trackDeletionId) channelPanelTrack.clear();
             timeline.requestDeleteChannelTrack(scopeRef(), trackDeletionId);
         } else timeline.removeTrack(scope(timeline), trackDeletionId);

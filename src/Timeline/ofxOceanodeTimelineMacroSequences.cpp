@@ -1785,6 +1785,8 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
     serviceLiveInput();
     serviceMacroControlEdits();
     serviceTrackRequests();
+    serviceMixerTracks();
+    syncMixerTracks();
     if(pendingChannels.empty() && pendingStripLooks.empty() && pendingEffectEdits.empty() &&
        pendingWaveChannels.empty() && pendingChannelWidth == 0) return;
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
@@ -2484,6 +2486,12 @@ bool ofxOceanodeTimelineManager::stepLinkedPatch(const SequenceSnapshot& entry, 
     auto strip = [&](const SequenceSnapshot::StripOp& op, bool insert) {
         auto* mixer = provider == nullptr ? nullptr : nodeAt(op.canvas, op.mixer);
         if(mixer == nullptr) return;
+        // (A bus or a return: always the last one.)
+        if(op.kind != 0) {
+            if(insert) provider->appendMixerStrip(*mixer, op.kind, op.state);
+            else provider->removeLastMixerStrip(*mixer, op.kind);
+            return;
+        }
         if(insert) provider->insertStrip(*mixer, op.index, op.state);
         else provider->removeStrip(*mixer, op.index);
     };
@@ -2530,6 +2538,29 @@ void ofxOceanodeTimelineManager::serviceTrackRequests() {
         auto* mixer = source == nullptr ? nullptr : provider->channelMixer(*source);
         auto* mixerHost = mixer == nullptr ? nullptr : mixer->getHostContainer();
         const uint64_t before = canvasSerial();
+        if(!request.duplicate && track->isMixerTrack()) {
+            // A return track: its return goes too when it is the last one
+            // (the strips' sends point at returns by place).
+            std::vector<SequenceSnapshot::StripOp> strips;
+            auto* shown = provider == nullptr ? nullptr : mixerOf(*track);
+            const int kind = mixerKind(*track);
+            if(shown != nullptr && kind == 2) {
+                if(track->mixerIndex == provider->mixerStripCount(*shown, 2) - 1) {
+                    SequenceSnapshot::StripOp op;
+                    op.canvas = track->mixerCanvas;
+                    op.mixer = track->mixerNode;
+                    op.kind = 2;
+                    op.index = track->mixerIndex;
+                    op.present = false;
+                    provider->mixerStripState(*shown, 2, track->mixerIndex, op.state);
+                    if(provider->removeLastMixerStrip(*shown, 2)) strips.push_back(std::move(op));
+                } else channelErrors.push_back("\"" + track->name + "\": its return stays in the mixer (only the last return can go).");
+            }
+            beginTimelineEdit(*sequence);
+            removeTrack(*sequence, request.trackId);
+            linkChannelAction(*sequence, before, strips);
+            continue;
+        }
         if(!request.duplicate) {
             // Delete: its graph, then its strip, then the track.
             std::vector<SequenceSnapshot::StripOp> strips;
@@ -2920,6 +2951,184 @@ void ofxOceanodeTimelineManager::serviceLiveInput() {
                 else liveNoteOff(found->second, note.pitch);
             }
             liveHeld.erase(held);
+        }
+    }
+}
+
+// ---- Mixer tracks: returns, groups, the master ----
+
+ofxOceanodeNodeModel* ofxOceanodeTimelineManager::mixerOf(const ofxOceanodeTimelineTrack& track) const {
+    if(!track.isMixerTrack()) return nullptr;
+    return nodeAt(track.mixerCanvas, track.mixerNode);
+}
+
+std::vector<std::pair<int, std::string>> ofxOceanodeTimelineManager::returnsFor(const ofxOceanodeTimelineTrack& track) const {
+    std::vector<std::pair<int, std::string>> returns;
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    auto* source = provider == nullptr ? nullptr : channelNode(track);
+    auto* mixer = source == nullptr ? nullptr : provider->channelMixer(*source);
+    if(mixer == nullptr) return returns;
+    const int count = provider->mixerStripCount(*mixer, 2);
+    for(int index = 0; index < count; ++index) {
+        std::string name = "Aux " + std::to_string(index + 1);
+        for(const auto& entry : allTimelineSequences())
+            for(const auto& other : entry.second->tracks)
+                if(other.mixerRole == "return" && other.mixerIndex == index && mixerOf(other) == mixer) name = other.name;
+        returns.emplace_back(index, name);
+    }
+    return returns;
+}
+
+void ofxOceanodeTimelineManager::requestMixerTrack(const TimelineRef& ref, const std::string& role) {
+    pendingMixerTracks.push_back({normalizedRef(ref), role, std::string(), true});
+}
+
+void ofxOceanodeTimelineManager::requestGroupFolder(const TimelineRef& ref, const std::string& folderId, bool group) {
+    pendingMixerTracks.push_back({normalizedRef(ref), "group", folderId, group});
+}
+
+void ofxOceanodeTimelineManager::serviceMixerTracks() {
+    if(pendingMixerTracks.empty()) return;
+    auto requests = std::move(pendingMixerTracks);
+    pendingMixerTracks.clear();
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    for(const auto& request : requests) {
+        auto* sequence = timelineFor(request.ref);
+        auto* canvas = canvasContainer(request.ref.canvas);
+        if(provider == nullptr || sequence == nullptr || canvas == nullptr) continue;
+        const uint64_t before = canvasSerial();
+        auto* mixer = provider->songMixer(*canvas, true, projectChannels);
+        auto* host = mixer == nullptr ? nullptr : mixer->getHostContainer();
+        if(mixer == nullptr || host == nullptr) { channelErrors.push_back("The Song's mixer could not be made."); continue; }
+        auto point = [&](ofxOceanodeTimelineTrack& track, const std::string& role, int index) {
+            track.mixerRole = role;
+            track.mixerIndex = index;
+            track.mixerCanvas = host->getCanvasID();
+            track.mixerNode = mixer->getParameterGroup().getEscapedName();
+        };
+        std::vector<SequenceSnapshot::StripOp> strips;
+        auto added = [&](int kind, int index) {
+            SequenceSnapshot::StripOp op;
+            op.canvas = host->getCanvasID();
+            op.mixer = mixer->getParameterGroup().getEscapedName();
+            op.kind = kind;
+            op.index = index;
+            op.present = true;
+            provider->mixerStripState(*mixer, kind, index, op.state);
+            strips.push_back(std::move(op));
+        };
+        if(!request.folderId.empty()) {
+            auto* folder = getTrack(*sequence, request.folderId);
+            if(folder == nullptr || !folder->isFolder) continue;
+            beginTimelineEdit(*sequence);
+            if(request.group && !folder->isMixerTrack()) {
+                const int index = provider->addMixerStrip(*mixer, 1, folder->name, folder->color);
+                if(index < 0) { channelErrors.push_back("The mixer has no room for another group."); continue; }
+                added(1, index);
+                point(*getTrack(*sequence, request.folderId), "group", index);
+            } else if(!request.group && folder->mixerRole == "group") {
+                // Its bus goes when it is the last; its tracks play into the master again.
+                if(folder->mixerIndex == provider->mixerStripCount(*mixer, 1) - 1) {
+                    SequenceSnapshot::StripOp op;
+                    op.canvas = host->getCanvasID();
+                    op.mixer = mixer->getParameterGroup().getEscapedName();
+                    op.kind = 1;
+                    op.index = folder->mixerIndex;
+                    op.present = false;
+                    provider->mixerStripState(*mixer, 1, folder->mixerIndex, op.state);
+                    // (Its tracks first back to the master: no strip points past the last bus.)
+                    mixerSyncFrame = 0;
+                    folder->mixerRole.clear();
+                    syncMixerTracks();
+                    if(provider->removeLastMixerStrip(*mixer, 1)) strips.push_back(std::move(op));
+                }
+                auto* again = getTrack(*sequence, request.folderId);
+                again->mixerRole.clear();
+                again->mixerIndex = -1;
+                again->mixerCanvas.clear();
+                again->mixerNode.clear();
+            }
+            linkChannelAction(*sequence, before, strips);
+            mixerSyncFrame = 0;
+            continue;
+        }
+        if(request.role == "master") {
+            for(const auto& track : sequence->tracks)
+                if(track.mixerRole == "master") { mixer = nullptr; break; }
+            if(mixer == nullptr) continue;   // one per timeline
+            beginTimelineEdit(*sequence);
+            const auto id = createTrack(*sequence, "Master");
+            if(auto* track = getTrack(*sequence, id)) {
+                point(*track, "master", 0);
+                track->color = ofColor(200, 200, 205);
+            }
+            linkChannelAction(*sequence, before);
+            CreatedChannel created; created.ref = request.ref; created.trackId = id;
+            createdChannels.push_back(std::move(created));
+            continue;
+        }
+        if(request.role == "return") {
+            const int count = provider->mixerStripCount(*mixer, 2);
+            const std::string name = "Reverb" + (count > 0 ? " " + std::to_string(count + 1) : std::string());
+            const ofColor color(90, 170, 220);
+            const int index = provider->addMixerStrip(*mixer, 2, name, color);
+            if(index < 0) { channelErrors.push_back("The mixer has no room for another return (4 at most)."); continue; }
+            added(2, index);
+            beginTimelineEdit(*sequence);
+            const auto id = createTrack(*sequence, name);
+            if(auto* track = getTrack(*sequence, id)) {
+                point(*track, "return", index);
+                track->color = color;
+            }
+            linkChannelAction(*sequence, before, strips);
+            CreatedChannel created; created.ref = request.ref; created.trackId = id;
+            createdChannels.push_back(std::move(created));
+        }
+    }
+}
+
+void ofxOceanodeTimelineManager::syncMixerTracks() {
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    if(provider == nullptr || container == nullptr) return;
+    // Every 15th update (each channel's strip is found by following the
+    // patch); at once after a change here (the countdown set to 0).
+    if(mixerSyncFrame > 0) { --mixerSyncFrame; return; }
+    mixerSyncFrame = 14;
+    for(const auto& [ref, sequence] : allTimelineSequences()) {
+        for(const auto& track : sequence->tracks) {
+            // A mixer track's strip takes its name, colour, mute and solo.
+            if(track.isMixerTrack()) {
+                auto* mixer = mixerOf(track);
+                const int kind = mixerKind(track);
+                if(mixer == nullptr || kind < 0) continue;
+                if(kind == 1 || kind == 2) {
+                    const std::string key = track.mixerCanvas + "|" + track.mixerNode + "|" + std::to_string(kind) + "|" + std::to_string(track.mixerIndex);
+                    const std::string look = track.name + "|" + std::to_string(track.color.getHex());
+                    if(mixerLooksSent[key] != look && provider->setMixerStripLook(*mixer, kind, track.mixerIndex, track.name, track.color))
+                        mixerLooksSent[key] = look;
+                    ofxOceanodeTimelineAudioGraphProvider::StripControl now;
+                    if(provider->stripControl(*mixer, kind, track.mixerIndex, "Mute", now) && (now.value >= 0.5f) != track.muted)
+                        provider->setStripControl(*mixer, kind, track.mixerIndex, "Mute", track.muted ? 1.0f : 0.0f);
+                    if(provider->stripControl(*mixer, kind, track.mixerIndex, "Solo", now) && (now.value >= 0.5f) != track.solo)
+                        provider->setStripControl(*mixer, kind, track.mixerIndex, "Solo", track.solo ? 1.0f : 0.0f);
+                }
+                continue;
+            }
+            if(!track.isChannelTrack()) continue;
+            // A channel track plays into its nearest group folder's bus, else the master.
+            auto* source = channelNode(track);
+            auto* mixer = source == nullptr ? nullptr : provider->channelMixer(*source);
+            if(mixer == nullptr) continue;
+            const int strip = provider->channelStrip(*source);
+            if(strip < 0) continue;
+            int output = 0;
+            for(std::string parent = track.parentId; !parent.empty();) {
+                const auto* folder = sequence->findTrack(parent);
+                if(folder == nullptr) break;
+                if(folder->mixerRole == "group" && mixerOf(*folder) == mixer) { output = folder->mixerIndex + 1; break; }
+                parent = folder->parentId;
+            }
+            if(provider->stripOutput(*mixer, strip) != output) provider->setStripOutput(*mixer, strip, output);
         }
     }
 }

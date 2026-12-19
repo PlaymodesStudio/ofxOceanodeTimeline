@@ -648,6 +648,12 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         if(!track.macroFoldedTimelines.empty()) trackJson["macroFoldedTimelines"] = track.macroFoldedTimelines;
     }
     // Only when set: older builds ignore the keys and load an instrument track.
+    if(track.isMixerTrack()) {
+        trackJson["mixerRole"] = track.mixerRole;
+        trackJson["mixerIndex"] = track.mixerIndex;
+        trackJson["mixerCanvas"] = track.mixerCanvas;
+        trackJson["mixerNode"] = track.mixerNode;
+    }
     if(track.isChannelTrack()) {
         trackJson["channelSource"] = track.channelSource;
         trackJson["channelCanvas"] = track.channelCanvas;
@@ -1185,6 +1191,10 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
         // (A file before version 15 left it out for the canvas's then-default timeline: "tl_1" now.)
         track.macroTimeline = track.macroCanvas.empty() ? std::string() : trackJson.value("macroTimeline", std::string());
         if(!track.macroCanvas.empty() && track.macroTimeline.empty()) track.macroTimeline = "tl_1";
+        track.mixerRole = trackJson.value("mixerRole", std::string());
+        track.mixerIndex = track.mixerRole.empty() ? -1 : trackJson.value("mixerIndex", -1);
+        track.mixerCanvas = track.mixerRole.empty() ? std::string() : trackJson.value("mixerCanvas", std::string());
+        track.mixerNode = track.mixerRole.empty() ? std::string() : trackJson.value("mixerNode", std::string());
         track.channelSource = trackJson.value("channelSource", std::string());
         track.channelCanvas = track.channelSource.empty() ? std::string() : trackJson.value("channelCanvas", std::string());
         // A Macro Morphing Track: a timeline has one. A file with more keeps
