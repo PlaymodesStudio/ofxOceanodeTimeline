@@ -596,6 +596,8 @@ def main(*, cases=CASES, extra_sources=(), extra_includes=()):
             '    return value;\n'
             '}\n'
             'bool ofxOceanodeTimelineManager::macrosActive(Player&) const { return true; }\n'
+            # A channel action's patch part (canvas edits, mixer strips): none here.
+            'bool ofxOceanodeTimelineManager::stepLinkedPatch(const SequenceSnapshot&, bool) { return true; }\n'
             'ofxOceanodeContainer* ofxOceanodeTimelineManager::canvasContainer(const std::string& canvas) const '
             '{ return canvas.empty() || canvas == "Canvas" || canvas == "0" ? container : nullptr; }\n'
             'ofxOceanodeTimelineCanvas* ofxOceanodeTimelineManager::getMacroTimelines(ofxOceanodeContainer&) { return nullptr; }\n'

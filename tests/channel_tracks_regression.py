@@ -142,9 +142,18 @@ int main(int, char**) {
 
     // One undo step: the editor closes the edit the request opened.
     check(model.endTimelineEdit(*sequence), "The creation is a timeline edit");
+    const auto synthsNow = [&]() {
+        int count = 0;
+        for(auto* n : owner->getAllModules()) if(dynamic_cast<KeySynth*>(&n->getNodeModel())) ++count;
+        return count;
+    };
     check(model.undoTimelineEdit(*sequence) && sequence->tracks.empty(), "Undo removes the track");
+    check(synthsNow() == 0, "...and the node the provider made for it (one step)");
     check(model.redoTimelineEdit(*sequence) && model.getTrack(*sequence, trackId) != nullptr &&
           model.getTrack(*sequence, trackId)->isChannelTrack(), "Redo brings the channel track back");
+    // (Its node too: made again, so found again.)
+    node = model.channelNode(*model.getTrack(*sequence, trackId));
+    check(node != nullptr && synthsNow() == 1, "Redo brings its node back");
 
     // Saved and loaded: the channel stays.
     auto saved = model.toJson();
