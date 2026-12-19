@@ -454,6 +454,16 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     small volume knob left of their meter, on the strip's Level: drag, Shift
     for fine, double-click for 0 dB, right-click to automate it.
 
+- **Library macros as instruments (2026-12-19).** "+ Track > Instrument >
+  Macros" lists a library macro with an audio out (a `Router ScBus` fed from
+  inside) and a pitch input (Pitch, Note, Midinote... of float or float
+  vector), and either a gate input or, now, a level input (Level, Levels,
+  Amp, Gain, Volume): a drone such as SUPERSAW_BASS, whose level the notes
+  open as its gate, one note at a time. In OceanAudio's AUDIO library that
+  is 43 macros instead of 21. Still left out: macros with an integer pitch
+  (FANTASY_KEY, SPACE_DRONE...), and those with no pitch input or no audio
+  out router (sequencers, pitch tools, macros ending in their own Output).
+
 ### Phase 2: a track behaves like a Reaper track (medium)
 
 - **Device panel** (below the timeline, Ableton/Bitwig style): the selected
