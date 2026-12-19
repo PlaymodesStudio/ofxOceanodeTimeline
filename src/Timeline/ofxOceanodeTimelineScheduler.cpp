@@ -30,6 +30,21 @@
 #include <type_traits>
 #include "Timeline/ofxOceanodeTimelineInternal.h"
 
+namespace {
+// A note vector's event keeps the voices a keyboard holds now
+// (ofxOceanodeTimelineLiveInput.h), as the frame write does.
+std::string withLiveVoices(const ofxOceanodeAbstractParameter* parameter, const std::string& value) {
+    if(ofxOceanodeTimelineLiveOverlay::voices().empty() || parameter == nullptr) return value;
+    if(ofxOceanodeTimelineLiveOverlay::voices().count(parameter) == 0) return value;
+    std::vector<float> values;
+    for(const auto& token : ofSplitString(value, ",", true, true)) values.push_back(ofToFloat(token));
+    ofxOceanodeTimelineLiveOverlay::apply(parameter, values);
+    std::string text;
+    for(size_t i = 0; i < values.size(); ++i) text += (i ? ", " : "") + ofToString(values[i]);
+    return text;
+}
+}
+
 using namespace ofxOceanodeTimelineDetail;
 
 
@@ -155,7 +170,7 @@ void ofxOceanodeTimelineManager::sendScheduleCorrections(const ofxOceanodeTransp
             if(value.empty()) continue;
         }
         ofxOceanodeScheduledParameterEvent event;
-        event.value = value;
+        event.value = withLiveVoices(parameter, value);
         event.dueSteadyTimeUs = dueUs;
         event.generation = transport.generation;
         event.isCorrection = true;
@@ -365,7 +380,7 @@ void ofxOceanodeTimelineManager::runScheduler(const ofxOceanodeTransportState& t
             std::string value;
             if(!scheduledValueAt(transport, nowUs, dueUs, path, target.parameter, value)) value = frameValue;
             ofxOceanodeScheduledParameterEvent event;
-            event.value = value;
+            event.value = withLiveVoices(target.parameter, value);
             event.dueSteadyTimeUs = dueUs;
             event.generation = transport.generation;
             event.isCorrection = true;
@@ -502,7 +517,7 @@ void ofxOceanodeTimelineManager::runScheduler(const ofxOceanodeTransportState& t
             auto& state = scheduledPaths[path];
             if(value == state.lastScheduledValue) continue;
             ofxOceanodeScheduledParameterEvent event;
-            event.value = value;
+            event.value = withLiveVoices(target.parameter, value);
             // Never let one path's events swap order, whatever the rounding of
             // the tempo integral did.
             const uint64_t leadUs = pianoInputLeadUs(path);

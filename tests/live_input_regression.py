@@ -153,6 +153,14 @@ int main(int, char**) {
           ofToString(at(synth.gate, 3)) + ")");
     check(at(synth.gate, 0) > 0.0f && at(synth.pitch, 0) == 48.0f, "...beside the clip's note");
     note(false, 76);
+    // Released, the voice is the timeline's again: a 4-note chord gets all four.
+    model.setPianoLaneNotes(*sequence, lead, firstClip, firstLane,
+                            {{1.5, 1.0, 48, 0.9f, 1.0f}, {1.5, 1.0, 52, 0.9f, 1.0f}, {1.5, 1.0, 55, 0.9f, 1.0f}, {1.5, 1.0, 59, 0.9f, 1.0f}});
+    for(double beat : {1.5, 1.75, 2.0}) { seek(beat); model.applyAutomation(); }
+    std::set<float> chord;
+    for(size_t v = 0; v < 4; ++v) if(at(synth.gate, v) > 0.0f) chord.insert(at(synth.pitch, v));
+    check(chord == std::set<float>{48.0f, 52.0f, 55.0f, 59.0f}, "After a live note, the clip's chord takes all four voices (" +
+          ofToString(chord.size()) + " found)");
     model.setPianoLaneNotes(*sequence, lead, firstClip, firstLane, {});
     transport->stop();
     model.applyAutomation();

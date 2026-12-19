@@ -8132,6 +8132,13 @@ void ofxOceanodeTimelineManager::clearLiveOverride(const std::string& trackId, c
 }
 
 void ofxOceanodeTimelineManager::clear() {
+    // A new project: no keyboard voices held over its tracks.
+    if(!isEngine()) {
+        ofxOceanodeTimelineLiveOverlay::voices().clear();
+        liveTracks.clear();
+        liveHeld.clear();
+        takes.clear();
+    }
     if(!replayingTimelineEdit) clearTimelineHistory();
     // A paste not answered yet was into the patch going away.
     pendingClipboardPaste = {};

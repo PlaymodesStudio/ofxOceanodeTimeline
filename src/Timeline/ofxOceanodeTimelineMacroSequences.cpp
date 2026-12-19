@@ -2220,7 +2220,35 @@ ofxOceanodeNodeMacro* ofxOceanodeTimelineManager::wrapTrackGraph(const ofxOceano
     lastEncapsulatedPaths.clear();
     auto* made = host->encapsulateNodes(nodes, track.name, false);
     auto* macro = made == nullptr ? nullptr : dynamic_cast<ofxOceanodeNodeMacro*>(&made->getNodeModel());
-    if(macro == nullptr) error = "\"" + track.name + "\": its graph could not be put in a macro.";
+    if(macro == nullptr) { error = "\"" + track.name + "\": its graph could not be put in a macro."; return nullptr; }
+    // The routers encapsulation made for what came in (the notes' cables):
+    // as wide as what they feed (a router starts at 0..1: a pitch would be
+    // clamped), and a gate kept out of the macro's snapshots (one must
+    // never recall a held gate), as a new channel's are.
+    if(auto inside = macro->getContainer())
+        for(auto* node : inside->getAllModules()) {
+            auto* router = dynamic_cast<abstractRouter*>(&node->getNodeModel());
+            auto* value = router == nullptr ? nullptr : routerValueOf(*router);
+            if(value == nullptr || value->getOutConnections().empty()) continue;
+            auto& sink = value->getOutConnections().front()->getSinkParameter();
+            if(sink.valueType() != value->valueType()) continue;
+            if(value->valueType() == typeid(std::vector<float>).name()) {
+                if(auto* typed = dynamic_cast<::router<std::vector<float>>*>(router)) {
+                    auto& range = sink.cast<std::vector<float>>().getParameter();
+                    typed->getMin().set(range.getMin());
+                    typed->getMax().set(range.getMax());
+                }
+            } else if(value->valueType() == typeid(float).name()) {
+                if(auto* typed = dynamic_cast<::router<float>*>(router)) {
+                    auto& range = sink.cast<float>().getParameter();
+                    typed->getMin().set(range.getMin());
+                    typed->getMax().set(range.getMax());
+                }
+            }
+            const std::string plain = letters(router->getNameParam().get());
+            if(plain == "gate" || plain == "gates" || plain == "pitch" || plain == "velocity")
+                router->getSnapshotExcludeParam().set(true);
+        }
     return macro;
 }
 
@@ -2356,16 +2384,26 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
             if(!outward) {
                 cabled = graph->createConnection(*value, *parameter) != nullptr;
                 pin = cabled ? pinOf(*macro, router->getNameParam().get()) : nullptr;
-            } else if((pin = pinOf(*macro, router->getNameParam().get())) != nullptr) {
-                auto* outer = macro->getHostContainer();
-                if(outer != nullptr) {
+                if(!cabled) routerNode->deleteSelf();
+                if(!wrapped) graph->endCanvasEdit();
+            } else {
+                // The router's edit first, then the cable's outside: undone the
+                // other way round (the cable needs the pin).
+                pin = pinOf(*macro, router->getNameParam().get());
+                if(pin == nullptr) routerNode->deleteSelf();
+                if(!wrapped) graph->endCanvasEdit();
+                if(auto* outer = macro->getHostContainer(); outer != nullptr && pin != nullptr) {
                     outer->beginCanvasEdit();
                     cabled = outer->createConnection(*pin, *parameter) != nullptr;
                     outer->endCanvasEdit();
                 }
+                if(!cabled && pin != nullptr) {
+                    if(!wrapped) graph->beginCanvasEdit();
+                    routerNode->deleteSelf();
+                    if(!wrapped) graph->endCanvasEdit();
+                    pin = nullptr;
+                }
             }
-            if(!cabled) { routerNode->deleteSelf(); pin = nullptr; }
-            if(!wrapped) graph->endCanvasEdit();
             if(pin == nullptr) { fail("\"" + parameter->getName() + "\" could not be cabled to a macro control."); continue; }
             // Its automation moves to the control (from where it is now: inside
             // the macro, when the graph was just wrapped).
@@ -2383,6 +2421,10 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
         if(control.router == nullptr) { fail("That macro control is gone."); continue; }
         if(edit.kind == Kind::Rename) {
             if(edit.text == pin->getName()) continue;
+            if(pin->hasOutConnections()) {
+                fail("\"" + pin->getName() + "\" keeps its parameter's name: a saved track macro cables it to the Piano Roll again by that name.");
+                continue;
+            }
             bool clash = reservedControlName(edit.text) || pinOf(*macro, edit.text) != nullptr;
             if(auto inside = macro->getContainer())
                 for(auto* node : inside->getAllModules())
@@ -2435,7 +2477,16 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
                 auto& p = driven->cast<std::vector<int>>().getParameter(); const auto v = p.get(); keep.push_back([&p, v] { p.set(v); });
             }
         }
+        // A pin cabled out: the cable's removal is an edit of the canvas
+        // outside, recorded before the router's (undone after it: the cable
+        // needs the pin back first).
+        auto* outer = pin->hasOutConnections() ? macro->getHostContainer() : nullptr;
+        if(outer != nullptr) outer->beginCanvasEdit();
         inside->beginCanvasEdit();
+        if(outer != nullptr) {
+            for(auto* cable : std::vector<ofxOceanodeAbstractConnection*>(pin->getOutConnections())) cable->deleteSelf();
+            outer->endCanvasEdit();
+        }
         routerNode->deleteSelf();
         inside->endCanvasEdit();
         for(auto& restore : keep) restore();
@@ -2795,15 +2846,22 @@ void ofxOceanodeTimelineManager::liveNoteOff(LiveTrack& target, int pitch) {
         for(const auto& binding : track->bindings)
             if(binding.id == track->noteGroups.front().gateBindingId && !binding.parameterPath.empty())
                 gate = container->findTimelineParameter(binding.parameterPath);
+    ofxOceanodeAbstractParameter *pitchInput = nullptr, *velocityInput = nullptr;
+    if(track != nullptr && !track->noteGroups.empty() && container != nullptr)
+        for(const auto& binding : track->bindings) {
+            if(binding.parameterPath.empty()) continue;
+            if(binding.id == track->noteGroups.front().pitchBindingId) pitchInput = container->findTimelineParameter(binding.parameterPath);
+            if(binding.id == track->noteGroups.front().velocityBindingId) velocityInput = container->findTimelineParameter(binding.parameterPath);
+        }
     bool any = false;
     std::vector<float> gates;
     if(floats(gate)) gates = gate->cast<std::vector<float>>().getParameter().get();
     for(size_t v = 0; v < target.slots.size(); ++v) {
         if(target.slots[v] != pitch) continue;
         target.slots[v] = -1;
-        // (Its pitch and velocity stay over the timeline's until the voice
-        // plays again: its release keeps its note.)
-        if(gate != nullptr) ofxOceanodeTimelineLiveOverlay::clear(gate, static_cast<int>(v));
+        // The voice is the timeline's again: its gate, pitch and velocity.
+        for(auto* input : {gate, pitchInput, velocityInput})
+            if(input != nullptr) ofxOceanodeTimelineLiveOverlay::clear(input, static_cast<int>(v));
         if(v < gates.size()) { gates[v] = 0.0f; any = true; }
     }
     if(any) gate->cast<std::vector<float>>().getParameter().set(gates);
@@ -3134,11 +3192,14 @@ void ofxOceanodeTimelineManager::syncMixerTracks() {
                     const std::string look = track.name + "|" + std::to_string(track.color.getHex());
                     if(mixerLooksSent[key] != look && provider->setMixerStripLook(*mixer, kind, track.mixerIndex, track.name, track.color))
                         mixerLooksSent[key] = look;
-                    ofxOceanodeTimelineAudioGraphProvider::StripControl now;
-                    if(provider->stripControl(*mixer, kind, track.mixerIndex, "Mute", now) && (now.value >= 0.5f) != track.muted)
+                    // Only when the track's own state changes: a mute set in the mixer stays.
+                    const std::string state = std::string(track.muted ? "M" : "-") + (track.solo ? "S" : "-");
+                    auto& sent = mixerLooksSent[key + "|state"];
+                    if(sent != state) {
                         provider->setStripControl(*mixer, kind, track.mixerIndex, "Mute", track.muted ? 1.0f : 0.0f);
-                    if(provider->stripControl(*mixer, kind, track.mixerIndex, "Solo", now) && (now.value >= 0.5f) != track.solo)
                         provider->setStripControl(*mixer, kind, track.mixerIndex, "Solo", track.solo ? 1.0f : 0.0f);
+                        sent = state;
+                    }
                 }
                 continue;
             }
@@ -3156,7 +3217,14 @@ void ofxOceanodeTimelineManager::syncMixerTracks() {
                 if(folder->mixerRole == "group" && mixerOf(*folder) == mixer) { output = folder->mixerIndex + 1; break; }
                 parent = folder->parentId;
             }
-            if(provider->stripOutput(*mixer, strip) != output) provider->setStripOutput(*mixer, strip, output);
+            // Only when the grouping changes (a route set in the mixer by hand stays).
+            const std::string outputKey = track.channelCanvas + "|" + track.channelSource + "|output";
+            const std::string wanted = std::to_string(output);
+            auto& sent = mixerLooksSent[outputKey];
+            if(sent != wanted) {
+                if(provider->stripOutput(*mixer, strip) != output) provider->setStripOutput(*mixer, strip, output);
+                sent = wanted;
+            }
         }
     }
 }
