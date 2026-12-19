@@ -280,3 +280,12 @@ the last sounding value, so older builds still open the file.
 4. **The palette while playing:** should clicking write on the next beat or the
    next bar (or follow the grid)?
 5. **Microtonal scales** (Forms v2 has cents): in scope, or 12-TET only?
+
+## Answers (2026-12-19)
+
+1. One harmony per timeline; macro timelines can have their own.
+2. Global Pitch's Follow defaults to Chord scale.
+3. Follow (degree-relative notes, phase 3) is worth building.
+4. A palette click while playing lands on the next bar.
+5. 12-TET only for now; cents later.
+

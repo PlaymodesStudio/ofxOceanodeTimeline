@@ -421,6 +421,12 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     last clip's end); with one, its loop range as before.
   - Not run here: it needs scsynth. Check it in the app.
 
+- **Arp part 2: decided (2026-12-19).** The arp parameters live on the
+  Timeline Piano Roll node, which stays in the Song beside the track macro.
+  "Add to macro controls" on one of them makes a macro pin cabled out to it,
+  and loading a saved track macro as a track re-cables pins named like the
+  roll's arp parameters.
+
 ### Phase 2: a track behaves like a Reaper track (medium)
 
 - **Device panel** (below the timeline, Ableton/Bitwig style): the selected
