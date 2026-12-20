@@ -338,11 +338,12 @@ the last sounding value, so older builds still open the file.
   writes again when the harmony changes.
 - **To Harmony track** (a button in HarmonyBox's and ChordBox's windows):
   writes the box's chords into the Harmony track of the first timeline of
-  its canvas, from the bar the playhead is in, in one undo step there.
+  its canvas, from the bar the playhead is in, in one undo step there
+  (Follow lanes re-voice in the same step).
   - HarmonyBox: its cards, one a bar; its key goes in there if it is not
     already the key.
   - ChordBox: one lap of a timed progression with its lengths (Random and
-    Markov: the beats in View); all outputs' notes make the chord, the
+    Markov: the beats in View); the chord outputs' notes make the chord, the
     lowest its bass. Its key goes in only when the track has none (ChordBox
     has scales, not modes). Index order has no lengths: the button is off.
 - Not built: the Forms v2 source (optional).
