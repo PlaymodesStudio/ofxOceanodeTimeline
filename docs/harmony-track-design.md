@@ -1,6 +1,6 @@
 # The harmony track: design
 
-Status: phase 1 built (2026-12-19, see "Phase 1 as built" at the end). Written 2026-12-19.
+Status: phases 1 to 4 built (2026-12-19/20, see the "as built" sections at the end; phase 2's Forms source and phase 3's Retrigger/Glide and degree mutation are not built). Written 2026-12-19.
 
 The song's chords live in one place on the timeline, and everything that plays
 pitches can follow them without being rewired: synths through Global Pitch,
@@ -322,6 +322,30 @@ the last sounding value, so older builds still open the file.
   It lands on the frame, not exactly on the beat (Global Pitch's parameters
   take no timestamped events).
 - Test: `tests/harmony_regression.py`.
+
+## Phase 2 as built (2026-12-20)
+
+- **Timeline Harmony node** (Timeline category, `src/Nodes/timelineHarmony.h`):
+  reads the Harmony track of a chosen timeline (default: the first of its
+  canvas) at that timeline's playhead. Outputs Root, Bass, Chord pcs, Notes
+  (the chord voiced upwards from Low), Scale, Key, Mode, Phase (through the
+  chord) and Change (a trigger on each new chord).
+  - With ofxOceanodeSuperCollider it is also a chordlink provider on its
+    Notes output: an Arpeggiator (or anything that reads ChordBox's link)
+    cabled to it reads the chord at any beat, exactly on the beat.
+- **Roll arp: "Chords from the Harmony track"** (a checkbox in the roll's
+  arp): the arp takes the chords of the track instead of the held notes; it
+  writes again when the harmony changes.
+- **To Harmony track** (a button in HarmonyBox's and ChordBox's windows):
+  writes the box's chords into the Harmony track of the first timeline of
+  its canvas, from the bar the playhead is in, in one undo step there.
+  - HarmonyBox: its cards, one a bar; its key goes in there if it is not
+    already the key.
+  - ChordBox: one lap of a timed progression with its lengths (Random and
+    Markov: the beats in View); all outputs' notes make the chord, the
+    lowest its bass. Its key goes in only when the track has none (ChordBox
+    has scales, not modes). Index order has no lengths: the button is off.
+- Not built: the Forms v2 source (optional).
 
 ## Phase 3 as built (2026-12-20)
 
