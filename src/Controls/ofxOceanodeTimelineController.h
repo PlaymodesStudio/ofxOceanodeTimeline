@@ -462,6 +462,7 @@ private:
     struct TrackHeaderRow { std::string trackId; bool isFolder = false; int depth = 0; float minY = 0, maxY = 0; };
     std::vector<TrackHeaderRow> trackHeaderRows;
     bool requestTrackDeletion = false;
+    bool trackDeletionKeepsNodes = false;   // a channel track's: only the track goes
     std::string trackDeletionId;
     // ---- Editor scope: which timeline the editor shows and edits ----
     // The timeline shown (shownRef, {canvas, ""} while the canvas shown has

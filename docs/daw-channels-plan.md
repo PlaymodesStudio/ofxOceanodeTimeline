@@ -1,6 +1,6 @@
 # Oceanode as a Reaper-style DAW: plan
 
-Status: plan, nothing built. Written 2026-12-18.
+Status: phases 1 to 3 built, with parts of 4 and 5 (see the "As built" notes); left: automation and audio recording, count-in/quantise, the DAW workspace, the "All parameters" popover and a shared core knob. Written 2026-12-18.
 
 The goal: work in Oceanode as in a classic linear DAW (Reaper, Logic). Add an
 instrument track, put effects after it, mix it, record into it, export the
@@ -493,6 +493,34 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
   - Harmony: a track's menu has "Follow harmony" (Off / Show / Snap) for
     all its piano rolls (and shows the Harmony track); a new clip on a
     following track follows too.
+
+- **Finishing pieces (2026-12-20).**
+  - **Add as Channel, routed.** A node patched by hand whose sound reaches
+    no strip: the menu reads "Add to Timeline as Channel (route to a Mixer
+    Pro)". Its audio out goes to a new strip of the Mixer Pro in its canvas
+    (one is made, with its SC Output, when there is none); cables from that
+    out straight into an SC Output go. Then the channel track, in the same
+    undo step (provider `routeToMixer`, `adoptChannel(..., route)`).
+  - **Remove track, keep its nodes.** A channel track's menu has "Remove
+    track and its nodes" (as before) and "Remove track, keep its nodes": only
+    the track goes; synth, effects and strip stay as plain patch.
+  - **Channel presets.** "Save track graph as macro" also writes the strip's
+    settings (`timeline_channel.json` in the saved macro's folder; core's
+    save leaves it, it removes only node files). A track made from that
+    macro (+ Track > Instrument > Macros) gives its new strip those
+    settings: level, pan, EQ, dynamics and effects, not its output,
+    sidechain, mute, solo, name or colour.
+  - **Effects on the track header.** A channel track tall enough for a
+    second row shows its effects there in short, a chip each (dim and struck
+    through when bypassed). A click bypasses one or brings it back.
+  - **Buses and returns found by name.** A group or return track whose bus
+    or return moved (others added or removed in the Mixer Pro window) finds
+    it again by its name, when only one has it, and its channels play into
+    it there (`mixerStripByName`). A track renamed keeps its strip, which
+    takes the name.
+  - Tests: `tests/mixer_tracks_regression.py` (routing on adopt, buses and
+    returns found again). Not tested: the keep-nodes removal, presets and
+    the header chips (UI, and a real macro save).
 
 ### Phase 2: a track behaves like a Reaper track (medium)
 

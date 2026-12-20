@@ -991,9 +991,15 @@ public:
     // track ("Add to Timeline as Channel"): an instrument track playing it
     // (as "as Instrument" makes, without its dialog), its strip named after
     // it. The new track's id; empty with `error`.
-    std::string adoptChannel(const TimelineRef& ref, ofxOceanodeNodeModel& node, std::string& error);
+    // `route`: a node whose sound reaches no strip is first routed to a new
+    // strip of a Mixer Pro in its canvas (the provider's routeToMixer), in
+    // the same undo step.
+    std::string adoptChannel(const TimelineRef& ref, ofxOceanodeNodeModel& node, std::string& error, bool route = false);
     // Whether `node` can be adopted (its sound reaches a mixer strip).
     bool canAdoptChannel(ofxOceanodeNodeModel& node) const;
+    // Whether it could be with `route` (it takes notes, reaches no strip yet
+    // and has an audio out to route).
+    bool canRouteChannel(ofxOceanodeNodeModel& node) const;
     // A plain instrument track made a channel track (its instrument's sound
     // reaches a mixer strip: its graph shows, its strip follows it), or a
     // channel track made plain again (its nodes stay). One timeline step.
@@ -1067,6 +1073,12 @@ public:
     // by return index, for its sends.
     std::vector<std::pair<int, std::string>> returnsFor(const ofxOceanodeTimelineTrack& track) const;
     void requestDuplicateChannelTrack(const TimelineRef& ref, const std::string& trackId);
+    // The bus or return (kind 1, 2) of `mixer` named `name`: `index` when it
+    // is still there (or there under `previous`, the name last sent to it),
+    // else the only other one so named; -1 when none or several (a mixer
+    // track keeps its index then).
+    int mixerStripByName(ofxOceanodeNodeModel& mixer, int kind, int index, const std::string& name,
+                         const std::string& previous = std::string()) const;
     // Why the last ones failed, for the editor to show.
     bool consumeChannelError(std::string& error) {
         if(channelErrors.empty()) return false;

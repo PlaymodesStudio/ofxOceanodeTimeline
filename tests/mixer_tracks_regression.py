@@ -106,6 +106,15 @@ struct FakeProvider : ofxOceanodeTimelineAudioGraphProvider {
         else return false;
         return true;
     }
+    bool routeToMixer(ofxOceanodeNodeModel& source, const std::string&, const ofColor&, int, std::string&) override {
+        auto* canvas = source.getHostContainer();
+        canvas->beginCanvasEdit();
+        routed = canvas->createNodeFromName("Mixer");   // (the patch the routing changes)
+        canvas->endCanvasEdit();
+        strips[&source] = (int)strips.size();
+        return true;
+    }
+    ofxOceanodeNode* routed = nullptr;
     bool setMixerStripLook(ofxOceanodeNodeModel&, int kind, int index, const std::string& name, const ofColor&) override {
         auto* l = list(kind); if(!l || index < 0 || index >= (int)l->size()) return false;
         (*l)[index].name = name;
@@ -226,6 +235,38 @@ int main(int, char**) {
     check(model.syncStripSelection(*sequence, channels[0], true) == channels[1], "A strip clicked in the mixer gives its track");
     check(model.syncStripSelection(*sequence, std::string(), true).empty() && mixer.highlighted == -1, "Nothing selected: no outline");
 
+    // ---- Buses and returns added or removed in the mixer's window: the
+    // tracks find theirs again by name.
+    mixer.buses.insert(mixer.buses.begin(), Mixer::Strip{"Other"});
+    mixer.returns.insert(mixer.returns.begin(), Mixer::Strip{"Plate"});
+    update();
+    check(model.getTrack(*sequence, folder)->mixerIndex == 1 && model.getTrack(*sequence, returnId)->mixerIndex == 1,
+          "A bus and a return put before theirs: the group and return tracks follow them");
+    check(mixer.outputs[0] == 2 && mixer.buses[0].name == "Other", "The group's tracks play into its bus at its new place; the other bus is left alone");
+    mixer.buses.erase(mixer.buses.begin());
+    mixer.returns.erase(mixer.returns.begin());
+    update();
+    check(model.getTrack(*sequence, folder)->mixerIndex == 0 && model.getTrack(*sequence, returnId)->mixerIndex == 0 && mixer.outputs[0] == 1,
+          "...and back when they go");
+    model.renameTrack(*sequence, folder, "Perc");
+    update();
+    check(model.getTrack(*sequence, folder)->mixerIndex == 0 && mixer.buses[0].name == "Perc", "A renamed group keeps its bus, which takes the name");
+    while(model.endTimelineEdit(*sequence)) {}
+
+    // ---- A node patched by hand, reaching no strip: routed as it is adopted.
+    owner->beginCanvasEdit();
+    auto* loose = &owner->createNodeFromName("Key Synth")->getNodeModel();
+    owner->endCanvasEdit();
+    std::string adoptError;
+    check(!model.canAdoptChannel(*loose) && model.canRouteChannel(*loose), "A loose synth can't be adopted as it is, but can be routed");
+    const auto adopted = model.adoptChannel(ref, *loose, adoptError, true);
+    const auto* adoptedTrack = model.getTrack(*sequence, adopted);
+    check(adoptedTrack != nullptr && adoptedTrack->isChannelTrack() && provider.routed != nullptr, "Routed and adopted: " + adoptError);
+    const size_t nodesWithRoute = owner->getAllModules().size();
+    check(model.endTimelineEdit(*sequence) && model.undoTimelineEdit(*sequence), "One step");
+    check(model.getTrack(*sequence, adopted) == nullptr && owner->getAllModules().size() == nodesWithRoute - 1,
+          "Undo: the track and the routing go together");
+
     // ---- Saved and loaded; copies are plain.
     const auto saved = model.toJson();
     model.clear();
@@ -239,7 +280,7 @@ int main(int, char**) {
 
     ofxOceanodeTimelineAudioGraph::setProvider(nullptr);
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Mixer tracks passed: return (undo/redo, name, mute), one master, groups (bus, tracks in and out, ungroup, undo), save/load, copies.\n";
+    std::cout << "Mixer tracks passed: return (undo/redo, name, mute), one master, groups (bus, tracks in and out, ungroup, undo), buses and returns found again by name, route on adopt (one step), save/load, copies.\n";
     return 0;
 }
 '''

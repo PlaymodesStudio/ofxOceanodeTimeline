@@ -5295,8 +5295,48 @@ void ofxOceanodeTimelineController::draw() {
                                               : ImVec2(pad.muteX - 12.0f - armSize - (hasVolume ? volumeSize + 3.0f : 0.0f), pad.y);
         const bool overArm = armable && hoverRect(armAt, ImVec2(armAt.x + armSize, armAt.y + armSize)) &&
                              !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+        // A channel track's effects in short, on the second row under the
+        // name (left of the arm): a chip each, dim when bypassed; a click
+        // bypasses it or brings it back (the Track graph has the rest).
+        bool overChain = false;
+        if(track.isChannelTrack() && pad.hasSecondRow && !track.isWaveTrack) {
+            auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+            auto* source = provider == nullptr ? nullptr : timeline.channelNode(track);
+            if(source != nullptr) {
+                const auto chain = provider->channelChain(*source);
+                const float chipsRight = pad.muteX - padSpacing;
+                float x = pad.nameX;
+                const float h = ImGui::GetFontSize();
+                for(size_t i = 1; i < chain.size() && x < chipsRight - 12.0f; ++i) {
+                    auto* node = chain[i];
+                    ofxOceanodeAbstractParameter* on = nullptr;
+                    for(auto& entry : node->getParameterGroup())
+                        if(auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(entry.get()))
+                            if(ofToLower(parameter->getName()) == "on" && parameter->valueType() == typeid(bool).name()) { on = parameter; break; }
+                    const bool enabled = on == nullptr || on->cast<bool>().getParameter().get();
+                    std::string label = node->getParameterGroup().getName();
+                    if(label.size() > 10) label = label.substr(0, 9) + "~";
+                    const float w = std::min(ImGui::CalcTextSize(label.c_str()).x + 8.0f, chipsRight - x);
+                    const ImVec2 a(x, pad.secondY), b(x + w, pad.secondY + h);
+                    const bool over = hoverRect(a, b) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+                    dl->AddRectFilled(a, b, enabled ? IM_COL32(70, 78, 92, over ? 255 : 210) : IM_COL32(45, 45, 48, over ? 230 : 170), 3.0f);
+                    dl->PushClipRect(a, b, true);
+                    dl->AddText(ImVec2(x + 4.0f, pad.secondY), enabled ? IM_COL32(225, 230, 240, 255) : IM_COL32(130, 130, 135, 255), label.c_str());
+                    dl->PopClipRect();
+                    if(!enabled) dl->AddLine(ImVec2(x + 3.0f, pad.secondY + h * 0.55f), ImVec2(b.x - 3.0f, pad.secondY + h * 0.55f), IM_COL32(150, 150, 155, 200));
+                    if(over) {
+                        overChain = true;
+                        if(on != nullptr && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) on->cast<bool>().getParameter().set(!enabled);
+                        if(!ImGui::IsAnyItemActive())
+                            ImGui::SetTooltip("%s%s", node->getParameterGroup().getName().c_str(),
+                                              on == nullptr ? " (no bypass)" : enabled ? "\nClick to bypass" : " (bypassed)\nClick to bring it back");
+                    }
+                    x += w + 3.0f;
+                }
+            }
+        }
         const bool overPadControl = overPadSwatch(pad) || overPadButtons(settingsX, leftGroupRight, pad.y) ||
-            overPadButtons(pad.muteX, pad.right, pad.y) || overArm || overVolume ||
+            overPadButtons(pad.muteX, pad.right, pad.y) || overArm || overVolume || overChain ||
             (keyButtons && overPadButtons(globalKeysX, globalKeysX + globalKeysWidth, keysY));
         if(armable) {
             const auto shownRef = scopeRef();
@@ -6038,13 +6078,25 @@ void ofxOceanodeTimelineController::draw() {
                     ImGui::CloseCurrentPopup();
                 }
             }
-            if(ImGui::MenuItem("Remove track")) {
+            if(ImGui::MenuItem(track.isChannelTrack() ? "Remove track and its nodes" : "Remove track")) {
                 trackDeletionId = track.id;
+                trackDeletionKeepsNodes = false;
                 requestTrackDeletion = true;
                 ImGui::CloseCurrentPopup();
             }
             if(track.isChannelTrack() && ImGui::IsItemHovered())
                 ImGui::SetTooltip("Its graph and its mixer strip go too (one undo brings them all back).");
+            if(track.isChannelTrack()) {
+                if(ImGui::MenuItem("Remove track, keep its nodes")) {
+                    trackDeletionId = track.id;
+                    trackDeletionKeepsNodes = true;
+                    requestTrackDeletion = true;
+                    ImGui::CloseCurrentPopup();
+                }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Only the track goes: its synth, effects and mixer strip stay in the patch as they are\n"
+                                      "(\"Add to Timeline as Channel\" on the synth makes a track for them again).");
+            }
             ImGui::EndPopup();
         }
 
@@ -8792,12 +8844,14 @@ void ofxOceanodeTimelineController::draw() {
         forgetTrackInEditor(trackDeletionId);
         // A channel track takes its graph and its strip with it (at the update).
         const auto* deleted = timeline.getTrack(scope(timeline), trackDeletionId);
-        if(deleted != nullptr && (deleted->isChannelTrack() || deleted->isMixerTrack()) &&
+        if(channelPanelTrack == trackDeletionId) channelPanelTrack.clear();
+        if(deleted != nullptr && (deleted->isChannelTrack() || deleted->isMixerTrack()) && !trackDeletionKeepsNodes &&
            ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
             if(channelPanelTrack == trackDeletionId) channelPanelTrack.clear();
             timeline.requestDeleteChannelTrack(scopeRef(), trackDeletionId);
         } else timeline.removeTrack(scope(timeline), trackDeletionId);
         requestTrackDeletion = false;
+        trackDeletionKeepsNodes = false;
         trackDeletionId.clear();
     }
     if(requestFolderDeletion) {

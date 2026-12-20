@@ -63,6 +63,15 @@ public:
     // The mixer strip `source` plays into, found by following the patch: it
     // takes this name and colour. False when the path reaches no mixer.
     virtual bool setChannelStrip(ofxOceanodeNodeModel& source, const std::string& name, const ofColor& color) = 0;
+    // A node patched by hand whose sound reaches no strip: its audio out
+    // routed to a new strip of a Mixer Pro in its canvas (one made, with its
+    // output, when there is none). Cables from that out straight into an
+    // output node go (the mixer's output takes over). In one canvas edit.
+    virtual bool routeToMixer(ofxOceanodeNodeModel& /*source*/, const std::string& /*name*/, const ofColor& /*color*/,
+                              int /*channels*/, std::string& error) {
+        error = "No audio engine to route it.";
+        return false;
+    }
 
     // The nodes `source`'s audio goes through on its way to a mixer, in
     // signal order, starting with `source` itself (the track graph's

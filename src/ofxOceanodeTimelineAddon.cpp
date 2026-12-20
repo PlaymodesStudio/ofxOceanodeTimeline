@@ -442,23 +442,27 @@ public:
             // A channel track too, when its sound reaches a mixer strip (a DAW track: its graph and strip follow it).
             if(!chords && ofxOceanodeTimelineAudioGraph::provider() != nullptr && !candidates.empty()) {
                 const bool reaches = manager.canAdoptChannel(model);
+                const bool routable = !reaches && manager.canRouteChannel(model);
                 auto adopt = [&](const TimelineRef& ref) {
                     std::string error;
-                    if(manager.adoptChannel(ref, model, error).empty()) ofLogWarning("ofxOceanodeTimeline") << "Add as Channel: " << error;
+                    if(manager.adoptChannel(ref, model, error, routable).empty()) ofLogWarning("ofxOceanodeTimeline") << "Add as Channel: " << error;
                     ImGui::CloseCurrentPopup();
                 };
-                ImGui::BeginDisabled(!reaches);
+                const char* adoptLabel = routable ? "Add to Timeline as Channel (route to a Mixer Pro)" : "Add to Timeline as Channel";
+                ImGui::BeginDisabled(!reaches && !routable);
                 if(candidates.size() == 1) {
-                    if(ImGui::Selectable("Add to Timeline as Channel")) adopt(candidates.front());
-                } else if(ImGui::BeginMenu("Add to Timeline as Channel")) {
+                    if(ImGui::Selectable(adoptLabel)) adopt(candidates.front());
+                } else if(ImGui::BeginMenu(adoptLabel)) {
                     for(const auto& ref : candidates)
                         if(ImGui::MenuItem((timelineLabel(ref) + "##channel" + ofxOceanodeTimelineManager::timeSourceId(ref)).c_str())) adopt(ref);
                     ImGui::EndMenu();
                 }
                 ImGui::EndDisabled();
                 if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip(reaches ? "A channel track playing it: its graph shows in the Track graph, its mixer strip follows the track."
-                                              : "Its sound reaches no Mixer Pro strip: patch it into one first (or make a track with + Track > Instrument).");
+                    ImGui::SetTooltip("%s", reaches ? "A channel track playing it: its graph shows in the Track graph, its mixer strip follows the track."
+                                      : routable ? "Its sound reaches no Mixer Pro strip yet: it gets a new strip on this canvas's Mixer Pro\n"
+                                                   "(one is made, with its output, if there is none), then a channel track plays it. One undo step."
+                                                 : "It has no audio output to route (or make a track with + Track > Instrument).");
             }
             if(candidates.empty()) {
                 if(ImGui::Selectable((std::string(label) + ": New Timeline...").c_str())) newTimelineOn(canvases.back(), parameter);
