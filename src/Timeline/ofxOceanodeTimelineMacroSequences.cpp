@@ -1787,6 +1787,8 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
     applyHarmonyFollowers();
     for(auto& [ref, sequence] : allTimelineSequences())
         if(reharmonize(*sequence, false) > 0) { beginTimelineEdit(*sequence); reharmonize(*sequence, true); }
+    // (Then the tools: an arp from the harmony follows chords moved by it.)
+    for(auto& [ref, sequence] : allTimelineSequences()) refreshPianoTools(*sequence);
     serviceMacroControlEdits();
     if(!pendingAdoptions.empty()) {
         auto adoptions = std::move(pendingAdoptions);
@@ -1861,7 +1863,15 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
                 if(!label.empty() && label.back() == '*') label.pop_back();
                 return label;
             }();
-            auto* fresh = provider->replaceNode(*node, edit.model, projectChannels,
+            // As wide as the strip it plays into (a 4-channel synth into a
+            // 2-channel strip keeps only its first two: a centred pan is heard
+            // on one side), else the project's width.
+            int width = projectChannels;
+            if(auto* mixer = provider->channelMixer(*node); mixer != nullptr && mixer->getParameterGroup().contains("N Chan")) {
+                auto& parameter = mixer->getParameterGroup().get("N Chan");
+                if(parameter.type() == typeid(ofParameter<int>).name()) width = std::max(1, parameter.cast<int>().get());
+            }
+            auto* fresh = provider->replaceNode(*node, edit.model, width,
                 [&](ofxOceanodeAbstractParameter& from, ofxOceanodeAbstractParameter& to) {
                     paths[container->getTimelineParameterPath(from)] = container->getTimelineParameterPath(to);
                 }, error);
@@ -3513,6 +3523,41 @@ std::string ofxOceanodeTimelineManager::syncStripSelection(ofxOceanodeTimelineSe
                provider->channelStrip(*node) == taken) { clicked = track.id; break; }
     }
     return clicked;
+}
+
+int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& sequence) {
+    const auto& tools = ofxOceanodeTimelinePianoTools();
+    if(tools.empty()) return 0;
+    int changed = 0;
+    for(auto& track : sequence.tracks)
+        for(auto& clip : track.clips)
+            for(auto& lane : clip.lanes) {
+                if(lane.type != ofxOceanodeTimelineLaneType::PianoRoll || !lane.pianoToolState.is_object()) continue;
+                // (Only a lane a tool is on: the others cost nothing.)
+                bool on = false;
+                for(const auto& [name, state] : lane.pianoToolState.items()) on |= state.is_object() && state.value("on", false);
+                if(!on) continue;
+                for(const auto& tool : tools) {
+                    if(!tool.refresh) continue;
+                    // On a copy: the edit is opened only when it writes.
+                    auto trial = lane;
+                    std::set<int> none;
+                    ofxOceanodeTimelinePianoToolContext context{trial, none, ofxOceanodeTimelineClipTime::sourceDuration(clip)};
+                    context.harmony = &sequence.harmony;
+                    const auto* at = &clip;
+                    context.toTimeline = [at](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*at, beat, 0); };
+                    tool.refresh(context);
+                    if(trial.pianoToolState == lane.pianoToolState && trial.pianoNotes.size() == lane.pianoNotes.size()) continue;
+                    beginTimelineEdit(sequence);   // (closed and recorded by the editor)
+                    lane = std::move(trial);
+                    ++changed;
+                }
+            }
+    if(changed > 0) {
+        invalidateEvaluationIndexes();
+        invalidateSchedule();
+    }
+    return changed;
 }
 
 int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequence, bool apply) {

@@ -267,6 +267,52 @@ int main(int, char**) {
         check(open == 0, "...and ends on time");
     }
 
+    // ---- A piano tool that follows the harmony (as the Arp's "Chords from
+    // the Harmony track"), with no roll open: refreshed by the timeline.
+    {
+        ofxOceanodeTimelinePianoTool fake;
+        fake.name = "FollowFake";
+        fake.tab = "Fake";
+        fake.refresh = [](ofxOceanodeTimelinePianoToolContext& context) {
+            auto& state = context.lane.pianoToolState["FollowFake"];
+            const int root = context.harmony != nullptr && !context.harmony->chords.empty() ? context.harmony->chords.front().root : -1;
+            if(state.value("root", -2) == root) return;   // nothing changed: costs nothing
+            state["root"] = root;
+            context.lane.pianoNotes = {{0.0, 1.0, 60 + std::max(0, root), 0.8f, 1.0f}};
+        };
+        ofxOceanodeTimelineRegisterPianoTool(fake);
+        auto* seq = model.timelineFor(model.timelinesOfCanvas("").front());
+        std::string toolClip, toolLane;
+        ofxOceanodeTimelineInstrument instrument;
+        instrument.pitch = &static_cast<ofxOceanodeAbstractParameter&>(gp.getParameterGroup().get("Scale"));
+        instrument.gate = &static_cast<ofxOceanodeAbstractParameter&>(gp.getParameterGroup().get("Scale"));
+        const auto arpTrack = model.createInstrumentTrack(*seq, "Arp", instrument, 0.0, 4.0, &toolClip, &toolLane);
+        auto toolLaneNow = [&]() { return model.getLane(*seq, arpTrack, toolClip, toolLane); };
+        toolLaneNow()->pianoToolState = {{"FollowFake", {{"on", true}}}};
+        seq->harmony.chords.clear();
+        harmonybox::Chord dm;
+        harmonybox::parseChord("Dm", dm);
+        theory::putChord(seq->harmony, theory::fromChord(dm, 0.0, 4.0));
+        while(model.endTimelineEdit(*seq)) {}
+        model.serviceChannelRequests();
+        check(toolLaneNow()->pianoNotes.size() == 1 && toolLaneNow()->pianoNotes[0].pitch == 62, "The tool follows with no roll open");
+        while(model.endTimelineEdit(*seq)) {}
+        // A chord edited: the tool's notes change in the same step.
+        model.beginTimelineEdit(*seq);
+        seq->harmony.chords[0].root = 5;
+        check(model.refreshPianoTools(*seq) == 1 && toolLaneNow()->pianoNotes[0].pitch == 65, "Refreshed with the chord edit");
+        check(model.endTimelineEdit(*seq) && model.undoTimelineEdit(*seq) && seq->harmony.chords[0].root == 2 &&
+              toolLaneNow()->pianoNotes[0].pitch == 62, "One undo takes back the chord and the tool's notes");
+        check(model.refreshPianoTools(*seq) == 0, "Undone: nothing to refresh");
+        toolLaneNow()->pianoToolState = {{"FollowFake", {{"on", false}}}};
+        seq->harmony.chords[0].root = 7;
+        check(model.refreshPianoTools(*seq) == 0, "A lane the tool is off on is left alone");
+        ofxOceanodeTimelinePianoTools().erase(std::remove_if(ofxOceanodeTimelinePianoTools().begin(), ofxOceanodeTimelinePianoTools().end(),
+            [](const auto& t) { return t.name == "FollowFake"; }), ofxOceanodeTimelinePianoTools().end());
+        model.removeTrack(*seq, arpTrack);
+        while(model.endTimelineEdit(*seq)) {}
+    }
+
     // ---- Scales as regions.
     {
         ofxOceanodeTimelineHarmony sh;
@@ -323,7 +369,7 @@ int main(int, char**) {
     }
 
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Harmony passed: scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
+    std::cout << "Harmony passed: piano tools follow with no roll open (one step), scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
                  "save/load, undo, Global Pitch following.\n";
     return 0;
 }

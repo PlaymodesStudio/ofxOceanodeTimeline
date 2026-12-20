@@ -2842,4 +2842,6 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         edit();
         timeline.reharmonize(sequence);
     }
+    // ...and so does an arp that takes its chords from here.
+    if(timeline.refreshPianoTools(sequence) > 0) edit();
 }

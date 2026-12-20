@@ -1021,6 +1021,12 @@ public:
     // `apply` false only counts them. The root update runs it for every
     // timeline, in a timeline edit when anything changes.
     int reharmonize(ofxOceanodeTimelineSequence& sequence, bool apply = true);
+    // The piano roll tools (the Arp) keep their lanes' notes in step with
+    // what they derive them from (the Harmony track's chords...) whether or
+    // not a roll shows the lane: each tool's refresh on every lane it is on.
+    // In a timeline edit when anything changes; the lanes changed. Run by the
+    // root update, and by the Harmony row after its edits (the same step).
+    int refreshPianoTools(ofxOceanodeTimelineSequence& sequence);
     // Plays `pitches` on `trackId`'s instrument for `seconds` (a chord heard
     // when clicked on the Harmony track), as the keyboard would.
     void audition(const TimelineRef& ref, const std::string& trackId, const std::vector<int>& pitches, float seconds = 0.8f);
