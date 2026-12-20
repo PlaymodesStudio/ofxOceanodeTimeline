@@ -1824,9 +1824,20 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
     ImGui::BeginChild("##instrumentPads", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar);
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
     const auto chain = provider != nullptr ? provider->channelChain(*source) : std::vector<ofxOceanodeNodeModel*>{source};
-    auto* mixer = provider != nullptr ? provider->channelMixer(*source) : nullptr;
-    std::unordered_set<ofxOceanodeAbstractParameter*> bound;
-    timeline.collectBoundParameters(bound);
+    auto* mixer = provider != nullptr ? timeline.channelMixerOf(*source) : nullptr;
+    // The automated parameters (their knobs follow and can't be turned):
+    // found again four times a second, or when the patch changes. (Only
+    // asked for membership: a stale pointer in it is never followed.)
+    {
+        const uint64_t revision = container != nullptr ? container->getCanvasHistoryRevision() : 0;
+        if(ImGui::GetFrameCount() - boundParametersFrame >= 15 || revision != boundParametersRevision) {
+            boundParameters.clear();
+            timeline.collectBoundParameters(boundParameters);
+            boundParametersFrame = ImGui::GetFrameCount();
+            boundParametersRevision = revision;
+        }
+    }
+    const auto& bound = boundParameters;
     const ImU32 accent = ImGui::ColorConvertFloat4ToU32(ImVec4(track->color.r / 255.0f, track->color.g / 255.0f,
                                                                track->color.b / 255.0f, 1.0f));
     const float scale = ImGui::GetFontSize() / 13.0f;
@@ -2272,7 +2283,7 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
         ImGui::SetCursorPosY(top);
         ImGui::PushID(mixer);
         // Its strip: level, pan and a send to each return (the return tracks' names).
-        const int strip = provider != nullptr ? provider->channelStrip(*source) : -1;
+        const int strip = provider != nullptr ? timeline.channelStripOf(*source) : -1;
         std::vector<std::pair<std::string, std::string>> stripControls = {{"Level", "Level"}, {"Pan", "Pan"}};
         if(strip >= 0)
             for(const auto& [index, name] : timeline.returnsFor(*track))
@@ -2562,6 +2573,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     for(size_t i = 0; i < harmony.chords.size(); ++i) {
         const auto& chord = harmony.chords[i];
         const float x0 = xOf(chord.beat), x1 = xOf(chord.beat + chord.length);
+        if(x1 < zoneLeft || x0 > max.x) continue;   // (off screen: not drawn, not hovered)
         const auto k = theory::keyAt(harmony, chord.beat);
         const auto c = theory::toChord(chord);
         // Coloured by function: the tonic, dominants, others.

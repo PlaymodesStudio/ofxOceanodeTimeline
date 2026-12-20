@@ -1749,7 +1749,7 @@ std::map<ofxOceanodeNodeModel*, int> mixerStrips(const ofxOceanodeTimelineManage
     for(const auto& entry : manager.allTimelineSequences())
         for(const auto& track : entry.second->tracks)
             if(auto* node = manager.channelNode(track))
-                if(auto* mixer = provider->channelMixer(*node)) counts[mixer] = provider->stripCount(*mixer);
+                if(auto* mixer = manager.channelMixerOf(*node)) counts[mixer] = provider->stripCount(*mixer);
     return counts;
 }
 
@@ -1783,6 +1783,7 @@ void ofxOceanodeTimelineManager::requestChannel(const TimelineRef& ref, const st
 }
 
 void ofxOceanodeTimelineManager::serviceChannelRequests() {
+    forgetChannelMemo();   // (and again after the patch work below)
     serviceLiveInput();
     applyHarmonyFollowers();
     for(auto& [ref, sequence] : allTimelineSequences())
@@ -1992,13 +1993,56 @@ bool ofxOceanodeTimelineManager::hasChannelTracks() const {
     return false;
 }
 
+// What the channel tracks resolve to (a node by canvas and name, its mixer
+// and strip by following the patch), kept for the frame: the header, the
+// Track graph, the selection and the mixer sync ask for the same ones many
+// times a frame. Forgotten at a new frame, when the canvas history moves (a
+// node made, cabled or deleted), and after the timeline's own patch work.
+void ofxOceanodeTimelineManager::freshChannelMemo() const {
+    const uint64_t frame = ofGetFrameNum();
+    const uint64_t revision = container == nullptr ? 0 : container->getCanvasHistoryRevision();
+    if(channelMemo.frame == frame && channelMemo.revision == revision) return;
+    channelMemo.frame = frame;
+    channelMemo.revision = revision;
+    channelMemo.nodes.clear();
+    channelMemo.links.clear();
+}
+
+void ofxOceanodeTimelineManager::forgetChannelMemo() {
+    channelMemo.frame = ~uint64_t(0);
+    channelMemo.nodes.clear();
+    channelMemo.links.clear();
+}
+
 ofxOceanodeNodeModel* ofxOceanodeTimelineManager::channelNode(const ofxOceanodeTimelineTrack& track) const {
     if(!track.isChannelTrack() || container == nullptr) return nullptr;
+    freshChannelMemo();
+    const std::string key = track.channelCanvas + "\x1f" + track.channelSource;
+    if(const auto memo = channelMemo.nodes.find(key); memo != channelMemo.nodes.end()) return memo->second;
+    ofxOceanodeNodeModel* node = nullptr;
     auto* canvas = container->getContainerForCanvasID(track.channelCanvas);
-    if(canvas == nullptr) return nullptr;
-    const auto& nodes = canvas->getParameterGroupNodesMap();
-    const auto found = nodes.find(track.channelSource);
-    return found == nodes.end() || found->second == nullptr ? nullptr : &found->second->getNodeModel();
+    // (A canvas id it no longer finds gives the root back: not the channel's.)
+    const bool rootId = track.channelCanvas.empty() || track.channelCanvas == "Canvas" || track.channelCanvas == "0" ||
+                        track.channelCanvas == container->getCanvasID();
+    if(canvas != nullptr && (canvas != container || rootId)) {
+        const auto& nodes = canvas->getParameterGroupNodesMap();
+        const auto found = nodes.find(track.channelSource);
+        if(found != nodes.end() && found->second != nullptr) node = &found->second->getNodeModel();
+    }
+    channelMemo.nodes[key] = node;
+    return node;
+}
+
+const std::pair<ofxOceanodeNodeModel*, int>& ofxOceanodeTimelineManager::channelLink(ofxOceanodeNodeModel& node) const {
+    freshChannelMemo();
+    auto found = channelMemo.links.find(&node);
+    if(found != channelMemo.links.end()) return found->second;
+    std::pair<ofxOceanodeNodeModel*, int> link{nullptr, -1};
+    if(auto* provider = ofxOceanodeTimelineAudioGraph::provider()) {
+        link.first = provider->channelMixer(node);
+        link.second = link.first == nullptr ? -1 : provider->channelStrip(node);
+    }
+    return channelMemo.links.emplace(&node, link).first->second;
 }
 
 void ofxOceanodeTimelineManager::requestWaveChannel(const TimelineRef& ref, const std::string& trackId) {
@@ -2130,7 +2174,7 @@ ofxOceanodeNodeMacro* ofxOceanodeTimelineManager::trackMacro(const ofxOceanodeTi
     if(host == nullptr || host == container) return nullptr;
     // Beside its mixer: loose in the Song.
     if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
-        if(auto* mixer = provider->channelMixer(*source); mixer != nullptr && mixer->getHostContainer() == host) return nullptr;
+        if(auto* mixer = channelMixerOf(*source); mixer != nullptr && mixer->getHostContainer() == host) return nullptr;
     // A canvas other channels play from too is shared (the Song), not the track's.
     for(const auto& entry : allTimelineSequences())
         for(const auto& other : entry.second->tracks) {
@@ -2642,6 +2686,7 @@ bool ofxOceanodeTimelineManager::stepLinkedPatch(const SequenceSnapshot& entry, 
     } else {
         for(const auto& op : ops) if(!op.present) strip(op, false);
     }
+    forgetChannelMemo();   // (strips moved: what the frame found is stale)
     return true;
 }
 
@@ -3127,7 +3172,7 @@ std::vector<std::pair<int, std::string>> ofxOceanodeTimelineManager::returnsFor(
     std::vector<std::pair<int, std::string>> returns;
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
     auto* source = provider == nullptr ? nullptr : channelNode(track);
-    auto* mixer = source == nullptr ? nullptr : provider->channelMixer(*source);
+    auto* mixer = source == nullptr ? nullptr : channelMixerOf(*source);
     if(mixer == nullptr) return returns;
     const int count = provider->mixerStripCount(*mixer, 2);
     for(int index = 0; index < count; ++index) {
@@ -3282,11 +3327,19 @@ void ofxOceanodeTimelineManager::syncMixerTracks() {
     // a cheap signature), else every 15th update (each channel's strip is
     // found by following the patch).
     {
-        std::string signature;
+        // (A number, not a string built each frame: its name and colour too.)
+        uint64_t hash = 1469598103934665603ULL;
+        auto mix = [&hash](const std::string& text) { for(unsigned char ch : text) { hash ^= ch; hash *= 1099511628211ULL; } hash ^= 0xff; hash *= 1099511628211ULL; };
         for(const auto& entry : allTimelineSequences())
             for(const auto& track : entry.second->tracks)
-                if(track.isChannelTrack() || track.isMixerTrack())
-                    signature += track.id + "|" + track.parentId + "|" + (track.muted ? "M" : "-") + (track.solo ? "S" : "-") + "|";
+                if(track.isChannelTrack() || track.isMixerTrack()) {
+                    mix(track.id);
+                    mix(track.parentId);
+                    mix(track.name);
+                    hash ^= static_cast<uint64_t>(track.color.getHex()) * 4 + (track.muted ? 1 : 0) + (track.solo ? 2 : 0);
+                    hash *= 1099511628211ULL;
+                }
+        const std::string signature = std::to_string(hash);
         if(signature != mixerSyncSignature) { mixerSyncSignature = signature; mixerSyncFrame = 0; }
     }
     if(mixerSyncFrame > 0) { --mixerSyncFrame; return; }
@@ -3333,9 +3386,9 @@ void ofxOceanodeTimelineManager::syncMixerTracks() {
             if(!track.isChannelTrack()) continue;
             // A channel track plays into its nearest group folder's bus, else the master.
             auto* source = channelNode(track);
-            auto* mixer = source == nullptr ? nullptr : provider->channelMixer(*source);
+            auto* mixer = source == nullptr ? nullptr : channelMixerOf(*source);
             if(mixer == nullptr) continue;
-            const int strip = provider->channelStrip(*source);
+            const int strip = channelStripOf(*source);
             if(strip < 0) continue;
             int output = 0;
             for(std::string parent = track.parentId; !parent.empty();) {
@@ -3539,10 +3592,10 @@ std::string ofxOceanodeTimelineManager::syncStripSelection(ofxOceanodeTimelineSe
     int selectedStrip = -1;
     for(const auto& track : sequence.tracks) {
         auto* node = channelNode(track);
-        auto* mixer = node == nullptr ? nullptr : provider->channelMixer(*node);
+        auto* mixer = node == nullptr ? nullptr : channelMixerOf(*node);
         if(mixer == nullptr) continue;
         mixers.insert(mixer);
-        if(track.id == selected) { selectedMixer = mixer; selectedStrip = provider->channelStrip(*node); }
+        if(track.id == selected) { selectedMixer = mixer; selectedStrip = channelStripOf(*node); }
     }
     std::string clicked;
     for(auto* mixer : mixers) {
@@ -3554,8 +3607,8 @@ std::string ofxOceanodeTimelineManager::syncStripSelection(ofxOceanodeTimelineSe
         const int taken = provider->takeClickedStrip(*mixer);
         if(taken < 0 || !clicked.empty()) continue;
         for(const auto& track : sequence.tracks)
-            if(auto* node = channelNode(track); node != nullptr && provider->channelMixer(*node) == mixer &&
-               provider->channelStrip(*node) == taken) { clicked = track.id; break; }
+            if(auto* node = channelNode(track); node != nullptr && channelMixerOf(*node) == mixer &&
+               channelStripOf(*node) == taken) { clicked = track.id; break; }
     }
     return clicked;
 }
@@ -3582,6 +3635,15 @@ int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& s
                 if(!laneToolOn(lane)) continue;   // (only a lane a tool is on: the others cost nothing)
                 for(const auto& tool : tools) {
                     if(!tool.refresh) continue;
+                    // (Asked first, on the lane itself: nearly always nothing to do.)
+                    if(tool.stale) {
+                        std::set<int> none;
+                        ofxOceanodeTimelinePianoToolContext probe{lane, none, ofxOceanodeTimelineClipTime::sourceDuration(clip)};
+                        probe.harmony = &sequence.harmony;
+                        const auto* at = &clip;
+                        probe.toTimeline = [at](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*at, beat, 0); };
+                        if(!tool.stale(probe)) continue;
+                    }
                     // On a copy: the edit is opened only when it writes.
                     auto trial = lane;
                     std::set<int> none;
@@ -3609,6 +3671,38 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
     namespace theory = ofxOceanodeTimelineHarmonyTheory;
     int changes = 0;
     const auto& harmony = sequence.harmony;
+    // What the pass reads, as one number: the harmony, and each following
+    // lane's notes and where its clip sits. Unchanged since a pass found
+    // nothing to do: nothing to do (each frame asks; few edits change it).
+    uint64_t gate = 1469598103934665603ULL;
+    auto mix = [&gate](uint64_t v) { gate ^= v; gate *= 1099511628211ULL; };
+    for(const auto& key : harmony.keys) { mix(static_cast<uint64_t>(std::llround(key.beat * 960.0))); mix(static_cast<uint64_t>(key.tonic * 16 + key.mode)); }
+    for(const auto& chord : harmony.chords) {
+        mix(static_cast<uint64_t>(std::llround(chord.beat * 960.0)));
+        mix(static_cast<uint64_t>(std::llround(chord.length * 960.0)));
+        mix(static_cast<uint64_t>(chord.root * 31 + chord.bass + 7 + (chord.scale ? 1000 : 0)));
+        for(int v : chord.intervals) mix(static_cast<uint64_t>(v + 101));
+    }
+    bool anyFollowing = false;
+    for(const auto& track : sequence.tracks)
+        for(const auto& clip : track.clips)
+            for(const auto& lane : clip.lanes) {
+                if(lane.type != ofxOceanodeTimelineLaneType::PianoRoll || lane.pianoHarmony != 3 || laneToolOn(lane)) continue;
+                anyFollowing = true;
+                mix(static_cast<uint64_t>(std::llround(ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, 0.0, 0) * 960.0)));
+                mix(static_cast<uint64_t>(std::llround(ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, 1.0, 0) * 960.0)));
+                mix(static_cast<uint64_t>(lane.pianoFollowAs + 7));
+                for(const auto& note : lane.pianoNotes) {
+                    mix(static_cast<uint64_t>(std::llround(note.startBeat * 960.0)));
+                    mix(static_cast<uint64_t>(note.pitch * 4 + (note.harmonyRelative ? 1 : 0) + (note.slide ? 2 : 0)));
+                    mix(static_cast<uint64_t>(note.harmonyPitch + 300));
+                }
+            }
+    if(!anyFollowing) return 0;
+    if(!apply) {
+        const auto known = reharmonizeGates.find(&sequence);
+        if(known != reharmonizeGates.end() && known->second == gate) return 0;
+    }
     for(auto& track : sequence.tracks)
         for(auto& clip : track.clips)
             for(auto& lane : clip.lanes) {
@@ -3640,6 +3734,7 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
         invalidateEvaluationIndexes();
         invalidateSchedule();
     }
+    if(!apply && changes == 0) reharmonizeGates[&sequence] = gate;   // (in step: the next frames skip)
     return changes;
 }
 

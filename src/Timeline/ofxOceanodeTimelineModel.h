@@ -1800,6 +1800,9 @@ struct ofxOceanodeTimelinePianoTool {
     // lane's notes in step with what it derives them from (the arpeggio of
     // the source notes and curves). Must cost nothing when nothing changed.
     std::function<void(ofxOceanodeTimelinePianoToolContext&)> refresh;
+    // Optional: whether refresh would write now (read only, cheap). The
+    // timeline asks this every frame before copying a lane to refresh it.
+    std::function<bool(ofxOceanodeTimelinePianoToolContext&)> stale;
     // Optional: choices the tool rolls again in every repeat of the clip (the
     // Arp's "each loop" boxes). rerolls: whether the lane has any (cheap: asked
     // as playback is laid out). repeatNotes: the lane's notes for one repeat

@@ -10,6 +10,7 @@
 #include "imgui.h"
 #include <cstdint>
 #include <deque>
+#include <unordered_set>
 #include <functional>
 #include <map>
 #include <array>
@@ -1153,8 +1154,12 @@ private:
         std::uint64_t revision = 0;
         int frame = 0;
         std::vector<ofxOceanodeNodeModel*> chain;
+        std::vector<ofxOceanodeAbstractParameter*> on;   // each one's On switch (nullptr: none)
     };
     std::map<std::string, HeaderChain> headerChains;
+    std::unordered_set<ofxOceanodeAbstractParameter*> boundParameters;   // the Track graph's: what is automated
+    int boundParametersFrame = -100;
+    uint64_t boundParametersRevision = 0;
     float channelPanelHeight() const;
     // "Replace instrument/effect": a submenu of the models of its kind; the
     // chosen one takes the node's place (see requestReplaceNode).

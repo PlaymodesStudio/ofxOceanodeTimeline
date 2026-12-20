@@ -5333,6 +5333,12 @@ void ofxOceanodeTimelineController::draw() {
                     // (Only nodes of its canvas: another canvas's revision isn't watched.)
                     cached.chain.erase(std::remove_if(cached.chain.begin(), cached.chain.end(),
                         [&](ofxOceanodeNodeModel* node) { return node == nullptr || node->getHostContainer() != host; }), cached.chain.end());
+                    // Each one's On switch, found once (not every frame by name).
+                    cached.on.assign(cached.chain.size(), nullptr);
+                    for(size_t i = 0; i < cached.chain.size(); ++i)
+                        for(auto& entry : cached.chain[i]->getParameterGroup())
+                            if(auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(entry.get()))
+                                if(asciiLower(parameter->getName()) == "on" && parameter->valueType() == typeid(bool).name()) { cached.on[i] = parameter; break; }
                 }
                 const auto& chain = cached.chain;
                 const float chipsRight = pad.muteX - padSpacing;
@@ -5340,10 +5346,7 @@ void ofxOceanodeTimelineController::draw() {
                 const float h = ImGui::GetFontSize();
                 for(size_t i = 1; i < chain.size() && x < chipsRight - 12.0f; ++i) {
                     auto* node = chain[i];
-                    ofxOceanodeAbstractParameter* on = nullptr;
-                    for(auto& entry : node->getParameterGroup())
-                        if(auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(entry.get()))
-                            if(asciiLower(parameter->getName()) == "on" && parameter->valueType() == typeid(bool).name()) { on = parameter; break; }
+                    ofxOceanodeAbstractParameter* on = i < cached.on.size() ? cached.on[i] : nullptr;
                     const bool enabled = on == nullptr || on->cast<bool>().getParameter().get();
                     std::string label = node->getParameterGroup().getName();
                     if(label.size() > 10) label = label.substr(0, 9) + "~";
@@ -5638,8 +5641,8 @@ void ofxOceanodeTimelineController::draw() {
                 stripKind = ofxOceanodeTimelineManager::mixerKind(track);
                 stripIndex = timeline.mixerIndexOf(track);
             } else if(auto* node = trackInstrumentNode(timeline, track)) {
-                stripMixer = provider->channelMixer(*node);
-                stripIndex = provider->channelStrip(*node);
+                stripMixer = timeline.channelMixerOf(*node);
+                stripIndex = timeline.channelStripOf(*node);
             }
             ofxOceanodeTimelineAudioGraphProvider::StripControl level;
             if(stripMixer != nullptr && (stripKind == 3 || stripIndex >= 0) &&
@@ -5710,7 +5713,10 @@ void ofxOceanodeTimelineController::draw() {
            (track.isChannelTrack() ? soundTrack : !track.noteGroups.empty()))
             if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
                 if(auto* node = trackInstrumentNode(timeline, track)) {
-                    const float level = provider->channelLevel(*node);
+                    // (Through the frame's cached mixer and strip: no second walk of the patch.)
+                    auto* levelMixer = timeline.channelMixerOf(*node);
+                    const int levelStrip = levelMixer == nullptr ? -1 : timeline.channelStripOf(*node);
+                    const float level = levelStrip < 0 ? -1.0f : provider->mixerStripLevel(*levelMixer, 0, levelStrip);
                     if(level >= 0.0f) {
                         const float meterWidth = 5.0f, height = ImGui::GetFrameHeight();
                         const ImVec2 a(pad.muteX - meterWidth - 5.0f, pad.y), b(a.x + meterWidth, a.y + height);

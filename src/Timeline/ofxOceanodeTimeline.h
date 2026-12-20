@@ -6,6 +6,7 @@
 
 #include "ofxOceanodeTimelineModel.h"
 #include <array>
+#include <unordered_map>
 #include "ofxOceanodeTransport.h"
 #include "ofxOceanodeScheduling.h"
 #include "ofxOceanodeTimelineAliases.h"
@@ -930,6 +931,13 @@ public:
     void serviceChannelRequests();
     // The channel's instrument node; nullptr for an ordinary track or a gone node.
     ofxOceanodeNodeModel* channelNode(const ofxOceanodeTimelineTrack& track) const;
+    // The mixer a channel's node plays into and its strip there (nullptr, -1:
+    // none), as the provider finds them following the patch; kept for the
+    // frame (channelNode too), forgotten when the patch changes.
+    ofxOceanodeNodeModel* channelMixerOf(ofxOceanodeNodeModel& node) const { return channelLink(node).first; }
+    int channelStripOf(ofxOceanodeNodeModel& node) const { return channelLink(node).second; }
+    // Forget what the frame's lookups kept (after changing the patch or strips).
+    void forgetChannelMemo();
     // The channel's mixer strip takes the track's name and colour (after a
     // rename or a colour change), at the next update: strips rename node
     // parameters, never while a GUI draws them. Nothing for an ordinary track.
@@ -2664,6 +2672,15 @@ private:
     int projectChannels = 2;
     struct AdoptRequest { TimelineRef ref; std::string canvas, node; bool route = false; };
     std::vector<AdoptRequest> pendingAdoptions;
+    struct ChannelMemo {
+        uint64_t frame = ~uint64_t(0), revision = 0;
+        std::unordered_map<std::string, ofxOceanodeNodeModel*> nodes;
+        std::unordered_map<const ofxOceanodeNodeModel*, std::pair<ofxOceanodeNodeModel*, int>> links;
+    };
+    mutable ChannelMemo channelMemo;
+    std::unordered_map<const ofxOceanodeTimelineSequence*, uint64_t> reharmonizeGates;   // reharmonize: what it last found in step
+    void freshChannelMemo() const;
+    const std::pair<ofxOceanodeNodeModel*, int>& channelLink(ofxOceanodeNodeModel& node) const;
     std::map<std::string, int> mixerIndexMoves;   // mixer tracks' buses and returns found elsewhere (trackId|saved index)
     double loopStartBeat = 0.0;
     double loopEndBeat = 4.0;
