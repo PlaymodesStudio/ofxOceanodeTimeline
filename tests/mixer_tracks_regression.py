@@ -40,6 +40,7 @@ public:
     std::map<int, int> outputs;   // track strip -> 0 master, k bus k
     std::map<int, Strip> tracks;  // track strips' mute and solo
     std::vector<int> displayOrder;
+    int highlighted = -1, clicked = -1;
 };
 
 struct FakeProvider : ofxOceanodeTimelineAudioGraphProvider {
@@ -60,6 +61,8 @@ struct FakeProvider : ofxOceanodeTimelineAudioGraphProvider {
     ofxOceanodeNodeModel* songMixer(ofxOceanodeContainer&, bool, int) override { return mixer; }
     std::vector<Mixer::Strip>* list(int kind) { return kind == 1 ? &mixer->buses : kind == 2 ? &mixer->returns : nullptr; }
     void setStripDisplayOrder(ofxOceanodeNodeModel&, const std::vector<int>& order) override { mixer->displayOrder = order; }
+    void setHighlightedStrip(ofxOceanodeNodeModel&, int index) override { mixer->highlighted = index; }
+    int takeClickedStrip(ofxOceanodeNodeModel&) override { return std::exchange(mixer->clicked, -1); }
     int addMixerStrip(ofxOceanodeNodeModel&, int kind, const std::string& name, const ofColor&) override {
         auto* l = list(kind); if(l == nullptr) return -1;
         l->push_back({name});
@@ -215,6 +218,13 @@ int main(int, char**) {
     mixer.tracks[1].mute = false;   // by hand, in the mixer
     update();
     check(!mixer.tracks[1].mute, "A mute changed in the mixer stays until the track's changes");
+
+    // ---- Selection both ways.
+    check(model.syncStripSelection(*sequence, channels[0], true).empty() && mixer.highlighted == 0,
+          "The selected track's strip is outlined");
+    mixer.clicked = 1;
+    check(model.syncStripSelection(*sequence, channels[0], true) == channels[1], "A strip clicked in the mixer gives its track");
+    check(model.syncStripSelection(*sequence, std::string(), true).empty() && mixer.highlighted == -1, "Nothing selected: no outline");
 
     // ---- Saved and loaded; copies are plain.
     const auto saved = model.toJson();

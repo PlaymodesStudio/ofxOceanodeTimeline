@@ -2236,6 +2236,23 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
         pad(*chain[i], i > 0, static_cast<int>(i));
         insertAfter(*chain[i]);
     }
+    // A path that splits or merges on the way (patched by hand): the pads
+    // above are the line the timeline can see; the rest is on the canvas.
+    if(provider != nullptr && !provider->channelPathPlain(*source)) {
+        ImGui::SetCursorPosY(top);
+        ImGui::BeginChild("##handPatchedPad", ImVec2(140.0f * scale, padHeight), true, ImGuiWindowFlags_NoScrollbar);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Patched by hand");
+        ImGui::TextDisabled("Its path splits or\nmerges: reorder it\non the canvas.");
+        if(ImGui::Button("Show in canvas", ImVec2(-1.0f, 0.0f)))
+            if(auto* host = source->getHostContainer()) {
+                const auto& byName = host->getParameterGroupNodesMap();
+                const auto found = byName.find(source->getParameterGroup().getEscapedName());
+                if(found != byName.end() && found->second != nullptr) host->showNodeInCanvas(*found->second);
+            }
+        ImGui::EndChild();
+        ImGui::SameLine(0.0f, 3.0f * scale);
+    }
     if(mixer != nullptr) {
         ImGui::SetCursorPosY(top);
         ImGui::PushID(mixer);

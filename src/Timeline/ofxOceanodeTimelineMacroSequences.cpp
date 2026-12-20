@@ -3378,3 +3378,34 @@ bool ofxOceanodeTimelineManager::setChannelTrack(ofxOceanodeTimelineSequence& se
     syncChannelStrip(*track);
     return true;
 }
+
+std::string ofxOceanodeTimelineManager::syncStripSelection(ofxOceanodeTimelineSequence& sequence, const std::string& selected,
+                                                          bool highlight) {
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    if(provider == nullptr) return {};
+    // The mixers its channel tracks play into (by their sound node: cheap).
+    std::set<ofxOceanodeNodeModel*> mixers;
+    ofxOceanodeNodeModel* selectedMixer = nullptr;
+    int selectedStrip = -1;
+    for(const auto& track : sequence.tracks) {
+        auto* node = channelNode(track);
+        auto* mixer = node == nullptr ? nullptr : provider->channelMixer(*node);
+        if(mixer == nullptr) continue;
+        mixers.insert(mixer);
+        if(track.id == selected) { selectedMixer = mixer; selectedStrip = provider->channelStrip(*node); }
+    }
+    std::string clicked;
+    for(auto* mixer : mixers) {
+        if(highlight) {
+            const int strip = mixer == selectedMixer ? selectedStrip : -1;
+            auto& sent = highlightedStrips[mixer];
+            if(sent != strip + 1) { provider->setHighlightedStrip(*mixer, strip); sent = strip + 1; }
+        }
+        const int taken = provider->takeClickedStrip(*mixer);
+        if(taken < 0 || !clicked.empty()) continue;
+        for(const auto& track : sequence.tracks)
+            if(auto* node = channelNode(track); node != nullptr && provider->channelMixer(*node) == mixer &&
+               provider->channelStrip(*node) == taken) { clicked = track.id; break; }
+    }
+    return clicked;
+}

@@ -68,6 +68,9 @@ public:
     // signal order, starting with `source` itself (the track graph's
     // pads). Default: `source` alone.
     virtual std::vector<ofxOceanodeNodeModel*> channelChain(ofxOceanodeNodeModel& source) { return {&source}; }
+    // Whether that path is a straight line (no split or merge on the way):
+    // when not, the track graph says it is patched by hand.
+    virtual bool channelPathPlain(ofxOceanodeNodeModel& /*source*/) { return true; }
     // The mixer that path reaches (the panel's last pad opens its window);
     // nullptr when none.
     virtual ofxOceanodeNodeModel* channelMixer(ofxOceanodeNodeModel& /*source*/) { return nullptr; }
@@ -150,6 +153,10 @@ public:
     // The order the mixer's window shows its track strips in (the timeline's
     // track order): only the view, no strip moves.
     virtual void setStripDisplayOrder(ofxOceanodeNodeModel& /*mixer*/, const std::vector<int>& /*order*/) {}
+    // Selection both ways: the selected track's strip outlined in the mixer's
+    // window (-1: none), and the track strip last clicked there (taken once).
+    virtual void setHighlightedStrip(ofxOceanodeNodeModel& /*mixer*/, int /*index*/) {}
+    virtual int takeClickedStrip(ofxOceanodeNodeModel& /*mixer*/) { return -1; }
     // The last bus or return out (undo), or back with its settings (redo).
     virtual bool removeLastMixerStrip(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/) { return false; }
     virtual bool appendMixerStrip(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, const ofJson& /*state*/) { return false; }

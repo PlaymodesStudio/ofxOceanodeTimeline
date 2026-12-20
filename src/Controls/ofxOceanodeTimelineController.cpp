@@ -2920,7 +2920,17 @@ void ofxOceanodeTimelineController::draw() {
                 channelPanelTrack = selected->id;
     // The keyboard plays the selected instrument track (while none is armed):
     // the one in the window last focused.
-    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) timeline.setLiveTrack(scopeRef(), channelPanelTrack);
+    const bool timelineFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    if(timelineFocused) timeline.setLiveTrack(scopeRef(), channelPanelTrack);
+    // Its strip outlined in the mixer; a strip clicked there selects its track.
+    {
+        const std::string selected = selectedTracks.size() == 1 ? *selectedTracks.begin() : std::string();
+        const std::string clicked = timeline.syncStripSelection(scope(timeline), selected, timelineFocused);
+        if(!clicked.empty() && clicked != selected) {
+            selectedClips.clear();
+            selectedTracks = {clicked};
+        }
+    }
     const float channelPanelReserve = channelPanelTrack.empty() ? 0.0f : channelPanelHeight();
     const ImVec2 timelineAreaMin = ImGui::GetCursorScreenPos();
     const ImVec2 timelineAreaMax(timelineAreaMin.x + availableWidth,

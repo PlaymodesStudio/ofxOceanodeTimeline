@@ -485,6 +485,11 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     beside "as Instrument...": a channel track playing it, when its sound
     reaches a Mixer Pro strip (else greyed out, saying so). It doesn't offer
     to route an unpatched node to the Song mixer yet.
+  - Selection both ways: the selected channel track's strip is outlined in
+    the Mixer Pro window (a highlight of its own, not the strip's EQ panel),
+    and clicking a track strip there selects its track.
+  - A channel whose path splits or merges on the way gets a "Patched by
+    hand" pad (with Show in canvas) between its chain and its mixer pad.
   - Harmony: a track's menu has "Follow harmony" (Off / Show / Snap) for
     all its piano rolls (and shows the Harmony track); a new clip on a
     following track follows too.

@@ -983,6 +983,10 @@ public:
     // automation pointing at it. At the next update; each is one undo step
     // (timeline, canvas and strips together). Other tracks: as before.
     void requestDeleteChannelTrack(const TimelineRef& ref, const std::string& trackId);
+    // Selection between a timeline and its mixers: `selected`'s strip is
+    // outlined in its mixer's window (when `highlight`), and a track strip
+    // clicked there gives back its track's id (empty: none).
+    std::string syncStripSelection(ofxOceanodeTimelineSequence& sequence, const std::string& selected, bool highlight);
     // A node patched by hand, whose sound reaches a mixer strip, as a channel
     // track ("Add to Timeline as Channel"): an instrument track playing it
     // (as "as Instrument" makes, without its dialog), its strip named after
@@ -2259,6 +2263,7 @@ private:
     void syncMixerTracks();
     uint64_t mixerSyncFrame = 0;   // updates until the next sync
     std::string mixerSyncSignature;
+    std::map<const ofxOceanodeNodeModel*, int> highlightedStrips;
     std::map<std::string, std::string> mixerLooksSent;   // what each strip was last given
     void serviceTrackRequests();
     std::deque<std::string> channelErrors;
