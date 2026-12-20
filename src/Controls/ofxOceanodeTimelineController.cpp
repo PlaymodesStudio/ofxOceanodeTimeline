@@ -5947,6 +5947,22 @@ void ofxOceanodeTimelineController::draw() {
                             drawReplaceMenu(timeline, *synth, false);
                 }
             }
+            // Promote / release: a plain instrument track as a channel track
+            // (its graph and strip follow it), or a channel track plain again.
+            if(!track.noteGroups.empty() && !track.isWaveTrack && ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
+                const char* label = track.isChannelTrack() ? "Make it a plain instrument track" : "Make it a channel track";
+                if(ImGui::MenuItem(label)) {
+                    std::string error;
+                    if(!timeline.setChannelTrack(scope(timeline), track.id, !track.isChannelTrack(), error)) {
+                        channelErrorMessage = error;
+                        requestChannelErrorPopup = true;
+                    }
+                }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip(track.isChannelTrack()
+                        ? "It stops being a channel: no Track graph or strip link, Delete and Duplicate copy only the track. Its nodes stay."
+                        : "Its instrument's graph shows in the Track graph and its mixer strip follows the track (its sound must reach a Mixer Pro).");
+            }
             // The timeline's harmony over this track's piano rolls (each
             // lane's Harmony setting, set for all of them at once).
             {

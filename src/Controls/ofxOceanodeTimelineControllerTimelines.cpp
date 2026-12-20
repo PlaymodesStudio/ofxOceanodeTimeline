@@ -1971,19 +1971,31 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
     // chainIndex: its place in the chain (-1: not in it). An effect's name
     // drags it; dropped on a pad, it goes right after that pad.
     auto pad = [&](ofxOceanodeNodeModel& node, bool removable, int chainIndex) {
-        std::vector<ofxOceanodeAbstractParameter*> controls;
+        std::vector<ofxOceanodeAbstractParameter*> controls, every;
         ofxOceanodeAbstractParameter* on = nullptr;
         for(auto& entry : node.getParameterGroup()) {
             auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(entry.get());
             if(parameter == nullptr) continue;
             if(ofToLower(parameter->getName()) == "on" && parameter->valueType() == typeid(bool).name()) on = parameter;
-            if(padParameter(*parameter)) controls.push_back(parameter);
+            if(padParameter(*parameter)) every.push_back(parameter);
         }
+        // The controls chosen for it (all, until some are), and whether it is folded.
+        const std::string padKey = node.getParameterGroup().getEscapedName();
+        const auto chosenIt = track->padControls.find(padKey);
+        const std::vector<std::string>* chosen = chosenIt == track->padControls.end() || chosenIt->second.empty() ? nullptr : &chosenIt->second;
+        for(auto* parameter : every)
+            if(chosen == nullptr || std::find(chosen->begin(), chosen->end(), parameter->getName()) != chosen->end())
+                controls.push_back(parameter);
+        const bool folded = std::find(track->foldedPads.begin(), track->foldedPads.end(), padKey) != track->foldedPads.end();
+        auto editTrack = [&]() -> ofxOceanodeTimelineTrack* {
+            timeline.beginTimelineEdit(sequence);
+            return timeline.getTrack(sequence, track->id);
+        };
         // A node with an editor window of its own (box synths): that window
         // holds its controls; the pad opens it.
         const bool ownWindow = node.canShowNodeWindow();
-        const int columns = ownWindow ? 0 : static_cast<int>((controls.size() + 1) / 2);
-        const float width = std::max(150.0f * scale, columns * columnWidth + 14.0f * scale);
+        const int columns = ownWindow || folded ? 0 : static_cast<int>((controls.size() + 1) / 2);
+        const float width = folded ? 120.0f * scale : std::max(150.0f * scale, columns * columnWidth + 14.0f * scale);
         ImGui::PushID(&node);
         ImGui::BeginChild("##pad", ImVec2(width, padHeight), true, ImGuiWindowFlags_NoScrollbar);
         // Its title bar: a soft wash of the track's colour; right-click for its menu.
@@ -2013,6 +2025,34 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             }
             if(node.canShowNodeWindow() && ImGui::MenuItem("Open editor")) node.showNodeWindow();
             customGuiMenuItems(&node);
+            // Folded to its title; and which of its controls the pad shows.
+            if(ImGui::MenuItem(folded ? "Unfold" : "Fold")) {
+                if(auto* edited = editTrack()) {
+                    auto& list = edited->foldedPads;
+                    if(folded) list.erase(std::remove(list.begin(), list.end(), padKey), list.end());
+                    else list.push_back(padKey);
+                }
+            }
+            if(!ownWindow && !every.empty() && ImGui::BeginMenu("Choose controls")) {
+                if(ImGui::MenuItem("All of them", nullptr, chosen == nullptr))
+                    if(auto* edited = editTrack()) edited->padControls.erase(padKey);
+                ImGui::Separator();
+                for(auto* parameter : every) {
+                    const bool shown = chosen == nullptr || std::find(chosen->begin(), chosen->end(), parameter->getName()) != chosen->end();
+                    if(ImGui::MenuItem(parameter->getName().c_str(), nullptr, shown)) {
+                        if(auto* edited = editTrack()) {
+                            // From "all": every one but this; else this one in or out.
+                            auto list = chosen != nullptr ? *chosen : std::vector<std::string>();
+                            if(chosen == nullptr) for(auto* p : every) list.push_back(p->getName());
+                            if(shown) list.erase(std::remove(list.begin(), list.end(), parameter->getName()), list.end());
+                            else list.push_back(parameter->getName());
+                            if(list.size() == every.size() || list.empty()) edited->padControls.erase(padKey);
+                            else edited->padControls[padKey] = list;
+                        }
+                    }
+                }
+                ImGui::EndMenu();
+            }
             if(on != nullptr) {
                 if(ImGui::MenuItem(chainIndex > 0 ? "Bypass" : "Off", nullptr, !enabledNow))
                     on->cast<bool>().getParameter().set(!enabledNow);
@@ -2051,7 +2091,13 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             if(ImGui::SmallButton("x##removeEffect")) timeline.requestRemoveEffect(node);
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this effect: what feeds it then feeds what it fed.");
         }
-        if(ownWindow) {
+        if(folded) {
+            ImGui::Spacing();
+            if(ImGui::SmallButton("Unfold##unfoldPad"))
+                if(auto* edited = editTrack())
+                    edited->foldedPads.erase(std::remove(edited->foldedPads.begin(), edited->foldedPads.end(), padKey), edited->foldedPads.end());
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Show its controls (folded from its title's right-click menu)");
+        } else if(ownWindow) {
             ImGui::SameLine();
             if(ImGui::SmallButton("Edit")) node.showNodeWindow();
             ImGui::Spacing();

@@ -648,6 +648,8 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         if(!track.macroFoldedTimelines.empty()) trackJson["macroFoldedTimelines"] = track.macroFoldedTimelines;
     }
     // Only when set: older builds ignore the keys and load an instrument track.
+    if(!track.foldedPads.empty()) trackJson["foldedPads"] = track.foldedPads;
+    if(!track.padControls.empty()) trackJson["padControls"] = track.padControls;
     if(track.isMixerTrack()) {
         trackJson["mixerRole"] = track.mixerRole;
         trackJson["mixerIndex"] = track.mixerIndex;
@@ -1231,6 +1233,14 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
         // (A file before version 15 left it out for the canvas's then-default timeline: "tl_1" now.)
         track.macroTimeline = track.macroCanvas.empty() ? std::string() : trackJson.value("macroTimeline", std::string());
         if(!track.macroCanvas.empty() && track.macroTimeline.empty()) track.macroTimeline = "tl_1";
+        if(trackJson.contains("foldedPads") && trackJson["foldedPads"].is_array())
+            for(const auto& name : trackJson["foldedPads"]) if(name.is_string()) track.foldedPads.push_back(name.get<std::string>());
+        if(trackJson.contains("padControls") && trackJson["padControls"].is_object())
+            for(const auto& [node, names] : trackJson["padControls"].items()) {
+                if(!names.is_array()) continue;
+                auto& list = track.padControls[node];
+                for(const auto& name : names) if(name.is_string()) list.push_back(name.get<std::string>());
+            }
         track.mixerRole = trackJson.value("mixerRole", std::string());
         track.mixerIndex = track.mixerRole.empty() ? -1 : trackJson.value("mixerIndex", -1);
         track.mixerCanvas = track.mixerRole.empty() ? std::string() : trackJson.value("mixerCanvas", std::string());

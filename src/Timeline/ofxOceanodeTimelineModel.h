@@ -1556,6 +1556,11 @@ struct ofxOceanodeTimelineTrack {
     int mixerIndex = -1;
     std::string mixerCanvas, mixerNode;
     bool isMixerTrack() const { return !mixerRole.empty(); }
+    // Its Track graph's pads, by node (escaped name): folded to their title,
+    // and the controls a pad shows when chosen (empty: all of them). Saved
+    // only when set.
+    std::vector<std::string> foldedPads;
+    std::map<std::string, std::vector<std::string>> padControls;
 };
 // Two neighbouring clips of a Macro Morphing Track that overlap: the
 // transition from the earlier one into the later one, over these beats.

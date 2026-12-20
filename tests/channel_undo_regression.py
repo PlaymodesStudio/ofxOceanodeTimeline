@@ -249,6 +249,37 @@ int main(int, char**) {
     check(model.getTrack(*sequence, copyId) == nullptr && synths() == before && mixer.strips.size() == 3,
           "The later canvas edit stays, and so do the copy's node and strip");
 
+    // ---- Promote / release, and a node patched by hand as a channel.
+    {
+        owner->beginCanvasEdit();
+        auto* handNode = owner->createNodeFromName("Key Synth");
+        auto& hand = static_cast<KeySynth&>(handNode->getNodeModel());
+        const int strip = (int)mixer.strips.size();
+        mixer.strips.push_back({{"name", "Hand"}});
+        owner->createConnection(hand.getOceanodeParameter(hand.out), mixer.input(strip));
+        owner->endCanvasEdit();
+        ofxOceanodeTimelineInstrument instrument;
+        hand.getTimelineInstrument(instrument);
+        const auto plain = model.createInstrumentTrack(*sequence, "Plain", instrument, 0.0, 4.0);
+        check(!model.getTrack(*sequence, plain)->isChannelTrack(), "A plain instrument track");
+        std::string why;
+        check(model.setChannelTrack(*sequence, plain, true, why) && model.getTrack(*sequence, plain)->isChannelTrack() &&
+              model.channelNode(*model.getTrack(*sequence, plain)) == &hand, "Promoted: a channel track of its synth " + why);
+        check(model.setChannelTrack(*sequence, plain, false, why) && !model.getTrack(*sequence, plain)->isChannelTrack(), "Released");
+        check(model.canAdoptChannel(hand), "A node reaching a strip can be adopted");
+        const auto adopted = model.adoptChannel(ref, hand, why);
+        check(!adopted.empty() && model.getTrack(*sequence, adopted)->isChannelTrack(), "Added to the timeline as a channel " + why);
+        // The Track graph's pad settings are saved with the track.
+        if(auto* t = model.getTrack(*sequence, adopted)) { t->foldedPads = {"Key_Synth_9"}; t->padControls["Key_Synth_9"] = {"Cutoff"}; }
+        const auto json = model.toJson();
+        model.clear();
+        model.fromJson(json);
+        sequence = model.timelineFor(model.timelinesOfCanvas("").front());
+        const auto* back = model.getTrack(*sequence, adopted);
+        check(back != nullptr && back->foldedPads.size() == 1 && back->padControls.count("Key_Synth_9") == 1 &&
+              back->padControls.at("Key_Synth_9") == std::vector<std::string>{"Cutoff"}, "Folded pads and chosen controls saved");
+    }
+
     ofxOceanodeTimelineAudioGraph::setProvider(nullptr);
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Channel undo passed: make, delete (strips shift and come back), duplicate, a patch that moved on.\n";

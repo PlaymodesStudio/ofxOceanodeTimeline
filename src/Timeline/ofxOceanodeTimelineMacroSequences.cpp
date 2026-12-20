@@ -3311,3 +3311,70 @@ void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
         }
     }
 }
+
+// ---- Channel tracks from tracks and nodes made by hand ----
+
+namespace {
+// The node whose sound a played node makes (a Piano Roll's synth), when it
+// reaches a mixer strip; nullptr when not.
+ofxOceanodeNodeModel* soundReachingMixer(ofxOceanodeNodeModel& played) {
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    if(provider == nullptr) return nullptr;
+    auto* sound = provider->soundSource(played);
+    if(sound == nullptr) sound = &played;
+    return provider->channelMixer(*sound) != nullptr && provider->channelStrip(*sound) >= 0 ? sound : nullptr;
+}
+}
+
+bool ofxOceanodeTimelineManager::canAdoptChannel(ofxOceanodeNodeModel& node) const {
+    return soundReachingMixer(node) != nullptr;
+}
+
+std::string ofxOceanodeTimelineManager::adoptChannel(const TimelineRef& ref, ofxOceanodeNodeModel& node, std::string& error) {
+    auto* sequence = timelineFor(ref);
+    ofxOceanodeTimelineInstrument instrument;
+    if(sequence == nullptr) { error = "The timeline is gone."; return {}; }
+    if(!node.getTimelineInstrument(instrument)) { error = "It takes no notes."; return {}; }
+    auto* sound = soundReachingMixer(node);
+    if(sound == nullptr) { error = "Its sound reaches no mixer strip: patch it into a Mixer Pro first."; return {}; }
+    beginTimelineEdit(*sequence);
+    const std::string trackId = createInstrumentTrack(*sequence, node.getParameterGroup().getName(), instrument, 0.0,
+                                                      beatsPerBarOf(*sequence));
+    auto* track = trackId.empty() ? nullptr : getTrack(*sequence, trackId);
+    if(track == nullptr) { error = "Its track could not be made."; return {}; }
+    track->channelSource = sound->getParameterGroup().getEscapedName();
+    track->channelCanvas = sound->getHostContainer() != nullptr ? sound->getHostContainer()->getCanvasID() : std::string();
+    syncChannelStrip(*track);
+    return trackId;
+}
+
+bool ofxOceanodeTimelineManager::setChannelTrack(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, bool channel,
+                                                 std::string& error) {
+    auto* track = getTrack(sequence, trackId);
+    if(track == nullptr) { error = "The track is gone."; return false; }
+    if(!channel) {
+        if(!track->isChannelTrack()) return true;
+        beginTimelineEdit(sequence);
+        track = getTrack(sequence, trackId);
+        track->channelSource.clear();
+        track->channelCanvas.clear();
+        return true;
+    }
+    if(track->isChannelTrack()) return true;
+    // Its instrument: the node its notes' gate (or pitch) drives.
+    ofxOceanodeNodeModel* played = nullptr;
+    if(!track->noteGroups.empty() && container != nullptr)
+        for(const auto* id : {&track->noteGroups.front().gateBindingId, &track->noteGroups.front().pitchBindingId})
+            for(const auto& binding : track->bindings)
+                if(played == nullptr && binding.id == *id && !binding.parameterPath.empty())
+                    if(auto* parameter = container->findTimelineParameter(binding.parameterPath)) played = parameter->getNodeModel();
+    if(played == nullptr) { error = "It plays no instrument."; return false; }
+    auto* sound = soundReachingMixer(*played);
+    if(sound == nullptr) { error = "Its instrument's sound reaches no mixer strip: patch it into a Mixer Pro first."; return false; }
+    beginTimelineEdit(sequence);
+    track = getTrack(sequence, trackId);
+    track->channelSource = sound->getParameterGroup().getEscapedName();
+    track->channelCanvas = sound->getHostContainer() != nullptr ? sound->getHostContainer()->getCanvasID() : std::string();
+    syncChannelStrip(*track);
+    return true;
+}

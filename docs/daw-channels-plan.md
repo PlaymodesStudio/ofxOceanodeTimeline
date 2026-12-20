@@ -474,6 +474,17 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     reach the mixer at once (a cheap signature), the rest every 15 updates.
   - Only tracks that make sound (instrument and wave channels, mixer
     tracks) have a meter and a volume knob: automation tracks never.
+  - Pads: a pad's title menu folds it to its name (an Unfold button
+    brings it back) and "Choose controls" picks which of its controls it
+    shows (all, until some are chosen). Saved with the track
+    (`foldedPads`, `padControls`).
+  - Promote / release: an instrument track's menu "Make it a channel track"
+    (its instrument's sound must reach a Mixer Pro strip) or "Make it a
+    plain instrument track" (its nodes stay).
+  - "Add to Timeline as Channel" on an instrument node's canvas menu,
+    beside "as Instrument...": a channel track playing it, when its sound
+    reaches a Mixer Pro strip (else greyed out, saying so). It doesn't offer
+    to route an unpatched node to the Song mixer yet.
   - Harmony: a track's menu has "Follow harmony" (Off / Show / Snap) for
     all its piano rolls (and shows the Harmony track); a new clip on a
     following track follows too.

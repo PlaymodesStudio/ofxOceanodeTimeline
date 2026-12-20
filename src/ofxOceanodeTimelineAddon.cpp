@@ -438,6 +438,27 @@ public:
                 ImGui::CloseCurrentPopup();
             };
             ImGui::Separator();
+            // A channel track too, when its sound reaches a mixer strip (a DAW track: its graph and strip follow it).
+            if(!chords && ofxOceanodeTimelineAudioGraph::provider() != nullptr && !candidates.empty()) {
+                const bool reaches = manager.canAdoptChannel(model);
+                auto adopt = [&](const TimelineRef& ref) {
+                    std::string error;
+                    if(manager.adoptChannel(ref, model, error).empty()) ofLogWarning("ofxOceanodeTimeline") << "Add as Channel: " << error;
+                    ImGui::CloseCurrentPopup();
+                };
+                ImGui::BeginDisabled(!reaches);
+                if(candidates.size() == 1) {
+                    if(ImGui::Selectable("Add to Timeline as Channel")) adopt(candidates.front());
+                } else if(ImGui::BeginMenu("Add to Timeline as Channel")) {
+                    for(const auto& ref : candidates)
+                        if(ImGui::MenuItem((timelineLabel(ref) + "##channel" + ofxOceanodeTimelineManager::timeSourceId(ref)).c_str())) adopt(ref);
+                    ImGui::EndMenu();
+                }
+                ImGui::EndDisabled();
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip(reaches ? "A channel track playing it: its graph shows in the Track graph, its mixer strip follows the track."
+                                              : "Its sound reaches no Mixer Pro strip: patch it into one first (or make a track with + Track > Instrument).");
+            }
             if(candidates.empty()) {
                 if(ImGui::Selectable((std::string(label) + ": New Timeline...").c_str())) newTimelineOn(canvases.back(), parameter);
                 if(ImGui::IsItemHovered())
