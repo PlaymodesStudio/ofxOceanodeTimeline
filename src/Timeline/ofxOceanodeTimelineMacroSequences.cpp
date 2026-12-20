@@ -1785,6 +1785,8 @@ void ofxOceanodeTimelineManager::requestChannel(const TimelineRef& ref, const st
 void ofxOceanodeTimelineManager::serviceChannelRequests() {
     serviceLiveInput();
     applyHarmonyFollowers();
+    for(auto& [ref, sequence] : allTimelineSequences())
+        if(reharmonize(*sequence, false) > 0) { beginTimelineEdit(*sequence); reharmonize(*sequence, true); }
     serviceMacroControlEdits();
     serviceTrackRequests();
     serviceMixerTracks();
@@ -3408,4 +3410,39 @@ std::string ofxOceanodeTimelineManager::syncStripSelection(ofxOceanodeTimelineSe
                provider->channelStrip(*node) == taken) { clicked = track.id; break; }
     }
     return clicked;
+}
+
+int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequence, bool apply) {
+    namespace theory = ofxOceanodeTimelineHarmonyTheory;
+    int changes = 0;
+    const auto& harmony = sequence.harmony;
+    for(auto& track : sequence.tracks)
+        for(auto& clip : track.clips)
+            for(auto& lane : clip.lanes) {
+                if(lane.type != ofxOceanodeTimelineLaneType::PianoRoll || lane.pianoHarmony != 3) continue;
+                for(auto& note : lane.pianoNotes) {
+                    if(note.slide) continue;
+                    const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, note.startBeat, 0);
+                    if(!note.harmonyRelative || note.pitch != note.harmonyPitch) {
+                        // New, or edited: where it is now.
+                        ++changes;
+                        if(!apply) continue;
+                        theory::placeOf(harmony, beat, lane.pianoFollowAs, note.pitch, note.harmonyDegree, note.harmonyOctave, note.harmonyOffset);
+                        note.harmonyRelative = true;
+                        note.harmonyPitch = note.pitch;
+                        continue;
+                    }
+                    const int pitch = theory::pitchOf(harmony, beat, lane.pianoFollowAs, note.harmonyDegree, note.harmonyOctave, note.harmonyOffset);
+                    if(pitch == note.pitch) continue;
+                    ++changes;
+                    if(!apply) continue;
+                    note.pitch = pitch;
+                    note.harmonyPitch = pitch;
+                }
+            }
+    if(apply && changes > 0) {
+        invalidateEvaluationIndexes();
+        invalidateSchedule();
+    }
+    return changes;
 }

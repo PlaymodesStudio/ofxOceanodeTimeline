@@ -230,15 +230,32 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
     ImGui::EndDisabled();
     // The timeline's harmony track over the roll.
     propertyLabel("Harmony");
-    static const char* harmonyModes[3] = {"Off", "Show", "Snap"};
+    static const char* harmonyModes[4] = {"Off", "Show", "Snap", "Follow"};
     ImGui::SetNextItemWidth(90.0f);
-    if(ImGui::BeginCombo("##pianoHarmony", harmonyModes[std::clamp(lane->pianoHarmony, 0, 2)])) {
-        for(int m = 0; m < 3; ++m) if(ImGui::Selectable(harmonyModes[m], lane->pianoHarmony == m)) lane->pianoHarmony = m;
+    if(ImGui::BeginCombo("##pianoHarmony", harmonyModes[std::clamp(lane->pianoHarmony, 0, 3)])) {
+        for(int m = 0; m < 4; ++m) if(ImGui::Selectable(harmonyModes[m], lane->pianoHarmony == m)) lane->pianoHarmony = m;
         ImGui::EndCombo();
+    }
+    if(lane->pianoHarmony == 3) {
+        ImGui::SameLine();
+        static const char* followAs[3] = {"Chord", "Scale", "Bass"};
+        ImGui::SetNextItemWidth(70.0f);
+        if(ImGui::BeginCombo("##pianoFollowAs", followAs[std::clamp(lane->pianoFollowAs, 0, 2)])) {
+            for(int m = 0; m < 3; ++m)
+                if(ImGui::Selectable(followAs[m], lane->pianoFollowAs == m)) {
+                    lane->pianoFollowAs = m;
+                    for(auto& note : lane->pianoNotes) note.harmonyRelative = false;   // placed again, as they sound now
+                }
+            ImGui::EndCombo();
+        }
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("What its notes count in: the chord's tones, the chord's scale, or semitones above the root (bass lines).");
     }
     if(ImGui::IsItemHovered())
         ImGui::SetTooltip("The timeline's Harmony track (+ Track > Harmony) over the roll.\nShow: chord names, and the rows shaded per chord (its tones bright, its scale mid).\n"
-                          "Snap: as Show, and drawn or moved notes land on the scale sounding there (Shift: on a chord tone).");
+                          "Snap: as Show, and drawn or moved notes land on the scale sounding there (Shift: on a chord tone).\n"
+                          "Follow: as Snap, and the notes keep their place in the harmony: change a chord and they move with it.\n"
+                          "Hold C and click: the chord sounding there, as a stack of notes.");
     propertyLabel("Seed", smallButtonReserve("New##pianoSeed"));
     ImGui::DragInt("##Seed", &lane->probabilitySeed, 1.0f, 0, 99999);
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Which notes a probability below 100%% lets through.\nChange it for another pattern.");
@@ -654,7 +671,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     const auto& harmony = sequence.harmony;
     const bool harmonyShown = lane->pianoHarmony > 0 && (!harmony.chords.empty() || !harmony.keys.empty());
     auto harmonySnap = [&](double sourceBeat, int pitch) {
-        if(lane->pianoHarmony != 2 || !harmonyShown) return pitch;
+        if(lane->pianoHarmony < 2 || !harmonyShown) return pitch;
         uint16_t tones = 0, scaleMask = 0;
         ofxOceanodeTimelineHarmonyTheory::masksAt(harmony, ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, sourceBeat, 0),
                                                   tones, scaleMask);
@@ -1571,8 +1588,16 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                     return note.startBeat < snappedSource + duration && note.startBeat + note.durationBeats > snappedSource;
                 }), lane->pianoNotes.end());
             }
+            // The chord brush (C held): the chord sounding there, as a stack.
+            const auto stack = harmonyShown && ImGui::IsKeyDown(ImGuiKey_C)
+                ? ofxOceanodeTimelineHarmonyTheory::chordStack(harmony, ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, snappedSource, 0), pitch)
+                : std::vector<int>();
+            for(size_t k = 1; k < stack.size(); ++k)
+                lane->pianoNotes.push_back({std::max(0.0, snappedSource), duration, std::clamp(stack[k], lowPitch, highPitch),
+                                            lane->pianoDefaultVelocity, 1.0f});
             lane->pianoNotes.push_back({std::max(0.0, snappedSource), duration,
-                                        std::clamp(harmonySnap(snappedSource, snapToPianoScale(*lane, pitch, lowPitch, highPitch)), lowPitch, highPitch),
+                                        stack.empty() ? std::clamp(harmonySnap(snappedSource, snapToPianoScale(*lane, pitch, lowPitch, highPitch)), lowPitch, highPitch)
+                                                      : std::clamp(stack.front(), lowPitch, highPitch),
                                         lane->pianoDefaultVelocity, 1.0f});
             pianoDragNoteIndex = static_cast<int>(lane->pianoNotes.size()) - 1;
             pianoSelectedNoteIndices.insert(pianoDragNoteIndex);

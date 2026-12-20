@@ -323,3 +323,22 @@ the last sounding value, so older builds still open the file.
   take no timestamped events).
 - Test: `tests/harmony_regression.py`.
 
+## Phase 3 as built (2026-12-20)
+
+- A piano lane's Harmony setting has **Follow** (and the track menu's
+  "Follow harmony"). Each note keeps its place in the harmony at its start:
+  a degree, an octave and semitones off it (`harmonyDegree/Octave/Offset`,
+  saved with the note), and the pitch that gave (`harmonyPitch`).
+  - Change a chord and the following notes take the pitch their place has
+    now. Edit a note's pitch and it takes its new place. Both happen in the
+    same undo step as the edit (the harmony row re-voices after its own
+    edits; the root update does the rest, in a timeline edit).
+  - **Follow as**: Chord (degrees count chord tones), Scale (the chord's
+    scale), Bass (semitones above the root). Changing it places the notes
+    again as they sound.
+  - Held notes keep the pitch of their start (Hold). Retrigger and Glide,
+    and mutation / deviation in degrees, are not built.
+- **Chord brush**: hold C and click in a roll with Show, Snap or Follow: the
+  chord sounding there, voiced close upwards from its bass under the click.
+- Tests in `tests/harmony_regression.py`.
+

@@ -5985,8 +5985,9 @@ void ofxOceanodeTimelineController::draw() {
                             hasRoll = true;
                         }
                 if(hasRoll && ImGui::BeginMenu("Follow harmony")) {
-                    static const char* modes[3] = {"Off", "Show (chord names, shaded rows)", "Snap (notes land on the scale)"};
-                    for(int m = 0; m < 3; ++m)
+                    static const char* modes[4] = {"Off", "Show (chord names, shaded rows)", "Snap (notes land on the scale)",
+                                                   "Follow (notes move with the chords)"};
+                    for(int m = 0; m < 4; ++m)
                         if(ImGui::MenuItem(modes[m], nullptr, current == m))
                             if(auto* edited = timeline.getTrack(scope(timeline), track.id)) {
                                 timeline.beginTimelineEdit(scope(timeline));

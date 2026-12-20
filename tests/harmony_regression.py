@@ -155,6 +155,53 @@ int main(int, char**) {
         check(made != nullptr && made->pianoHarmony == 2, "A new clip on a following track follows too");
     }
 
+    // ---- Follow: notes keep their place in the harmony.
+    {
+        auto* seq = model.timelineFor(model.timelinesOfCanvas("").front());
+        auto& hh = seq->harmony;
+        hh.keys = {{0.0, 0, 0}};
+        hh.chords.clear();
+        harmonybox::Chord c, fch, g7;
+        harmonybox::parseChord("C", c); harmonybox::parseChord("F", fch); harmonybox::parseChord("G7", g7);
+        theory::putChord(hh, theory::fromChord(c, 0.0, 4.0));
+        ofxOceanodeTimelineInstrument instrument;
+        instrument.pitch = &static_cast<ofxOceanodeAbstractParameter&>(gp.getParameterGroup().get("Scale"));
+        instrument.gate = &static_cast<ofxOceanodeAbstractParameter&>(gp.getParameterGroup().get("Scale"));
+        instrument.voices = 3;
+        std::string clip, laneId;
+        const auto pad = model.createInstrumentTrack(*seq, "Pad", instrument, 0.0, 4.0, &clip, &laneId);
+        auto lane = [&]() { return model.getLane(*seq, pad, clip, laneId); };
+        lane()->pianoHarmony = 3;
+        lane()->pianoNotes = {{0.0, 4.0, 60, 0.8f, 1.0f}, {0.0, 4.0, 64, 0.8f, 1.0f}, {0.0, 4.0, 67, 0.8f, 1.0f}};
+        check(model.reharmonize(*seq) == 3, "Placed in the harmony: three notes");
+        check(model.reharmonize(*seq) == 0, "Nothing more to do");
+        auto pitches = [&]() { std::vector<int> p; for(const auto& n : lane()->pianoNotes) p.push_back(n.pitch); return p; };
+        hh.chords[0] = theory::fromChord(fch, 0.0, 4.0);
+        model.reharmonize(*seq);
+        check(pitches() == std::vector<int>({65, 69, 72}), "C to F: C E G become F A C (" + ofToString(pitches()[0]) + " " +
+              ofToString(pitches()[1]) + " " + ofToString(pitches()[2]) + ")");
+        lane()->pianoNotes[2].pitch = 74;   // edited by hand: D over F
+        model.reharmonize(*seq);
+        hh.chords[0] = theory::fromChord(g7, 0.0, 4.0);
+        model.reharmonize(*seq);
+        check(pitches()[0] == 67 && pitches()[1] == 71, "F to G7: root and third follow (" + ofToString(pitches()[0]) + " " + ofToString(pitches()[1]) + ")");
+        check(pitches()[2] != 74, "The edited note kept its own place and moved too (" + ofToString(pitches()[2]) + ")");
+        // One undo: the chord and the notes together.
+        model.endTimelineEdit(*seq);
+        model.beginTimelineEdit(*seq);
+        hh.chords[0] = theory::fromChord(c, 0.0, 4.0);
+        model.reharmonize(*seq);
+        const auto inC = pitches();
+        check(model.endTimelineEdit(*seq) && model.undoTimelineEdit(*seq) && pitches()[0] == 67 && hh.chords[0].root == 7,
+              "Undo: back to G7, notes too");
+        check(model.reharmonize(*seq, false) == 0, "Undone, nothing left to re-voice");
+        check(inC[0] == 60, "(In C again before the undo)");
+        // The chord brush: the chord stacked from the bass under the click.
+        const auto stack = theory::chordStack(hh, 1.0, 61);
+        check(stack.size() == 4 && stack[0] == 55, "Brush: G7 from G under the click (" + ofToString(stack.size()) + " notes, from " +
+              (stack.empty() ? std::string("-") : ofToString(stack[0])) + ")");
+    }
+
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Harmony passed: typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
                  "save/load, undo, Global Pitch following.\n";

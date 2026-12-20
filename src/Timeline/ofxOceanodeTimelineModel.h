@@ -295,6 +295,12 @@ struct ofxOceanodeTimelinePianoNote {
     // by the interval from its nearest note), to its velocity and to its note
     // handle values, and stay there.
     bool slide = false;
+    // In a lane that follows the harmony (pianoHarmony 3): where the note
+    // sits relative to it at its start (a degree of the chord or scale, the
+    // octave, semitones off it), and the pitch that gave last. A pitch that
+    // no longer equals harmonyPitch was edited: its place is read again.
+    bool harmonyRelative = false;
+    int harmonyDegree = 0, harmonyOctave = 0, harmonyOffset = 0, harmonyPitch = -1;
 };
 
 // What changes in a piano note whose mutation roll passes. Each strength
@@ -599,7 +605,10 @@ struct ofxOceanodeTimelineLane {
     // 0 off, 1 show (chord names; rows shaded per chord over time: its tones
     // bright, its scale mid, the rest dark), 2 snap (as show, and a note drawn
     // or moved lands on the scale sounding there; Shift: on a chord tone).
-    int pianoHarmony = 0;
+    int pianoHarmony = 0;   // 3: follow (notes kept as degrees of the harmony)
+    // Follow counts degrees in: 0 the chord's tones, 1 the chord's scale, 2
+    // semitones above the root (bass lines).
+    int pianoFollowAs = 0;
     // Random deviation (Rndm tab), rolled for every note in every repeat:
     // with the octave chance a note moves 1..range octaves, with the pitch
     // chance 1..range semitones (onto scale keys when snapping to the scale),

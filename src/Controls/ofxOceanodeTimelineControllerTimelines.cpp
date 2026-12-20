@@ -2607,4 +2607,9 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     if(px >= zoneLeft) dl->AddLine(ImVec2(px, min.y), ImVec2(px, max.y), IM_COL32(255, 255, 255, 150));
     ImGui::PopClipRect();
     ImGui::SetCursorScreenPos(ImVec2(min.x, max.y));
+    // Following lanes move with a chord changed here, in the same undo step.
+    if(timeline.reharmonize(sequence, false) > 0) {
+        edit();
+        timeline.reharmonize(sequence);
+    }
 }

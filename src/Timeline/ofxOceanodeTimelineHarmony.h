@@ -223,4 +223,78 @@ inline void masksAt(const Data& h, double beat, uint16_t& tones, uint16_t& scale
     }
 }
 
+// ---- Follow: notes as places in the harmony ----
+
+// The semitones above the root a following note counts its degrees in, at
+// `beat`: the chord's tones (0), its scale (1), or every semitone (2, bass
+// lines: the root and intervals above it). With no chord there, the key's
+// scale from its tonic.
+inline std::vector<int> followSteps(const Data& h, double beat, int as, int& root) {
+    std::vector<int> steps;
+    const auto key = keyAt(h, beat);
+    const auto* chord = chordAt(h, beat);
+    if(as == 2) {
+        root = chord != nullptr ? harmonybox::pc(chord->root) : key.tonic;
+        for(int s = 0; s < 12; ++s) steps.push_back(s);
+        return steps;
+    }
+    if(chord == nullptr) {
+        root = key.tonic;
+        for(int v : harmonybox::modeScale(key.mode)) steps.push_back(v);
+        return steps;
+    }
+    const auto c = toChord(*chord);
+    root = c.root;
+    if(as == 1) for(float d : harmonybox::chordScale(c, key)) steps.push_back(static_cast<int>(d));
+    else for(int p : c.pcs()) steps.push_back(harmonybox::pc(p - c.root));
+    std::sort(steps.begin(), steps.end());
+    steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+    if(steps.empty() || steps.front() != 0) steps.insert(steps.begin(), 0);
+    return steps;
+}
+// `pitch` at `beat` as a place: the step at or under it, the octave (from
+// the root's pitch class) and the semitones above that step.
+inline void placeOf(const Data& h, double beat, int as, int pitch, int& degree, int& octave, int& offset) {
+    int root = 0;
+    const auto steps = followSteps(h, beat, as, root);
+    const int rel = pitch - root;
+    octave = static_cast<int>(std::floor(rel / 12.0));
+    const int within = rel - 12 * octave;
+    degree = 0;
+    for(size_t i = 0; i < steps.size(); ++i) if(steps[i] <= within) degree = static_cast<int>(i);
+    offset = within - steps[degree];
+}
+// The pitch of a place at `beat` (a degree past the steps carries on into
+// the next octave).
+inline int pitchOf(const Data& h, double beat, int as, int degree, int octave, int offset) {
+    int root = 0;
+    const auto steps = followSteps(h, beat, as, root);
+    const int n = static_cast<int>(steps.size());
+    if(n == 0) return std::clamp(root + 12 * octave + offset, 0, 127);
+    const int carry = degree >= 0 ? degree / n : -((-degree + n - 1) / n);
+    const int d = degree - carry * n;
+    return std::clamp(root + 12 * (octave + carry) + steps[d] + offset, 0, 127);
+}
+// The chord sounding at `beat` voiced close upwards from near `pitch` (its
+// lowest note the chord's bass at or under it): the chord brush.
+inline std::vector<int> chordStack(const Data& h, double beat, int pitch) {
+    std::vector<int> stack;
+    const auto* chord = chordAt(h, beat);
+    if(chord == nullptr) return stack;
+    const auto c = toChord(*chord);
+    int bass = pitch - harmonybox::pc(pitch - c.bassPc());
+    stack.push_back(bass);
+    for(int v : c.iv) {
+        int p = c.root + v;
+        while(p <= stack.back()) p += 12;
+        while(p - 12 > stack.back()) p -= 12;
+        if(harmonybox::pc(p) == harmonybox::pc(bass) && p != bass) continue;
+        stack.push_back(p);
+    }
+    std::sort(stack.begin(), stack.end());
+    stack.erase(std::unique(stack.begin(), stack.end()), stack.end());
+    for(auto& p : stack) p = std::clamp(p, 0, 127);
+    return stack;
+}
+
 } // namespace ofxOceanodeTimelineHarmonyTheory

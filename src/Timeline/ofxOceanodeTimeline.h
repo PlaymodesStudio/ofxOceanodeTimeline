@@ -1006,6 +1006,12 @@ public:
     // scale at its playhead (Scale Root and Scale), when it changes. Called
     // by the root update.
     void applyHarmonyFollowers();
+    // Following piano lanes (pianoHarmony 3): a note whose pitch was edited
+    // takes its new place in the harmony; the others take the pitch their
+    // place has in the harmony now. The changes (none: nothing to do);
+    // `apply` false only counts them. The root update runs it for every
+    // timeline, in a timeline edit when anything changes.
+    int reharmonize(ofxOceanodeTimelineSequence& sequence, bool apply = true);
 
     // ---- Live input: a keyboard plays and records channel tracks ----
     // A note played now, from any thread. With MIDI in the app, every input

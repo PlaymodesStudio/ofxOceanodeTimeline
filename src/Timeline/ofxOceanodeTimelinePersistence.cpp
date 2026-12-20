@@ -893,13 +893,18 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
             }
             laneJson["expressionIds"] = lane.expressionIds;
             laneJson["pianoNotes"] = ofJson::array();
-            for(const auto& note : lane.pianoNotes) laneJson["pianoNotes"].push_back({
-                {"startBeat", note.startBeat}, {"durationBeats", note.durationBeats},
-                {"pitch", note.pitch}, {"velocity", note.velocity},
-                {"probability", note.probability}, {"mutation", note.mutation},
-                {"mutationGroup", note.mutationGroup}, {"expression",note.expression},
-                {"slide", note.slide}
-            });
+            for(const auto& note : lane.pianoNotes) {
+                laneJson["pianoNotes"].push_back({
+                    {"startBeat", note.startBeat}, {"durationBeats", note.durationBeats},
+                    {"pitch", note.pitch}, {"velocity", note.velocity},
+                    {"probability", note.probability}, {"mutation", note.mutation},
+                    {"mutationGroup", note.mutationGroup}, {"expression",note.expression},
+                    {"slide", note.slide}
+                });
+                if(note.harmonyRelative)
+                    laneJson["pianoNotes"].back()["harmony"] = {note.harmonyDegree, note.harmonyOctave, note.harmonyOffset, note.harmonyPitch};
+            }
+            if(lane.pianoFollowAs != 0) laneJson["pianoFollowAs"] = lane.pianoFollowAs;
             laneJson["multiRowCount"] = lane.multiRowCount;
             laneJson["multiValueRows"] = ofJson::array();
             for(const auto& row : lane.multiValueRows) {
@@ -1560,8 +1565,9 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             lane.pianoScaleMask = scale.value("mask", 0xAB5) & 0xFFF;
                             lane.pianoScaleSnap = scale.value("snap", false);
                         }
+                        lane.pianoFollowAs = std::clamp(laneJson.value("pianoFollowAs", 0), 0, 2);
                         if(laneJson.contains("pianoHarmony") && laneJson["pianoHarmony"].is_number_integer()) {
-                            lane.pianoHarmony = std::clamp(laneJson["pianoHarmony"].get<int>(), 0, 2);
+                            lane.pianoHarmony = std::clamp(laneJson["pianoHarmony"].get<int>(), 0, 3);
                         }
                         // Older presets have none: no deviation.
                         if(laneJson.contains("randomDeviation") && laneJson["randomDeviation"].is_object()) {
@@ -1787,6 +1793,13 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                                     std::clamp(noteJson.value("mutationGroup", 0), 0, kMaxMutationGroups - 1)
                                 });
                                 lane.pianoNotes.back().slide = noteJson.value("slide", false);
+                                if(noteJson.contains("harmony") && noteJson["harmony"].is_array() && noteJson["harmony"].size() == 4) {
+                                    auto& note = lane.pianoNotes.back();
+                                    const auto& h = noteJson["harmony"];
+                                    note.harmonyRelative = true;
+                                    note.harmonyDegree = h[0].get<int>(); note.harmonyOctave = h[1].get<int>();
+                                    note.harmonyOffset = h[2].get<int>(); note.harmonyPitch = h[3].get<int>();
+                                }
                                 if(noteJson.contains("expression") && noteJson["expression"].is_object()) {
                                     const auto& fields=noteJson["expression"];
                                     for(auto it=fields.begin();it!=fields.end();++it) if(it.value().is_number()) {
