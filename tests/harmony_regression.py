@@ -196,6 +196,19 @@ int main(int, char**) {
               "Undo: back to G7, notes too");
         check(model.reharmonize(*seq, false) == 0, "Undone, nothing left to re-voice");
         check(inC[0] == 60, "(In C again before the undo)");
+        // A chord edit closed before the notes followed (a box baked into the
+        // track, a keyboard edit): the update re-voices them into that step.
+        while(model.endTimelineEdit(*seq)) {}
+        model.beginTimelineEdit(*seq);
+        hh.chords[0] = theory::fromChord(c, 0.0, 4.0);
+        check(model.endTimelineEdit(*seq), "The chord edit closed alone");
+        model.serviceChannelRequests();
+        check(!model.timelineEditOpen(*seq) && pitches()[0] == 60, "The update re-voiced the notes, folded into that step");
+        check(model.undoTimelineEdit(*seq) && hh.chords[0].root == 7 && pitches()[0] == 67, "One undo: the chord and the notes");
+        model.serviceChannelRequests();
+        check(model.reharmonize(*seq, false) == 0 && !model.timelineEditOpen(*seq), "Undone for good: nothing made again");
+        check(model.redoTimelineEdit(*seq) && hh.chords[0].root == 0 && pitches()[0] == 60, "Redo: both again");
+        model.undoTimelineEdit(*seq);   // (back to G7 for what follows)
         // The chord brush: the chord stacked from the bass under the click.
         const auto stack = theory::chordStack(hh, 1.0, 61);
         check(stack.size() == 4 && stack[0] == 55, "Brush: G7 from G under the click (" + ofToString(stack.size()) + " notes, from " +

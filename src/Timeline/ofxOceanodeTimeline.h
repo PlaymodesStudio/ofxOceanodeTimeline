@@ -463,6 +463,15 @@ public:
     void beginTimelineEdit(const ofxOceanodeTimelineSequence& sequence);
     // True when the edit changed something (an undo step was recorded).
     bool endTimelineEdit(const ofxOceanodeTimelineSequence& sequence);
+    // Whether an edit is open on it (begun, not closed yet).
+    bool timelineEditOpen(const ofxOceanodeTimelineSequence& sequence) const;
+    // Closes the open edit into the last step instead of a step of its own:
+    // for what an edit implies, found an update later (Follow notes placed
+    // in the harmony, an arp re-rendered from it). A step of its own would
+    // be undone alone and made again at the next update: undo could never
+    // get past the edit. (A step of its own when there is nothing to fold
+    // into, something to redo, or a patch part.)
+    bool foldTimelineEdit(const ofxOceanodeTimelineSequence& sequence);
     bool undoTimelineEdit(ofxOceanodeTimelineSequence& sequence);
     bool redoTimelineEdit(ofxOceanodeTimelineSequence& sequence);
     bool canUndoTimelineEdit(const ofxOceanodeTimelineSequence& sequence) const;
@@ -1091,8 +1100,12 @@ public:
     // Where a mixer track's bus or return is now: its saved index, or where
     // the sync found it again by name (kept apart from the saved index).
     int mixerIndexOf(const ofxOceanodeTimelineTrack& track) const {
-        const auto found = mixerIndexMoves.find(track.id + "|" + std::to_string(track.mixerIndex));
+        const auto found = mixerIndexMoves.find(mixerMoveKey(track));
         return found == mixerIndexMoves.end() ? track.mixerIndex : found->second;
+    }
+    // (Its mixer, its kind, its id and saved index: track ids repeat across timelines.)
+    static std::string mixerMoveKey(const ofxOceanodeTimelineTrack& track) {
+        return track.mixerCanvas + "|" + track.mixerNode + "|" + track.mixerRole + "|" + track.id + "|" + std::to_string(track.mixerIndex);
     }
     // Why the last ones failed, for the editor to show.
     bool consumeChannelError(std::string& error) {
@@ -2256,6 +2269,10 @@ private:
         std::vector<int> slots;        // the note each voice plays (-1: free)
         std::vector<uint64_t> ages;    // when each voice was taken (the oldest is stolen)
         std::set<int> sustained;       // released while the pedal is down
+        // The inputs each voice was written to (gate, pitch, velocity), kept
+        // over the timeline's writes until released: cleared from these
+        // even when the track is gone or its bindings changed since.
+        std::vector<std::array<const void*, 3>> written;
     };
     std::map<std::string, LiveTrack> liveTracks;
     std::map<int, std::vector<std::string>> liveHeld;   // a held note -> the tracks it sounds on
@@ -2265,6 +2282,7 @@ private:
         TimelineRef ref;
         std::string trackId;
         double startBeat = 0.0;
+        double lastBeat = 0.0;                           // the playhead at its last event (while playing)
         std::map<int, std::pair<double, float>> open;   // pitch -> its start beat, velocity
         std::vector<ofxOceanodeTimelinePianoNote> notes; // timeline beats
     };

@@ -370,6 +370,27 @@ bool ofxOceanodeTimelineManager::endTimelineEdit(const ofxOceanodeTimelineSequen
     return true;
 }
 
+bool ofxOceanodeTimelineManager::timelineEditOpen(const ofxOceanodeTimelineSequence& sequence) const {
+    const auto found = sequenceHistories.find(&sequence);
+    return found != sequenceHistories.end() && found->second.pending != nullptr;
+}
+
+bool ofxOceanodeTimelineManager::foldTimelineEdit(const ofxOceanodeTimelineSequence& sequence) {
+    const auto found = sequenceHistories.find(&sequence);
+    if(found == sequenceHistories.end() || !found->second.pending) return false;
+    auto& history = found->second;
+    const auto& pending = *history.pending;
+    // (Only a timeline change, onto the last step with nothing to redo past it.)
+    if(history.undo.empty() || !history.redo.empty() || pending.canvasTo != 0 || !pending.stripOps.empty() ||
+       !pending.routerRenames.empty())
+        return endTimelineEdit(sequence);
+    history.pending.reset();
+    auto after = captureSequence(sequence);
+    after.gesture = history.undo.back().second.gesture;
+    history.undo.back().second = std::move(after);
+    return true;
+}
+
 bool ofxOceanodeTimelineManager::canUndoTimelineEdit(const ofxOceanodeTimelineSequence& sequence) const {
     const auto found = sequenceHistories.find(&sequence);
     return found != sequenceHistories.end() && !found->second.undo.empty();
@@ -406,7 +427,15 @@ bool ofxOceanodeTimelineManager::redoTimelineEdit(ofxOceanodeTimelineSequence& s
     replayingTimelineEdit = true;
     stepLinkedPatch(history.redo.back().first, false);
     replayingTimelineEdit = false;
-    if(sequenceContentToJson(sequence) != history.redo.back().first.data) { history.undo.clear(); history.redo.clear(); return false; }
+    if(sequenceContentToJson(sequence) != history.redo.back().first.data) {
+        // (The patch part goes back too: it must not stay redone without its timeline.)
+        replayingTimelineEdit = true;
+        stepLinkedPatch(history.redo.back().first, true);
+        replayingTimelineEdit = false;
+        history.undo.clear();
+        history.redo.clear();
+        return false;
+    }
     replayingTimelineEdit = true;
     restoreSequence(sequence, history.redo.back().second);
     replayingTimelineEdit = false;

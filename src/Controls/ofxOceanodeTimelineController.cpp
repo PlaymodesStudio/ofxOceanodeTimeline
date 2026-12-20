@@ -1620,6 +1620,11 @@ void ofxOceanodeTimelineController::finishHistoryGesture(ofxOceanodeTimelineMana
         if(timeline.endGlobalEdit()) { undoOrder.push_back(nullptr); redoOrder.clear(); }
         for(auto* sequence : historySequences(timeline))
             if(timeline.endTimelineEdit(*sequence)) recorded(*sequence);
+        // And an edit begun on a timeline the editor doesn't show (a take
+        // recorded there, a box baked into its Harmony track): left open, it
+        // would swallow every later edit there into one step.
+        for(auto& [ref, sequence] : timeline.allTimelineSequences())
+            if(sequence != nullptr && timeline.timelineEditOpen(*sequence) && timeline.endTimelineEdit(*sequence)) recorded(*sequence);
     }
 }
 

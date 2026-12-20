@@ -1786,7 +1786,14 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
     serviceLiveInput();
     applyHarmonyFollowers();
     for(auto& [ref, sequence] : allTimelineSequences())
-        if(reharmonize(*sequence, false) > 0) { beginTimelineEdit(*sequence); reharmonize(*sequence, true); }
+        if(reharmonize(*sequence, false) > 0) {
+            // (Into the step of the edit that moved the harmony or the notes,
+            // when that one is closed already.)
+            const bool open = timelineEditOpen(*sequence);
+            beginTimelineEdit(*sequence);
+            reharmonize(*sequence, true);
+            if(!open) foldTimelineEdit(*sequence);
+        }
     // (Then the tools: an arp from the harmony follows chords moved by it.)
     for(auto& [ref, sequence] : allTimelineSequences()) refreshPianoTools(*sequence);
     serviceMacroControlEdits();
@@ -2606,7 +2613,11 @@ bool ofxOceanodeTimelineManager::stepLinkedPatch(const SequenceSnapshot& entry, 
         // (A bus or a return: always the last one.)
         if(op.kind != 0) {
             if(insert) provider->appendMixerStrip(*mixer, op.kind, op.state);
-            else provider->removeLastMixerStrip(*mixer, op.kind);
+            // Only while it is still the last one: another added since (by
+            // another timeline, or in the mixer's window) is not this step's.
+            else if(op.index < 0 || op.index == provider->mixerStripCount(*mixer, op.kind) - 1)
+                provider->removeLastMixerStrip(*mixer, op.kind);
+            else ofLogNotice("ofxOceanodeTimeline") << "Undo: a bus or return was added after this one; it stays in the mixer.";
             return;
         }
         if(insert) provider->insertStrip(*mixer, op.index, op.state);
@@ -2834,8 +2845,12 @@ void ofxOceanodeTimelineManager::liveNoteOn(LiveTrack& target, int pitch, float 
     }
     auto& gate = to.gate->cast<std::vector<float>>().getParameter();
     if(to.voices <= 0) to.voices = std::max<int>(1, static_cast<int>(gate.get().size()));
+    // (Voices past a smaller count let go of what they held.)
+    for(size_t v = static_cast<size_t>(to.voices); v < target.written.size(); ++v)
+        for(const void* input : target.written[v]) if(input != nullptr) ofxOceanodeTimelineLiveOverlay::clear(input, static_cast<int>(v));
     target.slots.resize(to.voices, -1);
     target.ages.resize(to.voices, 0);
+    target.written.resize(to.voices, {nullptr, nullptr, nullptr});
     auto gates = gate.get();
     gates.resize(std::max<size_t>(gates.size(), to.voices), 0.0f);
     // The same note again: its voice closes first, so it starts anew.
@@ -2874,6 +2889,7 @@ void ofxOceanodeTimelineManager::liveNoteOn(LiveTrack& target, int pitch, float 
     gate.set(gates);
     target.slots[slot] = pitch;
     target.ages[slot] = ++liveClock;
+    target.written[slot] = {to.gate, to.pitch, to.velocity};
 }
 
 void ofxOceanodeTimelineManager::liveNoteOff(LiveTrack& target, int pitch) {
@@ -2897,9 +2913,14 @@ void ofxOceanodeTimelineManager::liveNoteOff(LiveTrack& target, int pitch) {
     for(size_t v = 0; v < target.slots.size(); ++v) {
         if(target.slots[v] != pitch) continue;
         target.slots[v] = -1;
-        // The voice is the timeline's again: its gate, pitch and velocity.
+        // The voice is the timeline's again: its gate, pitch and velocity
+        // (as found now, and as written at its note-on).
         for(auto* input : {gate, pitchInput, velocityInput})
             if(input != nullptr) ofxOceanodeTimelineLiveOverlay::clear(input, static_cast<int>(v));
+        if(v < target.written.size()) {
+            for(const void* input : target.written[v]) if(input != nullptr) ofxOceanodeTimelineLiveOverlay::clear(input, static_cast<int>(v));
+            target.written[v] = {nullptr, nullptr, nullptr};
+        }
         if(v < gates.size()) { gates[v] = 0.0f; any = true; }
     }
     if(any) gate->cast<std::vector<float>>().getParameter().set(gates);
@@ -2920,6 +2941,7 @@ void ofxOceanodeTimelineManager::captureLive(const TimelineRef& ref, const std::
         take.trackId = trackId;
         take.startBeat = beat;
     }
+    take.lastBeat = beat;
     if(on) {
         take.open[pitch] = {beat, velocity};
         return;
@@ -2938,8 +2960,10 @@ void ofxOceanodeTimelineManager::captureLive(const TimelineRef& ref, const std::
 
 void ofxOceanodeTimelineManager::commitTake(Take& take) {
     // Notes still held end now.
-    double now = take.startBeat;
-    timelinePlayheadBeat(take.ref, now);
+    double now = take.lastBeat;
+    // (Stopped with a rewind: the playhead is back at the start; the take
+    // ends where it was last seen playing.)
+    if(double playhead = 0.0; timelinePlayheadBeat(take.ref, playhead) && playhead > now) now = playhead;
     for(const auto& [pitch, start] : take.open) {
         ofxOceanodeTimelinePianoNote note;
         note.startBeat = start.first;
@@ -2950,6 +2974,9 @@ void ofxOceanodeTimelineManager::commitTake(Take& take) {
     }
     take.open.clear();
     if(take.notes.empty()) return;
+    // From its earliest note: past a loop's end the playhead came back, and
+    // notes played then start before the first one.
+    for(const auto& note : take.notes) take.startBeat = std::min(take.startBeat, note.startBeat);
     auto* sequence = timelineFor(take.ref);
     const auto* track = sequence == nullptr ? nullptr : getTrack(*sequence, take.trackId);
     if(track == nullptr || track->noteGroups.empty()) return;
@@ -3055,6 +3082,7 @@ void ofxOceanodeTimelineManager::serviceLiveInput() {
             }
             liveHeld.clear();
             liveSustain = false;
+            ofxOceanodeTimelineLiveOverlay::voices().clear();   // (panic: nothing held is kept over the timeline)
         } else if(note.sustain) {
             liveSustain = note.on;
             if(!liveSustain)
@@ -3136,9 +3164,9 @@ void ofxOceanodeTimelineManager::serviceMixerTracks() {
         auto point = [&](ofxOceanodeTimelineTrack& track, const std::string& role, int index) {
             track.mixerRole = role;
             track.mixerIndex = index;
-            mixerIndexMoves.erase(track.id + "|" + std::to_string(index));   // (a strip made now is where it says)
             track.mixerCanvas = host->getCanvasID();
             track.mixerNode = mixer->getParameterGroup().getEscapedName();
+            mixerIndexMoves.erase(mixerMoveKey(track));   // (a strip made now is where it says)
         };
         std::vector<SequenceSnapshot::StripOp> strips;
         auto added = [&](int kind, int index) {
@@ -3175,7 +3203,8 @@ void ofxOceanodeTimelineManager::serviceMixerTracks() {
                     folder->mixerRole.clear();
                     syncMixerTracks();
                     if(provider->removeLastMixerStrip(*mixer, 1)) strips.push_back(std::move(op));
-                }
+                } else channelErrors.push_back("\"" + folder->name + "\": its bus stays in the mixer (only the last bus can go); "
+                                               "its tracks play into the master again.");
                 auto* again = getTrack(*sequence, request.folderId);
                 again->mixerRole.clear();
                 again->mixerIndex = -1;
@@ -3281,7 +3310,7 @@ void ofxOceanodeTimelineManager::syncMixerTracks() {
                     // (Kept apart from the track's saved index: rewriting it
                     // outside an edit would break the undo of earlier steps.)
                     if(found >= 0 && found != at) {
-                        const std::string moveKey = track.id + "|" + std::to_string(track.mixerIndex);
+                        const std::string moveKey = mixerMoveKey(track);
                         if(found == track.mixerIndex) mixerIndexMoves.erase(moveKey); else mixerIndexMoves[moveKey] = found;
                         mixerSyncSignature.clear();   // (its channels' routes again, next update: they read the new place)
                     }
@@ -3529,6 +3558,7 @@ int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& s
     const auto& tools = ofxOceanodeTimelinePianoTools();
     if(tools.empty()) return 0;
     int changed = 0;
+    const bool open = timelineEditOpen(sequence);
     for(auto& track : sequence.tracks)
         for(auto& clip : track.clips)
             for(auto& lane : clip.lanes) {
@@ -3554,6 +3584,8 @@ int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& s
                 }
             }
     if(changed > 0) {
+        // (Into the step of the edit it follows, when that one is closed.)
+        if(!open && !replayingTimelineEdit) foldTimelineEdit(sequence);
         invalidateEvaluationIndexes();
         invalidateSchedule();
     }
