@@ -340,6 +340,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawExtraTab(ofxOceanodeTimelineLaneEdi
             it = *it < 0 || *it >= static_cast<int>(lane.pianoNotes.size()) ? selection.erase(it) : std::next(it);
         const auto before = lane.pianoNotes.size();
         ofxOceanodeTimelinePianoToolContext toolContext{lane, selection, sourceDuration(context.clip)};
+        toolContext.harmony = &context.sequence.harmony;
+        toolContext.toTimeline = [clip = &context.clip](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, beat, 0); };
         tool.draw(toolContext);
         // A curve it asked to show: the PROB strip edits it.
         if(!toolContext.showCurve.empty() && ofxOceanodeTimelinePianoToolCurve(lane, toolContext.showCurve) != nullptr) {
@@ -654,6 +656,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         std::set<int> none;
         const auto before = lane->pianoNotes.size();
         ofxOceanodeTimelinePianoToolContext toolContext{*lane, none, sourceDuration(*clip)};
+        toolContext.harmony = &sequence.harmony;
+        toolContext.toTimeline = [clip](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, beat, 0); };
         tool.refresh(toolContext);
         if(lane->pianoNotes.size() != before) {
             if(pianoSelectionLaneId == lane->id) pianoSelectedNoteIndices.clear();

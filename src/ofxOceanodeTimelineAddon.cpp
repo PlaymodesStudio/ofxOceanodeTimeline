@@ -5,6 +5,7 @@
 #include "ofxOceanodeTimelineController.h"
 #include "lfoTrack.h"
 #include "timelineTransport.h"
+#include "timelineHarmony.h"
 #include "imgui.h"
 #include <algorithm>
 #include <functional>
@@ -522,5 +523,6 @@ void ofxOceanodeTimeline::setup(ofxOceanode& oceanode) {
     if(oceanode.getController<ofxOceanodeTimelineController>()) return;
     oceanode.registerModel<lfoTrack>("Generators");
     oceanode.registerModel<timelineTransport>("Timeline");
+    oceanode.registerModel<timelineHarmony>("Timeline");
     oceanode.addController(std::make_shared<ofxOceanodeTimelineController>(container));
 }

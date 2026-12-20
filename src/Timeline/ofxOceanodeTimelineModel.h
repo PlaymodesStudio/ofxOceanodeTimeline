@@ -1777,6 +1777,7 @@ private:
 // nothing about the tool: it lends the tab the lane and its selection, the
 // tool writes ordinary notes and keeps what it needs in the lane's
 // pianoToolState. With none registered the piano roll has no such tab.
+struct ofxOceanodeTimelineHarmony;
 struct ofxOceanodeTimelinePianoToolContext {
     ofxOceanodeTimelineLane& lane;      // the piano roll the tab works on
     std::set<int>& selection;           // its selected notes (indices into lane.pianoNotes);
@@ -1785,6 +1786,10 @@ struct ofxOceanodeTimelinePianoToolContext {
     // Set by the tool: the key of one of its curves (pianoToolCurves) for the
     // roll to show and edit over its PROB strip now.
     std::string showCurve = {};
+    // The timeline's harmony track (none: nullptr), and where a beat of the
+    // notes falls on the timeline: a tool may take its chords from it.
+    const ofxOceanodeTimelineHarmony* harmony = nullptr;
+    std::function<double(double)> toTimeline = {};
 };
 struct ofxOceanodeTimelinePianoTool {
     std::string name;                   // its name, its key in pianoToolState ("Arpeggiator")
