@@ -497,10 +497,13 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
 - **Finishing pieces (2026-12-20).**
   - **Add as Channel, routed.** A node patched by hand whose sound reaches
     no strip: the menu reads "Add to Timeline as Channel (route to a Mixer
-    Pro)". Its audio out goes to a new strip of the Mixer Pro in its canvas
-    (one is made, with its SC Output, when there is none); cables from that
-    out straight into an SC Output go. Then the channel track, in the same
-    undo step (provider `routeToMixer`, `adoptChannel(..., route)`).
+    Pro)". The end of what it plays through by hand (synth, then each effect
+    whose first audio input takes the only cable from the one before) goes
+    to a new strip of the Mixer Pro in its canvas; one is made, with its SC
+    Output, beside that end when there is none. Cables from that end
+    straight into an SC Output go. Then the channel track, in the same undo
+    step, at the next update (provider `routeToMixer`,
+    `requestAdoptChannel`).
   - **Remove track, keep its nodes.** A channel track's menu has "Remove
     track and its nodes" (as before) and "Remove track, keep its nodes": only
     the track goes; synth, effects and strip stay as plain patch.
@@ -509,17 +512,20 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
     save leaves it, it removes only node files). A track made from that
     macro (+ Track > Instrument > Macros) gives its new strip those
     settings: level, pan, EQ, dynamics and effects, not its output,
-    sidechain, mute, solo, name or colour.
+    channel adapter, sidechain, mute, solo, name or colour. Overwriting a
+    saved macro from a track with no strip removes an old file there.
   - **Effects on the track header.** A channel track tall enough for a
     second row shows its effects there in short, a chip each (dim and struck
-    through when bypassed). A click bypasses one or brings it back.
+    through when bypassed). A click bypasses one or brings it back. The
+    chain is followed again when its canvas's nodes change, or every second.
   - **Buses and returns found by name.** A group or return track whose bus
     or return moved (others added or removed in the Mixer Pro window) finds
     it again by its name, when only one has it, and its channels play into
-    it there (`mixerStripByName`). A track renamed keeps its strip, which
-    takes the name.
+    it there (`mixerStripByName`, `mixerIndexOf`). Where it is found is kept
+    beside the saved index, not written into it, so the undo of earlier
+    steps still works. A track renamed keeps its strip, which takes the name.
   - Tests: `tests/mixer_tracks_regression.py` (routing on adopt, buses and
-    returns found again). Not tested: the keep-nodes removal, presets and
+    returns found again, undo of an earlier step after that). Not tested: the keep-nodes removal, presets and
     the header chips (UI, and a real macro save).
 
 ### Phase 2: a track behaves like a Reaper track (medium)

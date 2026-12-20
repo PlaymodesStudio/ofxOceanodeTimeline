@@ -995,6 +995,9 @@ public:
     // strip of a Mixer Pro in its canvas (the provider's routeToMixer), in
     // the same undo step.
     std::string adoptChannel(const TimelineRef& ref, ofxOceanodeNodeModel& node, std::string& error, bool route = false);
+    // adoptChannel at the next update (from a menu drawn inside the canvas:
+    // its patch changes wait). A failure goes to consumeChannelError.
+    void requestAdoptChannel(const TimelineRef& ref, ofxOceanodeNodeModel& node, bool route);
     // Whether `node` can be adopted (its sound reaches a mixer strip).
     bool canAdoptChannel(ofxOceanodeNodeModel& node) const;
     // Whether it could be with `route` (it takes notes, reaches no strip yet
@@ -1079,6 +1082,12 @@ public:
     // track keeps its index then).
     int mixerStripByName(ofxOceanodeNodeModel& mixer, int kind, int index, const std::string& name,
                          const std::string& previous = std::string()) const;
+    // Where a mixer track's bus or return is now: its saved index, or where
+    // the sync found it again by name (kept apart from the saved index).
+    int mixerIndexOf(const ofxOceanodeTimelineTrack& track) const {
+        const auto found = mixerIndexMoves.find(track.id + "|" + std::to_string(track.mixerIndex));
+        return found == mixerIndexMoves.end() ? track.mixerIndex : found->second;
+    }
     // Why the last ones failed, for the editor to show.
     bool consumeChannelError(std::string& error) {
         if(channelErrors.empty()) return false;
@@ -2629,6 +2638,9 @@ private:
     bool loopEnabled = false;
     bool playOnPresetLoad = false;
     int projectChannels = 2;
+    struct AdoptRequest { TimelineRef ref; std::string canvas, node; bool route = false; };
+    std::vector<AdoptRequest> pendingAdoptions;
+    std::map<std::string, int> mixerIndexMoves;   // mixer tracks' buses and returns found elsewhere (trackId|saved index)
     double loopStartBeat = 0.0;
     double loopEndBeat = 4.0;
     bool loopWrappedThisFrame = false;

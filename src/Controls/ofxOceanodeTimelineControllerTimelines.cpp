@@ -1747,7 +1747,7 @@ void ofxOceanodeTimelineController::drawMixerTrackPanel(ofxOceanodeTimelineManag
     ImGui::SameLine();
     if(ImGui::SmallButton("Open mixer")) mixer->showNodeWindow();
     drawStripControls(*provider, container != nullptr ? container->getAutomationExtension() : nullptr, *mixer, kind,
-                      track.mixerIndex, controls, accent, columnWidth, rowHeight, scale);
+                      timeline.mixerIndexOf(track), controls, accent, columnWidth, rowHeight, scale);
     ImGui::EndChild();
     ImGui::EndChild();
 }

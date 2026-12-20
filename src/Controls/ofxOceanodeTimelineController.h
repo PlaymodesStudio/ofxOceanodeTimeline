@@ -1141,6 +1141,16 @@ private:
     bool channelPanelOpen = true;
     // The panel's track this frame (empty: no panel), and its height.
     std::string channelPanelTrack;
+    // Each channel track's effects for its header, by track id: followed
+    // through the patch when its canvas's nodes change, or every second.
+    struct HeaderChain {
+        ofxOceanodeNodeModel* source = nullptr;
+        ofxOceanodeContainer* host = nullptr;
+        std::uint64_t revision = 0;
+        int frame = 0;
+        std::vector<ofxOceanodeNodeModel*> chain;
+    };
+    std::map<std::string, HeaderChain> headerChains;
     float channelPanelHeight() const;
     // "Replace instrument/effect": a submenu of the models of its kind; the
     // chosen one takes the node's place (see requestReplaceNode).

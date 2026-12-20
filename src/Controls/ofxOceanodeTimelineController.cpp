@@ -5302,8 +5302,25 @@ void ofxOceanodeTimelineController::draw() {
         if(track.isChannelTrack() && pad.hasSecondRow && !track.isWaveTrack) {
             auto* provider = ofxOceanodeTimelineAudioGraph::provider();
             auto* source = provider == nullptr ? nullptr : timeline.channelNode(track);
-            if(source != nullptr) {
-                const auto chain = provider->channelChain(*source);
+            const bool missing = std::any_of(track.bindings.begin(), track.bindings.end(),
+                [](const auto& binding) { return binding.missingTarget && !binding.bypass; });   // ([missing target] goes there)
+            auto* host = source == nullptr ? nullptr : source->getHostContainer();
+            if(source != nullptr && host != nullptr && !missing) {
+                // Followed through the patch again when the canvas's nodes
+                // change, or every second (a cable moved).
+                auto& cached = headerChains[track.id];
+                if(cached.source != source || cached.host != host || cached.revision != host->getNodesRevision() ||
+                   ImGui::GetFrameCount() - cached.frame > 60) {
+                    cached.source = source;
+                    cached.host = host;
+                    cached.revision = host->getNodesRevision();
+                    cached.frame = ImGui::GetFrameCount();
+                    cached.chain = provider->channelChain(*source);
+                    // (Only nodes of its canvas: another canvas's revision isn't watched.)
+                    cached.chain.erase(std::remove_if(cached.chain.begin(), cached.chain.end(),
+                        [&](ofxOceanodeNodeModel* node) { return node == nullptr || node->getHostContainer() != host; }), cached.chain.end());
+                }
+                const auto& chain = cached.chain;
                 const float chipsRight = pad.muteX - padSpacing;
                 float x = pad.nameX;
                 const float h = ImGui::GetFontSize();
@@ -5605,7 +5622,7 @@ void ofxOceanodeTimelineController::draw() {
             if(track.isMixerTrack()) {
                 stripMixer = timeline.mixerOf(track);
                 stripKind = ofxOceanodeTimelineManager::mixerKind(track);
-                stripIndex = track.mixerIndex;
+                stripIndex = timeline.mixerIndexOf(track);
             } else if(auto* node = trackInstrumentNode(timeline, track)) {
                 stripMixer = provider->channelMixer(*node);
                 stripIndex = provider->channelStrip(*node);
@@ -5660,7 +5677,7 @@ void ofxOceanodeTimelineController::draw() {
         if(soundTrack && track.isMixerTrack())
             if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
                 if(auto* mixer = timeline.mixerOf(track))
-                    mixerLevel = provider->mixerStripLevel(*mixer, ofxOceanodeTimelineManager::mixerKind(track), track.mixerIndex);
+                    mixerLevel = provider->mixerStripLevel(*mixer, ofxOceanodeTimelineManager::mixerKind(track), timeline.mixerIndexOf(track));
         if(mixerLevel >= 0.0f) {
             const float meterWidth = 5.0f, height = ImGui::GetFrameHeight();
             const ImVec2 a(pad.muteX - meterWidth - 5.0f, pad.y), b(a.x + meterWidth, a.y + height);
@@ -6094,8 +6111,7 @@ void ofxOceanodeTimelineController::draw() {
                     ImGui::CloseCurrentPopup();
                 }
                 if(ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Only the track goes: its synth, effects and mixer strip stay in the patch as they are\n"
-                                      "(\"Add to Timeline as Channel\" on the synth makes a track for them again).");
+                    ImGui::SetTooltip("Only the track goes: its synth, effects and mixer strip stay in the patch as they are.");
             }
             ImGui::EndPopup();
         }

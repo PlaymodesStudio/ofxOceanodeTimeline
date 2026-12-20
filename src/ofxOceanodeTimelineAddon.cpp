@@ -444,8 +444,7 @@ public:
                 const bool reaches = manager.canAdoptChannel(model);
                 const bool routable = !reaches && manager.canRouteChannel(model);
                 auto adopt = [&](const TimelineRef& ref) {
-                    std::string error;
-                    if(manager.adoptChannel(ref, model, error, routable).empty()) ofLogWarning("ofxOceanodeTimeline") << "Add as Channel: " << error;
+                    manager.requestAdoptChannel(ref, model, routable);   // (at the update: the canvas may be drawing its nodes)
                     ImGui::CloseCurrentPopup();
                 };
                 const char* adoptLabel = routable ? "Add to Timeline as Channel (route to a Mixer Pro)" : "Add to Timeline as Channel";

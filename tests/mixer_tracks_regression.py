@@ -237,20 +237,37 @@ int main(int, char**) {
 
     // ---- Buses and returns added or removed in the mixer's window: the
     // tracks find theirs again by name.
+    // (A step recorded before the remap still undoes and redoes.)
+    while(model.endTimelineEdit(*sequence)) {}
+    model.beginTimelineEdit(*sequence);
+    model.renameTrack(*sequence, channels[1], "Bass 2");
+    check(model.endTimelineEdit(*sequence), "A step before the remap");
+    mixer.buses.insert(mixer.buses.begin(), Mixer::Strip{"Other"});
+    update();
+    check(model.mixerIndexOf(*model.getTrack(*sequence, folder)) == 1, "Remapped");
+    check(model.undoTimelineEdit(*sequence) && model.getTrack(*sequence, channels[1])->name == "Bass", "The earlier step undoes after a remap");
+    update();
+    check(model.mixerIndexOf(*model.getTrack(*sequence, folder)) == 1, "...and the index is found again");
+    check(model.redoTimelineEdit(*sequence) && model.getTrack(*sequence, channels[1])->name == "Bass 2", "...and redoes");
+    update();
+    mixer.buses.erase(mixer.buses.begin());
+    update();
+    check(model.mixerIndexOf(*model.getTrack(*sequence, folder)) == 0, "Back");
+    while(model.endTimelineEdit(*sequence)) {}
     mixer.buses.insert(mixer.buses.begin(), Mixer::Strip{"Other"});
     mixer.returns.insert(mixer.returns.begin(), Mixer::Strip{"Plate"});
     update();
-    check(model.getTrack(*sequence, folder)->mixerIndex == 1 && model.getTrack(*sequence, returnId)->mixerIndex == 1,
+    check(model.mixerIndexOf(*model.getTrack(*sequence, folder)) == 1 && model.mixerIndexOf(*model.getTrack(*sequence, returnId)) == 1,
           "A bus and a return put before theirs: the group and return tracks follow them");
     check(mixer.outputs[0] == 2 && mixer.buses[0].name == "Other", "The group's tracks play into its bus at its new place; the other bus is left alone");
     mixer.buses.erase(mixer.buses.begin());
     mixer.returns.erase(mixer.returns.begin());
     update();
-    check(model.getTrack(*sequence, folder)->mixerIndex == 0 && model.getTrack(*sequence, returnId)->mixerIndex == 0 && mixer.outputs[0] == 1,
+    check(model.mixerIndexOf(*model.getTrack(*sequence, folder)) == 0 && model.mixerIndexOf(*model.getTrack(*sequence, returnId)) == 0 && mixer.outputs[0] == 1,
           "...and back when they go");
     model.renameTrack(*sequence, folder, "Perc");
     update();
-    check(model.getTrack(*sequence, folder)->mixerIndex == 0 && mixer.buses[0].name == "Perc", "A renamed group keeps its bus, which takes the name");
+    check(model.mixerIndexOf(*model.getTrack(*sequence, folder)) == 0 && mixer.buses[0].name == "Perc", "A renamed group keeps its bus, which takes the name");
     while(model.endTimelineEdit(*sequence)) {}
 
     // ---- A node patched by hand, reaching no strip: routed as it is adopted.
@@ -259,7 +276,12 @@ int main(int, char**) {
     owner->endCanvasEdit();
     std::string adoptError;
     check(!model.canAdoptChannel(*loose) && model.canRouteChannel(*loose), "A loose synth can't be adopted as it is, but can be routed");
-    const auto adopted = model.adoptChannel(ref, *loose, adoptError, true);
+    const size_t tracksBefore = sequence->tracks.size();
+    model.requestAdoptChannel(ref, *loose, true);
+    check(sequence->tracks.size() == tracksBefore, "At the update, not at once");
+    model.serviceChannelRequests();
+    while(model.consumeChannelError(adoptError)) {}
+    const auto adopted = sequence->tracks.size() > tracksBefore ? sequence->tracks.back().id : std::string();
     const auto* adoptedTrack = model.getTrack(*sequence, adopted);
     check(adoptedTrack != nullptr && adoptedTrack->isChannelTrack() && provider.routed != nullptr, "Routed and adopted: " + adoptError);
     const size_t nodesWithRoute = owner->getAllModules().size();
