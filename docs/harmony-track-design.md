@@ -415,5 +415,11 @@ the region, its steps above the root in `iv`; saved only when set).
   1, 3, 5 and 7; 1, 3, 5 for a scale of fewer than seven): Follow as Chord,
   chord tones, the brush, Fill from harmony, audition, the arp's chords and
   the node's Chord and Notes outputs. A scale has no substitutes.
+- **Picked from lists** (no typing): a region's right-click menu starts
+  with three dropdowns: its root (from the key's tonic up, the notes
+  outside the key marked), a chord quality or a scale (one list, chords
+  then scales), and a chord's bass (a slash chord). The type popup (double-
+  click empty space) has the same row and Insert: it writes the pick for a
+  bar and moves on a bar, so a progression can be picked one after another.
 - Drawn in teal, with its steps as ticks along its bottom edge.
 - Tests in `tests/harmony_regression.py`.

@@ -1114,6 +1114,7 @@ private:
     char harmonyText[256] = "";
     double harmonyTypeBeat = 0.0, harmonyKeyBeat = 0.0;
     int harmonyMenuIndex = -1;
+    ofxOceanodeTimelineHarmonyChord harmonyPick;   // the type popup's picked chord or scale (Insert writes it)
     bool harmonySevenths = false, openHarmonyType = false;
     ofxOceanodeTimelineHarmonyGenerateSettings harmonyGenerate;
     // The Track graph of a mixer track (a return, a group, the master): its strip's controls.

@@ -2625,6 +2625,70 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         if(!chord.scale) chord = theory::fromChord(c, chord.beat, chord.length);
         ImGui::GetIO().MouseWheel = 0.0f;   // (the view doesn't scroll as well)
     }
+    // Pick a region from lists: its root, a chord quality or a scale, and a
+    // chord's bass. True when changed (`region` keeps its beat and length).
+    auto pickRegion = [&](theory::ChordData& region, const harmonybox::Key& k) {
+        bool changed = false;
+        const bool flats = k.flats();
+        ImGui::SetNextItemWidth(64.0f * scale);
+        if(ImGui::BeginCombo("##pickRoot", harmonybox::pcName(harmonybox::pc(region.root), flats).c_str())) {
+            for(int r = 0; r < 12; ++r) {
+                const int pitch = harmonybox::pc(k.tonic + r);   // from the key's tonic up
+                const std::string label = harmonybox::pcName(pitch, flats) + (k.contains(pitch) ? "" : "  (outside the key)");
+                if(ImGui::Selectable(label.c_str(), harmonybox::pc(region.root) == pitch)) {
+                    if(region.scale) region = theory::fromScale(pitch, theory::scaleSteps(region), region.beat, region.length);
+                    else region = theory::fromChord(harmonybox::makeChord(pitch, region.quality, region.bass), region.beat, region.length);
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        const std::string kindLabel = region.scale ? theory::scaleName(theory::scaleSteps(region))
+                                                   : (region.quality.empty() ? std::string("major") : region.quality);
+        ImGui::SetNextItemWidth(150.0f * scale);
+        if(ImGui::BeginCombo("##pickKind", kindLabel.c_str(), ImGuiComboFlags_HeightLarge)) {
+            ImGui::TextDisabled("Chords");
+            std::vector<std::string> seen;
+            for(const auto& q : harmonybox::qualities()) {
+                if(std::find(seen.begin(), seen.end(), q.name) != seen.end()) continue;
+                seen.push_back(q.name);
+                const std::string label = (q.name.empty() ? std::string("major") : q.name) + "##q" + q.name;
+                if(ImGui::Selectable(label.c_str(), !region.scale && region.quality == q.name)) {
+                    region = theory::fromChord(harmonybox::makeChord(region.root, q.name, region.scale ? -1 : region.bass), region.beat, region.length);
+                    changed = true;
+                }
+            }
+            ImGui::Separator();
+            ImGui::TextDisabled("Scales");
+            const auto steps = region.scale ? theory::scaleSteps(region) : std::vector<int>();
+            for(const auto& type : theory::scaleTypes())
+                if(ImGui::Selectable((std::string(type.name) + "##s").c_str(), region.scale && steps == type.steps)) {
+                    region = theory::fromScale(region.root, type.steps, region.beat, region.length);
+                    changed = true;
+                }
+            ImGui::EndCombo();
+        }
+        if(!region.scale) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(64.0f * scale);
+            const std::string bassLabel = region.bass < 0 ? std::string("/ root") : "/ " + harmonybox::pcName(harmonybox::pc(region.bass), flats);
+            if(ImGui::BeginCombo("##pickBass", bassLabel.c_str())) {
+                if(ImGui::Selectable("its root", region.bass < 0)) { region.bass = -1; changed = true; }
+                for(int r = 0; r < 12; ++r) {
+                    const int pitch = harmonybox::pc(k.tonic + r);
+                    if(pitch == harmonybox::pc(region.root)) continue;
+                    if(ImGui::Selectable(("/ " + harmonybox::pcName(pitch, flats)).c_str(), region.bass == pitch)) {
+                        region.bass = pitch;
+                        changed = true;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its bass (a slash chord)");
+        }
+        return changed;
+    };
     // Right-click a chord: change it, delete it.
     if(hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         harmonyMenuIndex = hovered;
@@ -2634,7 +2698,17 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     if(ImGui::BeginPopup("##harmonyChordMenu")) {
         if(harmonyMenuIndex >= 0 && harmonyMenuIndex < static_cast<int>(harmony.chords.size())) {
             auto& chord = harmony.chords[harmonyMenuIndex];
-            ImGui::TextDisabled("Chord or scale (Dm7, ii7, C dorian, D [0 2 4 7 9]; Enter):");
+            {
+                const auto k = theory::keyAt(harmony, chord.beat);
+                auto picked = chord;
+                ImGui::TextDisabled("Root, chord or scale, bass:");
+                if(pickRegion(picked, k)) {
+                    edit();
+                    harmony.chords[harmonyMenuIndex] = picked;
+                    std::snprintf(harmonyText, sizeof(harmonyText), "%s", theory::symbol(picked, k).c_str());
+                }
+            }
+            ImGui::TextDisabled("Or type it (Dm7, ii7, C dorian, D [0 2 4 7 9]; Enter):");
             if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
             ImGui::SetNextItemWidth(200.0f * scale);
             if(ImGui::InputText("##harmonyChordText", harmonyText, sizeof(harmonyText), ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -2727,6 +2801,24 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         }
         ImGui::TextDisabled("Bars split by |; without, one chord a bar. A scale: a root and its name\n"
                             "(C dorian, ii:phrygian, D whole tone) or its steps (Eb [0 2 4 7 9]).");
+        ImGui::Separator();
+        // Or picked from lists, a bar at a time.
+        {
+            const auto k = theory::keyAt(harmony, harmonyTypeBeat);
+            if(ImGui::IsWindowAppearing()) harmonyPick = theory::fromChord(harmonybox::makeChord(k.tonic, ""), 0.0, bar);
+            ImGui::TextDisabled("Or pick one (a bar at beat %.2f):", harmonyTypeBeat);
+            pickRegion(harmonyPick, k);
+            ImGui::SameLine();
+            if(ImGui::Button("Insert")) {
+                edit();
+                auto region = harmonyPick;
+                region.beat = harmonyTypeBeat;
+                region.length = bar;
+                theory::putChord(harmony, region);
+                harmonyTypeBeat += bar;   // (the next one after it)
+            }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Writes it for a bar, then moves on a bar: pick and Insert again for the next");
+        }
         if(ImGui::BeginMenu("Progressions")) {
             for(const auto& [name, numerals] : theory::progressions())
                 if(ImGui::MenuItem(name.c_str())) {
