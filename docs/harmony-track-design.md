@@ -423,3 +423,34 @@ the region, its steps above the root in `iv`; saved only when set).
   bar and moves on a bar, so a progression can be picked one after another.
 - Drawn in teal, with its steps as ticks along its bottom edge.
 - Tests in `tests/harmony_regression.py`.
+
+## Review pass (2026-12-20)
+
+- **Row:** a click plays a region without moving it (a drag starts after a
+  few pixels); a left-edge drag can't make a negative beat or a region
+  longer than it was. The wheel over a region is the region's (the view
+  doesn't zoom too); Shift+wheel works on macOS (its horizontal wheel).
+- **Keys:** the key row's menu changes the key block under the mouse (where
+  it starts), or makes a new key at the click; "Remove this key" works on
+  any key but the first. Before the first key, C major is drawn greyed.
+  Positions read "bar 3 beat 2".
+- **Typing:** words that read as nothing are named in red; a region's text
+  that doesn't read says so. Flat numerals take scales ("bVII mixolydian").
+  A secondary dominant too short to fit is greyed with a reason.
+- **Scales as chords** pick the third, fifth and seventh by interval: minor
+  pentatonic is Am, major pentatonic C, blues Cm (no longer sus chords).
+- **Follow** leaves alone a lane a tool writes (the Arp follows through its
+  own "Chords from the Harmony track"), and a lane switched into Follow
+  places its notes as they sound (not from places kept from before).
+- **Arp:** chords from the Harmony track land right in a stretched clip and
+  re-render when the stretch changes; the option stays visible while on,
+  with a note when no chord is under its notes.
+- **Timeline Harmony** fires Change when what sounds changes (not on any
+  edit), and recomputes its outputs only then.
+- **Global Pitch followers** are kept per timeline; ticking one again sends
+  at once.
+- **Bake** puts the song's key back after the baked bars, and refreshes the
+  arp in the same step.
+- **Limit:** a repeating clip follows the harmony of its first pass (Follow,
+  Snap and the brush place notes in the clip's content, which every repeat
+  plays).

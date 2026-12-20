@@ -643,3 +643,37 @@ the canvas shows up in the track's chain.
    automated or published elsewhere?
 4. **Channel width:** use the instrument's `N Chan` and let the MixerPro
    adapter convert, or force the mixer's width?
+
+## Review pass (2026-12-20)
+
+Three independent reviews (logic, CPU, harmony) of the branch; what was fixed:
+
+- **Undo.** A change an edit implies, found an update later (Follow notes
+  re-voiced, the Arp re-rendered from the harmony), folds into that edit's
+  step (`foldTimelineEdit`) instead of a step of its own that undo could
+  never get past. Edits the manager begins on a timeline the editor doesn't
+  show (a take, a bake) are closed with the next gesture. Redo steps its
+  patch part back when the timeline check fails. Undoing a bus or return
+  removes it only while it is still the last one.
+- **Live input.** A voice remembers the inputs it was written to, so its
+  release clears them even when the track or its bindings changed; panic
+  clears every held voice. A take starts at its earliest note (a loop's
+  wrap), and its held notes end where the playhead was last seen playing.
+- **Mixer tracks.** Moves found by name are kept per mixer (track ids repeat
+  across timelines). Ungrouping a folder whose bus is not the last says so.
+- **CPU.** A channel's node, mixer and strip are found once a frame
+  (`channelNode`, `channelMixerOf`, `channelStripOf`), not several times per
+  track; forgotten when the canvas history moves or the timeline changes
+  strips. The meter reads the cached strip. Follow (`reharmonize`) and the
+  piano tools skip a timeline when nothing they read changed (a hash; tools
+  have a cheap `stale` check before a lane is copied). The automated-
+  parameter set of the Track graph is rebuilt four times a second; the
+  mixer sync's signature is a hash (and now has the name and colour); the
+  harmony row skips off-screen regions; header chips keep their On switch.
+  A track whose macro canvas is gone no longer resolves to the root canvas.
+- **Replace / new tracks** take the width of the mixer they play into.
+
+Known and left: retargeting automation of a macro's own timeline on Replace
+or macro-control edits (paths kept root-absolute there); a renamed macro
+control's undo in a timeline with no channel track in that macro; per-
+parameter string work in the Track graph's pads.
