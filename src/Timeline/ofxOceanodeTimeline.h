@@ -937,7 +937,11 @@ public:
     ofxOceanodeNodeModel* channelMixerOf(ofxOceanodeNodeModel& node) const { return channelLink(node).first; }
     int channelStripOf(ofxOceanodeNodeModel& node) const { return channelLink(node).second; }
     // Forget what the frame's lookups kept (after changing the patch or strips).
-    void forgetChannelMemo();
+    void forgetChannelMemo() {
+        channelMemo.frame = ~uint64_t(0);
+        channelMemo.nodes.clear();
+        channelMemo.links.clear();
+    }
     // The channel's mixer strip takes the track's name and colour (after a
     // rename or a colour change), at the next update: strips rename node
     // parameters, never while a GUI draws them. Nothing for an ordinary track.
@@ -2678,6 +2682,7 @@ private:
         std::unordered_map<const ofxOceanodeNodeModel*, std::pair<ofxOceanodeNodeModel*, int>> links;
     };
     mutable ChannelMemo channelMemo;
+    bool settleAfterLoad = false;   // a timeline was loaded: the next update settles what follows from it
     std::unordered_map<const ofxOceanodeTimelineSequence*, uint64_t> reharmonizeGates;   // reharmonize: what it last found in step
     void freshChannelMemo() const;
     const std::pair<ofxOceanodeNodeModel*, int>& channelLink(ofxOceanodeNodeModel& node) const;

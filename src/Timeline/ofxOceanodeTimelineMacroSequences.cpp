@@ -1784,6 +1784,17 @@ void ofxOceanodeTimelineManager::requestChannel(const TimelineRef& ref, const st
 
 void ofxOceanodeTimelineManager::serviceChannelRequests() {
     forgetChannelMemo();   // (and again after the patch work below)
+    // A timeline just loaded: what its file implies, settled outside history.
+    if(settleAfterLoad) {
+        settleAfterLoad = false;
+        const bool replaying = replayingTimelineEdit;
+        replayingTimelineEdit = true;
+        for(auto& [ref, sequence] : allTimelineSequences()) {
+            reharmonize(*sequence, true);
+            refreshPianoTools(*sequence);
+        }
+        replayingTimelineEdit = replaying;
+    }
     serviceLiveInput();
     applyHarmonyFollowers();
     for(auto& [ref, sequence] : allTimelineSequences())
@@ -2009,12 +2020,6 @@ void ofxOceanodeTimelineManager::freshChannelMemo() const {
     if(channelMemo.frame == frame && channelMemo.revision == revision) return;
     channelMemo.frame = frame;
     channelMemo.revision = revision;
-    channelMemo.nodes.clear();
-    channelMemo.links.clear();
-}
-
-void ofxOceanodeTimelineManager::forgetChannelMemo() {
-    channelMemo.frame = ~uint64_t(0);
     channelMemo.nodes.clear();
     channelMemo.links.clear();
 }

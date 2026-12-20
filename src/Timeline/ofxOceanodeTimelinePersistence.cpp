@@ -2458,18 +2458,11 @@ void ofxOceanodeTimelineManager::canvasFromJson(ofxOceanodeTimelineCanvas& canva
     uint64_t next = std::max<uint64_t>(json.value("nextTimelineNumber", 1), 1);
     for(const auto& timeline : canvas.timelines) next = std::max(next, timelineIdNumber(timeline->timelineId) + 1);
     canvas.nextTimelineNumber = next;
-    // What follows from the file is settled now, outside any history: Follow
-    // notes placed in the harmony, an arp rendered from it. (Left to the
-    // first update, it would be an undo step that makes itself again.)
+    // What follows from the file (Follow notes placed in the harmony, an arp
+    // rendered from it) is settled at the next update, outside any history:
+    // as an edit, it would be an undo step that makes itself again.
     forgetChannelMemo();
-    const bool replaying = replayingTimelineEdit;
-    replayingTimelineEdit = true;
-    for(const auto& timeline : canvas.timelines) {
-        if(timeline == nullptr) continue;
-        reharmonize(*timeline, true);
-        refreshPianoTools(*timeline);
-    }
-    replayingTimelineEdit = replaying;
+    settleAfterLoad = true;
 }
 
 ofJson ofxOceanodeTimelineManager::upgradeTimelineDocument(ofJson json, bool macroFile) {

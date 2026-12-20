@@ -198,6 +198,7 @@ int main(int, char**) {
         check(inC[0] == 60, "(In C again before the undo)");
         // A chord edit closed before the notes followed (a box baked into the
         // track, a keyboard edit): the update re-voices them into that step.
+        model.serviceChannelRequests();   // (the load above settles at its first update, as in the app)
         while(model.endTimelineEdit(*seq)) {}
         model.beginTimelineEdit(*seq);
         hh.chords[0] = theory::fromChord(c, 0.0, 4.0);
