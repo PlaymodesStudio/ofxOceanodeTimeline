@@ -29,6 +29,14 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <cctype>
+
+// Lower case, ASCII only. (ofToLower builds a std::locale on every call:
+// far too slow for a name compared each frame, or a sort's comparisons.)
+static inline std::string asciiLower(std::string text) {
+    for(char& ch : text) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return text;
+}
 
 using TimelineRef = ofxOceanodeTimelineManager::TimelineRef;
 
@@ -929,7 +937,7 @@ void ofxOceanodeTimelineController::drawInstrumentMenu(ofxOceanodeTimelineManage
     ImGui::InputTextWithHint("##channelFilter", "Search", channelFilter, sizeof(channelFilter));
     using Role = ofxOceanodeTimelineAudioModel::Role;
     auto matches = [](const std::string& text, const char* filter) {
-        std::string a = ofToLower(text), b = ofToLower(std::string(filter));
+        std::string a = asciiLower(text), b = asciiLower(std::string(filter));
         return a.find(b) != std::string::npos;
     };
     auto item = [&](const ofxOceanodeTimelineAudioModel& model, bool withCategory) {
@@ -1517,9 +1525,16 @@ void ofxOceanodeTimelineController::requestPlacedScope(ofxOceanodeTimelineManage
 // ---- Track graph (channel tracks; docs/daw-channels-plan.md) ----
 
 const std::vector<ofxOceanodeTimelineAudioModel>& ofxOceanodeTimelineController::cachedAudioModels(ofxOceanodeContainer& canvas) {
+    // Built again only when a list opens after half a minute closed (new
+    // SynthDefs or macros by then), never on every opening: building it
+    // walks every SynthDef and library macro.
     const int frame = ImGui::GetFrameCount();
+    const float now = ofGetElapsedTimef();
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
-    if(frame - audioModelsFrame > 1 && provider != nullptr) audioModelsCache = provider->audioModels(canvas);
+    if(provider != nullptr && (audioModelsCache.empty() || (frame - audioModelsFrame > 1 && now - audioModelsBuilt > 30.0f))) {
+        audioModelsCache = provider->audioModels(canvas);
+        audioModelsBuilt = now;
+    }
     audioModelsFrame = frame;
     return audioModelsCache;
 }
@@ -1561,7 +1576,7 @@ bool padParameter(ofxOceanodeAbstractParameter& parameter) {
     if(type != typeid(float).name() && type != typeid(int).name() && type != typeid(bool).name() &&
        type != typeid(std::vector<float>).name() && type != typeid(std::vector<int>).name()) return false;
     static const std::set<std::string> notes = {"pitch", "gate", "velocity", "vel", "note", "midinote", "n chan", "on"};
-    return notes.count(ofToLower(parameter.getName())) == 0;
+    return notes.count(asciiLower(parameter.getName())) == 0;
 }
 
 // A search field and the provider's models, grouped by category (a flat,
@@ -1576,7 +1591,7 @@ void pickAudioModel(const std::vector<ofxOceanodeTimelineAudioModel>& models, ch
     }
     ImGui::SetNextItemWidth(220.0f);
     ImGui::InputTextWithHint("##modelFilter", effects ? "Search effects" : "Search", filterText, filterSize);
-    const std::string filter = ofToLower(std::string(filterText));
+    const std::string filter = asciiLower(std::string(filterText));
     auto wanted = [&](const ofxOceanodeTimelineAudioModel& model) { return (model.role == Role::Effect) == effects; };
     auto item = [&](const ofxOceanodeTimelineAudioModel& model, bool withCategory) {
         std::string label = model.label;
@@ -1588,8 +1603,8 @@ void pickAudioModel(const std::vector<ofxOceanodeTimelineAudioModel>& models, ch
     if(!filter.empty()) {
         for(const auto& model : models) {
             if(!wanted(model)) continue;
-            if(ofToLower(model.label).find(filter) == std::string::npos &&
-               ofToLower(model.category).find(filter) == std::string::npos) continue;
+            if(asciiLower(model.label).find(filter) == std::string::npos &&
+               asciiLower(model.category).find(filter) == std::string::npos) continue;
             any = true;
             item(model, true);
         }
@@ -1976,7 +1991,7 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
         for(auto& entry : node.getParameterGroup()) {
             auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(entry.get());
             if(parameter == nullptr) continue;
-            if(ofToLower(parameter->getName()) == "on" && parameter->valueType() == typeid(bool).name()) on = parameter;
+            if(asciiLower(parameter->getName()) == "on" && parameter->valueType() == typeid(bool).name()) on = parameter;
             if(padParameter(*parameter)) every.push_back(parameter);
         }
         // The controls chosen for it (all, until some are), and whether it is folded.

@@ -1130,6 +1130,7 @@ private:
     // (asked again after a frame without it).
     std::vector<ofxOceanodeTimelineAudioModel> audioModelsCache;
     int audioModelsFrame = -10;
+    float audioModelsBuilt = -1e9f;   // when cachedAudioModels last built the list
     const std::vector<ofxOceanodeTimelineAudioModel>& cachedAudioModels(ofxOceanodeContainer& canvas);
     // The node each track plays, worked out once per frame.
     std::unordered_map<std::string, ofxOceanodeNodeModel*> instrumentNodesThisFrame;

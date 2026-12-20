@@ -37,6 +37,14 @@
 #include <fstream>
 #include <unordered_map>
 #include <utility>
+#include <cctype>
+
+// Lower case, ASCII only. (ofToLower builds a std::locale on every call:
+// far too slow for a name compared each frame, or a sort's comparisons.)
+static inline std::string asciiLower(std::string text) {
+    for(char& ch : text) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return text;
+}
 
 namespace {
 using namespace ofxOceanodeTimelineLaneEditorUi;
@@ -773,7 +781,7 @@ double droppedWaveDurationSeconds(const std::string& path) {
 namespace {
 // A Standard MIDI File by its name (.mid / .midi, any case).
 bool isDroppedMidiFile(const std::string& path) {
-    const std::string extension = ofToLower(ofFilePath::getFileExt(path));
+    const std::string extension = asciiLower(ofFilePath::getFileExt(path));
     return extension == "mid" || extension == "midi";
 }
 // The length of the piano roll clip a dropped MIDI file makes: whole bars,
@@ -804,7 +812,7 @@ void ofxOceanodeTimelineController::updateAudioDropPreview(
                 }
                 continue;
             }
-            if(ofToLower(ofFilePath::getFileExt(path)) != "wav") continue;
+            if(asciiLower(ofFilePath::getFileExt(path)) != "wav") continue;
             const double seconds = droppedWaveDurationSeconds(path);
             if(seconds > 0.0) audioDropPreviewFiles.push_back({path, seconds});
         }
@@ -943,7 +951,7 @@ void ofxOceanodeTimelineController::queueAudioDrop(const std::vector<std::string
     if(lastTimelineDrawFrame < ImGui::GetFrameCount() - 1 || (!outlined && !fileDropBounds.inside(x, y))) return;
     AudioFileDrop drop;
     for(const auto& path : files) {
-        if(ofToLower(ofFilePath::getFileExt(path)) == "wav" || isDroppedMidiFile(path)) drop.files.push_back(path);
+        if(asciiLower(ofFilePath::getFileExt(path)) == "wav" || isDroppedMidiFile(path)) drop.files.push_back(path);
     }
     if(drop.files.empty()) return;
     auto& timeline = container->getTimelineManager();
@@ -5329,7 +5337,7 @@ void ofxOceanodeTimelineController::draw() {
                     ofxOceanodeAbstractParameter* on = nullptr;
                     for(auto& entry : node->getParameterGroup())
                         if(auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(entry.get()))
-                            if(ofToLower(parameter->getName()) == "on" && parameter->valueType() == typeid(bool).name()) { on = parameter; break; }
+                            if(asciiLower(parameter->getName()) == "on" && parameter->valueType() == typeid(bool).name()) { on = parameter; break; }
                     const bool enabled = on == nullptr || on->cast<bool>().getParameter().get();
                     std::string label = node->getParameterGroup().getName();
                     if(label.size() > 10) label = label.substr(0, 9) + "~";
@@ -10170,7 +10178,7 @@ void ofxOceanodeTimelineController::drawClipImportPopup(ofxOceanodeTimelineManag
             if(ImGui::BeginCombo("##target", selected.empty() ? "Unassigned" : selected.c_str())) {
                 if(ImGui::Selectable("Unassigned", selected.empty())) selected.clear();
                 for(const auto& path : candidates) {
-                    if(clipTargetSearch[0] && ofToLower(path).find(ofToLower(std::string(clipTargetSearch))) == std::string::npos) continue;
+                    if(clipTargetSearch[0] && asciiLower(path).find(asciiLower(std::string(clipTargetSearch))) == std::string::npos) continue;
                     if(ImGui::Selectable(path.c_str(), selected == path)) selected = path;
                 }
                 ImGui::EndCombo();
