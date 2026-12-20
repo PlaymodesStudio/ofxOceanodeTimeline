@@ -5270,7 +5270,11 @@ void ofxOceanodeTimelineController::draw() {
         // on the second row under M, else on the first, before the meter.
         // A track with a mixer strip (a channel, a return, a group, the
         // master): a small volume knob left of its meter, on its strip's Level.
-        const bool hasVolume = (track.isChannelTrack() || track.isMixerTrack()) && ofxOceanodeTimelineAudioGraph::provider() != nullptr;
+        // (Only a track that makes sound: an instrument or wave channel, or
+        // a mixer track. Automation tracks, of graphics or anything else, none.)
+        const bool soundTrack = !track.isMarkerTrack && !track.isGlobalTrack && !track.isMorphTrack &&
+            ((track.isChannelTrack() && (!track.noteGroups.empty() || track.isWaveTrack)) || track.isMixerTrack());
+        const bool hasVolume = soundTrack && ofxOceanodeTimelineAudioGraph::provider() != nullptr;
         const float volumeSize = ImGui::GetFrameHeight();
         const ImVec2 volumeAt(pad.muteX - 12.0f - volumeSize, pad.y);
         const bool overVolume = hasVolume && hoverRect(volumeAt, ImVec2(volumeAt.x + volumeSize, volumeAt.y + volumeSize)) &&
@@ -5603,7 +5607,7 @@ void ofxOceanodeTimelineController::draw() {
         }
         // A mixer track's meter (a return, a group's bus, the master).
         float mixerLevel = -1.0f;
-        if(track.isMixerTrack())
+        if(soundTrack && track.isMixerTrack())
             if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
                 if(auto* mixer = timeline.mixerOf(track))
                     mixerLevel = provider->mixerStripLevel(*mixer, ofxOceanodeTimelineManager::mixerKind(track), track.mixerIndex);
@@ -5621,7 +5625,8 @@ void ofxOceanodeTimelineController::draw() {
         }
         // An instrument track's meter, left of M: the level of the mixer
         // strip its audio reaches (none when it reaches no mixer).
-        if(!track.isMarkerTrack && (track.isChannelTrack() || !track.noteGroups.empty()))
+        if(!track.isMarkerTrack && !track.isMixerTrack() &&
+           (track.isChannelTrack() ? soundTrack : !track.noteGroups.empty()))
             if(auto* provider = ofxOceanodeTimelineAudioGraph::provider())
                 if(auto* node = trackInstrumentNode(timeline, track)) {
                     const float level = provider->channelLevel(*node);
@@ -5941,6 +5946,39 @@ void ofxOceanodeTimelineController::draw() {
                         if(auto* synth = provider->soundSource(*trackInstrumentNode(timeline, track)))
                             drawReplaceMenu(timeline, *synth, false);
                 }
+            }
+            // The timeline's harmony over this track's piano rolls (each
+            // lane's Harmony setting, set for all of them at once).
+            {
+                bool hasRoll = false;
+                int current = -1;
+                for(const auto& clip : track.clips)
+                    for(const auto& lane : clip.lanes)
+                        if(lane.type == ofxOceanodeTimelineLaneType::PianoRoll) {
+                            current = !hasRoll ? lane.pianoHarmony : (current == lane.pianoHarmony ? current : -1);
+                            hasRoll = true;
+                        }
+                if(hasRoll && ImGui::BeginMenu("Follow harmony")) {
+                    static const char* modes[3] = {"Off", "Show (chord names, shaded rows)", "Snap (notes land on the scale)"};
+                    for(int m = 0; m < 3; ++m)
+                        if(ImGui::MenuItem(modes[m], nullptr, current == m))
+                            if(auto* edited = timeline.getTrack(scope(timeline), track.id)) {
+                                timeline.beginTimelineEdit(scope(timeline));
+                                for(auto& clip : edited->clips)
+                                    for(auto& lane : clip.lanes)
+                                        if(lane.type == ofxOceanodeTimelineLaneType::PianoRoll) lane.pianoHarmony = m;
+                                // A harmony to follow: the track shows.
+                                if(m > 0 && !scope(timeline).harmony.shown) {
+                                    scope(timeline).harmony.shown = true;
+                                    if(scope(timeline).harmony.keys.empty()) scope(timeline).harmony.keys.push_back({0.0, 0, 0});
+                                }
+                            }
+                    ImGui::EndMenu();
+                }
+                if(hasRoll && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("The Harmony track over this track's piano rolls (all its clips): Show names the chords and\n"
+                                      "shades the rows; Snap also lands drawn and moved notes on the scale (Shift: chord tones).\n"
+                                      "Each clip's roll has the same setting under Harmony in its properties.");
             }
             contextMenuSection("Arrange");
             drawTrackArrangeMenu(timeline, track);

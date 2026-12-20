@@ -147,6 +147,9 @@ public:
     virtual int addMixerStrip(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, const std::string& /*name*/,
                               const ofColor& /*color*/) { return -1; }
     virtual int mixerStripCount(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/) { return 0; }
+    // The order the mixer's window shows its track strips in (the timeline's
+    // track order): only the view, no strip moves.
+    virtual void setStripDisplayOrder(ofxOceanodeNodeModel& /*mixer*/, const std::vector<int>& /*order*/) {}
     // The last bus or return out (undo), or back with its settings (redo).
     virtual bool removeLastMixerStrip(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/) { return false; }
     virtual bool appendMixerStrip(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, const ofJson& /*state*/) { return false; }

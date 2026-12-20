@@ -38,6 +38,8 @@ public:
     struct Strip { std::string name; bool mute = false, solo = false; float level = 1.0f; ofJson state() const { return {{"name", name}, {"level", level}}; } };
     std::vector<Strip> buses, returns;
     std::map<int, int> outputs;   // track strip -> 0 master, k bus k
+    std::map<int, Strip> tracks;  // track strips' mute and solo
+    std::vector<int> displayOrder;
 };
 
 struct FakeProvider : ofxOceanodeTimelineAudioGraphProvider {
@@ -57,6 +59,7 @@ struct FakeProvider : ofxOceanodeTimelineAudioGraphProvider {
     int channelStrip(ofxOceanodeNodeModel& source) override { auto f = strips.find(&source); return f == strips.end() ? -1 : f->second; }
     ofxOceanodeNodeModel* songMixer(ofxOceanodeContainer&, bool, int) override { return mixer; }
     std::vector<Mixer::Strip>* list(int kind) { return kind == 1 ? &mixer->buses : kind == 2 ? &mixer->returns : nullptr; }
+    void setStripDisplayOrder(ofxOceanodeNodeModel&, const std::vector<int>& order) override { mixer->displayOrder = order; }
     int addMixerStrip(ofxOceanodeNodeModel&, int kind, const std::string& name, const ofColor&) override {
         auto* l = list(kind); if(l == nullptr) return -1;
         l->push_back({name});
@@ -86,7 +89,13 @@ struct FakeProvider : ofxOceanodeTimelineAudioGraphProvider {
         return false;
     }
     bool setStripControl(ofxOceanodeNodeModel&, int kind, int index, const std::string& control, float value) override {
-        auto* l = list(kind); if(!l || index < 0 || index >= (int)l->size()) return false;
+        auto* l = list(kind);
+        if(kind == 0) {
+            auto& strip = mixer->tracks[index];
+            if(control == "Mute") strip.mute = value >= 0.5f; else if(control == "Solo") strip.solo = value >= 0.5f; else return false;
+            return true;
+        }
+        if(!l || index < 0 || index >= (int)l->size()) return false;
         auto& strip = (*l)[index];
         if(control == "Mute") strip.mute = value >= 0.5f;
         else if(control == "Solo") strip.solo = value >= 0.5f;
@@ -192,6 +201,20 @@ int main(int, char**) {
     update();
     check(model.getTrack(*sequence, folder)->mixerRole == "group" && mixer.buses.size() == 1 && mixer.outputs[0] == 1,
           "Grouped again, the bus back");
+
+    // ---- The strips follow the tracks: their order (the mixer's view), mute and solo.
+    model.moveTrack(*sequence, channels[1], "", 0);
+    update();
+    check(mixer.displayOrder.size() == 2 && mixer.displayOrder[0] == 1, "Bass moved first: its strip shows first");
+    model.setTrackMuted(*sequence, channels[1], true);
+    model.serviceChannelRequests();   // (at once: no wait for the periodic sync)
+    check(mixer.tracks[1].mute && !mixer.tracks[0].mute, "Muting the track mutes its strip");
+    model.setTrackSolo(*sequence, channels[0], true);
+    model.serviceChannelRequests();
+    check(mixer.tracks[0].solo, "Solo too");
+    mixer.tracks[1].mute = false;   // by hand, in the mixer
+    update();
+    check(!mixer.tracks[1].mute, "A mute changed in the mixer stays until the track's changes");
 
     // ---- Saved and loaded; copies are plain.
     const auto saved = model.toJson();

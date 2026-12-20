@@ -2419,7 +2419,15 @@ std::string ofxOceanodeTimelineManager::createNoteGroupClip(ofxOceanodeTimelineS
     }
     const std::string laneId = createLane(sequence, trackId, clipId, group.name, ofxOceanodeTimelineLaneType::PianoRoll);
     if(laneId.empty()) return clipId;
+    // A track that follows the harmony: its new clip too (as its other rolls).
+    int followsHarmony = 0;
+    if(const auto* owner = getTrack(sequence, trackId))
+        for(const auto& clip : owner->clips)
+            for(const auto& other : clip.lanes)
+                if(other.type == ofxOceanodeTimelineLaneType::PianoRoll && other.id != laneId && other.pianoHarmony != 0)
+                    followsHarmony = other.pianoHarmony;
     if(auto* lane = getLane(sequence, trackId, clipId, laneId)) {
+        lane->pianoHarmony = followsHarmony;
         lane->pianoPitchBindingId = group.pitchBindingId;
         lane->pianoGateBindingId = group.gateBindingId;
         lane->pianoVelocityBindingId = group.velocityBindingId;

@@ -136,6 +136,25 @@ int main(int, char**) {
         check(gp.root.get() == 7, "The next chord (G7): it follows again (" + ofToString(gp.root.get()) + ")");
     }
 
+    // ---- A track that follows the harmony: its new clips do too.
+    {
+        auto& synthNode = owner->createNode(std::make_unique<FakeGlobalPitch>(), 9);
+        (void)synthNode;
+        ofxOceanodeTimelineInstrument instrument;
+        instrument.pitch = &static_cast<ofxOceanodeAbstractParameter&>(gp.getParameterGroup().get("Scale"));
+        instrument.gate = &static_cast<ofxOceanodeAbstractParameter&>(gp.getParameterGroup().get("Scale"));
+        instrument.voices = 1;
+        std::string clip, lane;
+        const auto lead = model.createInstrumentTrack(*sequence, "Lead", instrument, 0.0, 4.0, &clip, &lane);
+        if(auto* first = model.getLane(*sequence, lead, clip, lane)) first->pianoHarmony = 2;
+        const auto* track = model.getTrack(*sequence, lead);
+        std::string newLane;
+        const auto second = track == nullptr || track->noteGroups.empty() ? std::string()
+            : model.createNoteGroupClip(*sequence, lead, track->noteGroups.front().id, "B", 8.0, 4.0, &newLane);
+        const auto* made = second.empty() ? nullptr : model.getLane(*sequence, lead, second, newLane);
+        check(made != nullptr && made->pianoHarmony == 2, "A new clip on a following track follows too");
+    }
+
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Harmony passed: typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
                  "save/load, undo, Global Pitch following.\n";

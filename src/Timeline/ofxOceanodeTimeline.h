@@ -2247,6 +2247,7 @@ private:
     // colours, mute and solo reach their strips. A few times a second.
     void syncMixerTracks();
     uint64_t mixerSyncFrame = 0;   // updates until the next sync
+    std::string mixerSyncSignature;
     std::map<std::string, std::string> mixerLooksSent;   // what each strip was last given
     void serviceTrackRequests();
     std::deque<std::string> channelErrors;

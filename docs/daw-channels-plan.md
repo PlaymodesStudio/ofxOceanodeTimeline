@@ -465,6 +465,19 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
   left out: those with no pitch input or no audio out router (sequencers,
   pitch tools, macros ending in their own Output).
 
+- **Phase 2, first part (2026-12-20).**
+  - Track order: the Mixer Pro window shows the channel strips in the
+    timeline's track order (a display order, `scMixerPro::setDisplayOrder`;
+    no strip moves, so cables and canvas undo stay as they are).
+  - A channel track's mute and solo drive its strip, sent when the track's
+    change (a mute set in the mixer by hand stays until then). Track changes
+    reach the mixer at once (a cheap signature), the rest every 15 updates.
+  - Only tracks that make sound (instrument and wave channels, mixer
+    tracks) have a meter and a volume knob: automation tracks never.
+  - Harmony: a track's menu has "Follow harmony" (Off / Show / Snap) for
+    all its piano rolls (and shows the Harmony track); a new clip on a
+    following track follows too.
+
 ### Phase 2: a track behaves like a Reaper track (medium)
 
 - **Device panel** (below the timeline, Ableton/Bitwig style): the selected

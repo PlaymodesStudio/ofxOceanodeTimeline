@@ -3178,10 +3178,20 @@ void ofxOceanodeTimelineManager::serviceMixerTracks() {
 void ofxOceanodeTimelineManager::syncMixerTracks() {
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
     if(provider == nullptr || container == nullptr) return;
-    // Every 15th update (each channel's strip is found by following the
-    // patch); at once after a change here (the countdown set to 0).
+    // At once when a track changes (order, folder, mute, solo, name, colour:
+    // a cheap signature), else every 15th update (each channel's strip is
+    // found by following the patch).
+    {
+        std::string signature;
+        for(const auto& entry : allTimelineSequences())
+            for(const auto& track : entry.second->tracks)
+                if(track.isChannelTrack() || track.isMixerTrack())
+                    signature += track.id + "|" + track.parentId + "|" + (track.muted ? "M" : "-") + (track.solo ? "S" : "-") + "|";
+        if(signature != mixerSyncSignature) { mixerSyncSignature = signature; mixerSyncFrame = 0; }
+    }
     if(mixerSyncFrame > 0) { --mixerSyncFrame; return; }
     mixerSyncFrame = 14;
+    std::map<ofxOceanodeNodeModel*, std::vector<int>> stripOrders;   // each mixer's strips, in track order
     for(const auto& [ref, sequence] : allTimelineSequences()) {
         for(const auto& track : sequence->tracks) {
             // A mixer track's strip takes its name, colour, mute and solo.
@@ -3227,7 +3237,24 @@ void ofxOceanodeTimelineManager::syncMixerTracks() {
                 if(provider->stripOutput(*mixer, strip) != output) provider->setStripOutput(*mixer, strip, output);
                 sent = wanted;
             }
+            // Its mute and solo are its strip's (only when the track's change:
+            // set in the mixer by hand, they stay).
+            const std::string state = std::string(track.muted ? "M" : "-") + (track.solo ? "S" : "-");
+            auto& sentState = mixerLooksSent[track.channelCanvas + "|" + track.channelSource + "|state"];
+            if(sentState != state) {
+                provider->setStripControl(*mixer, 0, strip, "Mute", track.muted ? 1.0f : 0.0f);
+                provider->setStripControl(*mixer, 0, strip, "Solo", track.solo ? 1.0f : 0.0f);
+                sentState = state;
+            }
+            stripOrders[mixer].push_back(strip);
         }
+    }
+    // The mixers' windows show their strips in the tracks' order.
+    for(const auto& [mixer, order] : stripOrders) {
+        std::string text;
+        for(int strip : order) text += std::to_string(strip) + ",";
+        auto& sent = mixerLooksSent["order|" + std::to_string(reinterpret_cast<uintptr_t>(mixer))];
+        if(sent != text) { provider->setStripDisplayOrder(*mixer, order); sent = text; }
     }
 }
 
