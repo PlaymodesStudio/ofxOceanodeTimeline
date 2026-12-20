@@ -233,7 +233,13 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
     static const char* harmonyModes[4] = {"Off", "Show", "Snap", "Follow"};
     ImGui::SetNextItemWidth(90.0f);
     if(ImGui::BeginCombo("##pianoHarmony", harmonyModes[std::clamp(lane->pianoHarmony, 0, 3)])) {
-        for(int m = 0; m < 4; ++m) if(ImGui::Selectable(harmonyModes[m], lane->pianoHarmony == m)) lane->pianoHarmony = m;
+        for(int m = 0; m < 4; ++m)
+            if(ImGui::Selectable(harmonyModes[m], lane->pianoHarmony == m)) {
+                // Into Follow: placed as they sound now, not from places kept
+                // from an earlier Follow (the chords may have changed since).
+                if(m == 3 && lane->pianoHarmony != 3) for(auto& note : lane->pianoNotes) note.harmonyRelative = false;
+                lane->pianoHarmony = m;
+            }
         ImGui::EndCombo();
     }
     if(lane->pianoHarmony == 3) {

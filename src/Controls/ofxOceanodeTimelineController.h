@@ -1112,8 +1112,10 @@ private:
     struct HarmonyDrag { int index = -1; int mode = 0; double grabBeat = 0.0, beat = 0.0, length = 0.0; } harmonyDrag;
     struct ofxOceanodeTimelineHarmonyGenerateSettings { int style = 0, bars = 4; float color = 0.3f, extensions = 0.4f, tension = 0.4f; int seed = 1; };
     char harmonyText[256] = "";
-    double harmonyTypeBeat = 0.0, harmonyKeyBeat = 0.0;
+    double harmonyTypeBeat = 0.0, harmonyKeyBeat = 0.0, harmonyKeyBlockBeat = -1.0;
     int harmonyMenuIndex = -1;
+    std::string harmonyTypeError;   // the words the type popup (or a region's text) could not read
+    int harmonyWheelFrame = -10;   // the last frame the mouse was over a Harmony region: the wheel is its own then
     ofxOceanodeTimelineHarmonyChord harmonyPick;   // the type popup's picked chord or scale (Insert writes it)
     bool harmonySevenths = false, openHarmonyType = false;
     ofxOceanodeTimelineHarmonyGenerateSettings harmonyGenerate;

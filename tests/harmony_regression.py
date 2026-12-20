@@ -360,6 +360,16 @@ int main(int, char**) {
             const auto stack = theory::chordStack(sh, 1.0, 50);
             check(stack == std::vector<int>({50, 53, 57, 60}), "The brush in D dorian: D F A C");
             check(theory::substitutes(regions[0]).empty(), "A scale has no substitutes");
+            // A flat numeral's scale, and pentatonic chords by interval.
+            int flatUnread = 0;
+            std::vector<std::string> notRead;
+            const auto flat = theory::typeChords(sh, "bVII mixolydian | A minor pentatonic | xyz", 0.0, 4.0, &flatUnread, &notRead);
+            check(flat.size() == 2 && flat[0].scale && flat[0].root == 10, "bVII mixolydian: Bb mixolydian");
+            check(flatUnread == 1 && notRead.size() == 1 && notRead[0] == "xyz", "The unread word is named");
+            if(flat.size() == 2) {
+                const auto am = theory::toChord(flat[1]);
+                check(am.iv == std::vector<int>({0, 3, 7}) && am.name(false) == "Am", "Minor pentatonic as a chord: Am, not Asus4 (" + am.name(false) + ")");
+            }
             // Follow as Scale: a note keeps its step.
             int degree = 0, octave = 0, offset = 0;
             theory::placeOf(sh, 1.0, 1, 64, degree, octave, offset);   // E: dorian's 2nd step

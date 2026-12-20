@@ -2985,7 +2985,8 @@ void ofxOceanodeTimelineController::draw() {
     // Shift + vertical swipe scrolls the tracks, applied in the viewport below.
     float wheelScrollY = 0.0f;
     // (Not over a piano roll's keyboard, or its notes with Alt: that wheel zooms its keys.)
-    if(timelineHovered && !ImGui::IsAnyItemActive() && wheelMoved && !pianoPitchWheelClaimed()) {
+    if(timelineHovered && !ImGui::IsAnyItemActive() && wheelMoved && !pianoPitchWheelClaimed() &&
+       ImGui::GetFrameCount() - harmonyWheelFrame > 1) {
         // A pause between wheel events ends the gesture (macOS momentum
         // keeps sending them, so it stays on the locked axis).
         if(ImGui::GetTime() - lastWheelTime > kWheelGestureGap) {
@@ -6072,7 +6073,10 @@ void ofxOceanodeTimelineController::draw() {
                                 timeline.beginTimelineEdit(scope(timeline));
                                 for(auto& clip : edited->clips)
                                     for(auto& lane : clip.lanes)
-                                        if(lane.type == ofxOceanodeTimelineLaneType::PianoRoll) lane.pianoHarmony = m;
+                                        if(lane.type == ofxOceanodeTimelineLaneType::PianoRoll) {
+                                            if(m == 3 && lane.pianoHarmony != 3) for(auto& note : lane.pianoNotes) note.harmonyRelative = false;
+                                            lane.pianoHarmony = m;
+                                        }
                                 // A harmony to follow: the track shows.
                                 if(m > 0 && !scope(timeline).harmony.shown) {
                                     scope(timeline).harmony.shown = true;

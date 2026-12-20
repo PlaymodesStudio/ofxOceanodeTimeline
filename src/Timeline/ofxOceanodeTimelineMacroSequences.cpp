@@ -3394,6 +3394,9 @@ std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::glo
 
 void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
     if(container == nullptr) return;
+    // What was sent, by timeline and follower; a follower no longer listed
+    // is forgotten, so ticking it again sends at once.
+    std::set<std::string> listed;
     for(auto& [ref, sequence] : allTimelineSequences()) {
         const auto& harmony = sequence->harmony;
         if(harmony.followers.empty() || (harmony.keys.empty() && harmony.chords.empty())) continue;
@@ -3406,7 +3409,9 @@ void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
         for(float d : degrees) text += std::to_string(static_cast<int>(d)) + ",";
         for(const auto& follower : harmony.followers) {
             // Only when what it should take changes: a hand edit in between stays.
-            auto& sent = harmonySent[follower];
+            const std::string sentKey = timeSourceId(ref) + "|" + follower;
+            listed.insert(sentKey);
+            auto& sent = harmonySent[sentKey];
             if(sent == text) continue;
             const auto cut = follower.rfind("::");
             if(cut == std::string::npos) continue;
@@ -3425,6 +3430,7 @@ void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
             sent = text;
         }
     }
+    for(auto it = harmonySent.begin(); it != harmonySent.end();) it = listed.count(it->first) ? std::next(it) : harmonySent.erase(it);
 }
 
 // ---- Channel tracks from tracks and nodes made by hand ----
@@ -3554,6 +3560,16 @@ std::string ofxOceanodeTimelineManager::syncStripSelection(ofxOceanodeTimelineSe
     return clicked;
 }
 
+namespace {
+// Whether a piano roll tool (the Arp) is on in a lane: it writes the notes.
+bool laneToolOn(const ofxOceanodeTimelineLane& lane) {
+    if(!lane.pianoToolState.is_object()) return false;
+    for(const auto& [name, state] : lane.pianoToolState.items())
+        if(state.is_object() && state.value("on", false)) return true;
+    return false;
+}
+}
+
 int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& sequence) {
     const auto& tools = ofxOceanodeTimelinePianoTools();
     if(tools.empty()) return 0;
@@ -3563,10 +3579,7 @@ int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& s
         for(auto& clip : track.clips)
             for(auto& lane : clip.lanes) {
                 if(lane.type != ofxOceanodeTimelineLaneType::PianoRoll || !lane.pianoToolState.is_object()) continue;
-                // (Only a lane a tool is on: the others cost nothing.)
-                bool on = false;
-                for(const auto& [name, state] : lane.pianoToolState.items()) on |= state.is_object() && state.value("on", false);
-                if(!on) continue;
+                if(!laneToolOn(lane)) continue;   // (only a lane a tool is on: the others cost nothing)
                 for(const auto& tool : tools) {
                     if(!tool.refresh) continue;
                     // On a copy: the edit is opened only when it writes.
@@ -3600,6 +3613,9 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
         for(auto& clip : track.clips)
             for(auto& lane : clip.lanes) {
                 if(lane.type != ofxOceanodeTimelineLaneType::PianoRoll || lane.pianoHarmony != 3) continue;
+                // (A lane a tool writes, the Arp, follows through the tool:
+                // re-voiced here, its notes would look edited by hand to it.)
+                if(laneToolOn(lane)) continue;
                 for(auto& note : lane.pianoNotes) {
                     if(note.slide) continue;
                     const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, note.startBeat, 0);

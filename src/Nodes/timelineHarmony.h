@@ -57,37 +57,52 @@ public:
     }
 
     void update(ofEventArgs&) override {
-        refreshList();
+        // (The timelines' list changes rarely: looked at twice a second.)
+        if(ofGetFrameNum() - listFrame >= 30 || names.empty()) { refreshList(); listFrame = ofGetFrameNum(); }
         const auto* harmony = harmonyNow();
         if(harmony == nullptr) return;
         namespace theory = ofxOceanodeTimelineHarmonyTheory;
         const double beat = beatNow();
-        const auto key = theory::keyAt(*harmony, beat);
-        setIf(tonic, key.tonic);
-        setIf(mode, key.mode);
         const auto* chord = theory::chordAt(*harmony, beat);
-        int r = 0;
-        std::vector<float> degrees;
-        theory::scaleAt(*harmony, beat, 1, r, degrees);
-        setIf(scale, degrees);
-        if(chord == nullptr) {
-            setIf(phase, 0.0f);
-            if(lastChord != nullptr) { lastChord = nullptr; change.trigger(); }
-            return;
+        // What sounds, as values (not where it is kept: an edit rebuilds the list).
+        uint64_t sig = 1469598103934665603ULL;
+        auto mix = [&sig](uint64_t v) { sig ^= v; sig *= 1099511628211ULL; };
+        const auto key = theory::keyAt(*harmony, beat);
+        mix(static_cast<uint64_t>(key.tonic * 16 + key.mode));
+        mix(static_cast<uint64_t>(low.get() + 1000));
+        if(chord != nullptr) {
+            mix(static_cast<uint64_t>(std::llround(chord->beat * 960.0)));
+            mix(static_cast<uint64_t>(std::llround(chord->length * 960.0)));
+            mix(static_cast<uint64_t>(chord->root * 31 + chord->bass + 7));
+            for(int v : chord->intervals) mix(static_cast<uint64_t>(v + 101));
+            mix(chord->scale ? 2 : 1);
         }
-        const auto c = theory::toChord(*chord);
-        setIf(root, c.root);
-        setIf(bass, c.bassPc());
-        std::vector<float> pcs;
-        for(int p : c.pcs()) pcs.push_back(static_cast<float>(p));
-        setIf(chordPcs, pcs);
-        std::vector<float> notes;
-        for(int p : theory::chordStack(*harmony, chord->beat, low.get() + 11)) if(p >= low.get()) notes.push_back(static_cast<float>(p));
-        if(notes.empty()) for(int p : theory::chordStack(*harmony, chord->beat, low.get() + 12)) notes.push_back(static_cast<float>(p));
-        setIf(voiced, notes);
-        setIf(phase, static_cast<float>(ofClamp((beat - chord->beat) / std::max(1e-6, chord->length), 0.0, 1.0)));
-        // A new chord (another block, or the same block played again).
-        if(chord != lastChord || beat < lastBeat - 1e-6) { lastChord = chord; change.trigger(); }
+        if(sig != lastSig) {
+            setIf(tonic, key.tonic);
+            setIf(mode, key.mode);
+            int r = 0;
+            std::vector<float> degrees;
+            theory::scaleAt(*harmony, beat, 1, r, degrees);
+            setIf(scale, degrees);
+            if(chord != nullptr) {
+                const auto c = theory::toChord(*chord);
+                setIf(root, c.root);
+                setIf(bass, c.bassPc());
+                std::vector<float> pcs;
+                for(int p : c.pcs()) pcs.push_back(static_cast<float>(p));
+                setIf(chordPcs, pcs);
+                std::vector<float> notes;
+                for(int p : theory::chordStack(*harmony, chord->beat, low.get() + 11)) if(p >= low.get()) notes.push_back(static_cast<float>(p));
+                if(notes.empty()) for(int p : theory::chordStack(*harmony, chord->beat, low.get() + 12)) notes.push_back(static_cast<float>(p));
+                setIf(voiced, notes);
+            }
+        }
+        setIf(phase, chord == nullptr ? 0.0f : static_cast<float>(ofClamp((beat - chord->beat) / std::max(1e-6, chord->length), 0.0, 1.0)));
+        // A new chord (another one, the same changed, or played again after a loop).
+        const bool changed = sig != lastSig || (chord != nullptr && beat < lastBeat - 1e-6 && beat < chord->beat + 0.25);
+        if(changed && (chord != nullptr || lastHadChord)) change.trigger();
+        lastHadChord = chord != nullptr;
+        lastSig = sig;
         lastBeat = beat;
     }
 
@@ -190,6 +205,8 @@ private:
     std::vector<TimelineRef> refs{TimelineRef{}};
     std::vector<std::string> names;
     ofEventListeners listeners;
-    const ofxOceanodeTimelineHarmonyChord* lastChord = nullptr;
+    uint64_t lastSig = 0;
+    bool lastHadChord = false;
     double lastBeat = 0.0;
+    uint64_t listFrame = 0;
 };

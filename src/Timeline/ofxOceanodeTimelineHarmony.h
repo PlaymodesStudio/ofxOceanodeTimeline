@@ -124,8 +124,19 @@ inline harmonybox::Chord toChord(const ChordData& c) {
     if(c.scale) {
         const auto steps = scaleSteps(c);
         chord.iv.clear();
-        const std::vector<size_t> picks = steps.size() >= 7 ? std::vector<size_t>{0, 2, 4, 6} : std::vector<size_t>{0, 2, 4};
-        for(size_t i : picks) if(i < steps.size()) chord.iv.push_back(steps[i]);
+        // Its third, fifth (and, of seven notes or more, seventh) by interval:
+        // a pentatonic's are not its 3rd and 5th steps (minor pentatonic is
+        // Cm, not Csus4). A scale with no third: by step instead.
+        auto has = [&](int v) { return std::find(steps.begin(), steps.end(), v) != steps.end(); };
+        auto first = [&](std::initializer_list<int> options) { for(int v : options) if(has(v)) return v; return -1; };
+        const int third = first({4, 3}), fifth = first({7, 6, 8}), seventh = steps.size() >= 7 ? first({10, 11, 9}) : -1;
+        if(third >= 0 && fifth >= 0) {
+            chord.iv = {0, third, fifth};
+            if(seventh >= 0) chord.iv.push_back(seventh);
+        } else {
+            const std::vector<size_t> picks = steps.size() >= 7 ? std::vector<size_t>{0, 2, 4, 6} : std::vector<size_t>{0, 2, 4};
+            for(size_t i : picks) if(i < steps.size()) chord.iv.push_back(steps[i]);
+        }
         std::vector<int> pcs;
         for(int v : chord.iv) pcs.push_back(chord.root + v);
         // Its symbol, when the stack is a chord the theory names on that root.
@@ -200,7 +211,10 @@ inline bool parseScale(const std::string& tokenIn, const harmonybox::Key& key, i
     if(token.empty()) return false;
     size_t p = 0;
     const char first = static_cast<char>(std::toupper(static_cast<unsigned char>(token[0])));
-    if(first >= 'A' && first <= 'G') {
+    // ("bVII:mixolydian" is a flat numeral, not the note B.)
+    const bool flatNumeral = (token[0] == 'b' || token[0] == '#') && token.size() > 1 &&
+                             (std::tolower(static_cast<unsigned char>(token[1])) == 'i' || std::tolower(static_cast<unsigned char>(token[1])) == 'v');
+    if(first >= 'A' && first <= 'G' && !flatNumeral) {
         static const int naturals[7] = {9, 11, 0, 2, 4, 5, 7};   // A..G
         root = naturals[first - 'A'];
         p = 1;
@@ -267,7 +281,7 @@ inline bool parseRegion(const std::string& token, const harmonybox::Key& key, do
 // share it equally); without any '|', one chord a bar. Unread words are
 // left out; `unread` counts them.
 inline std::vector<ChordData> typeChords(const Data& h, const std::string& text, double start, double beatsPerBar,
-                                         int* unread = nullptr) {
+                                         int* unread = nullptr, std::vector<std::string>* unreadWords = nullptr) {
     auto words = [](const std::string& part) {
         std::vector<std::string> out;
         std::string word;
@@ -318,7 +332,10 @@ inline std::vector<ChordData> typeChords(const Data& h, const std::string& text,
         for(const auto& token : bar) {
             ChordData region;
             if(parseRegion(token, keyAt(h, at), at, each, region)) out.push_back(region);
-            else if(unread != nullptr) ++*unread;
+            else {
+                if(unread != nullptr) ++*unread;
+                if(unreadWords != nullptr) unreadWords->push_back(token);
+            }
             at += each;
         }
     }
