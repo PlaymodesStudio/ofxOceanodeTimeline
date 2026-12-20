@@ -2568,7 +2568,24 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                     ImGui::CloseCurrentPopup();
                 }
             }
-            if(ImGui::MenuItem("Delete")) {
+            if(ImGui::BeginMenu("Substitute")) {
+                const auto k = theory::keyAt(harmony, chord.beat);
+                for(const auto& sub : theory::substitutes(chord)) {
+                    if(!ImGui::MenuItem((sub.label + ": " + sub.chord.name(k.flats())).c_str())) continue;
+                    edit();
+                    if(sub.before && chord.length > 2.0 * view.editIncrement()) {
+                        // The first half of its time to its secondary dominant.
+                        const double half = view.snapBeat(chord.length * 0.5);
+                        theory::putChord(harmony, theory::fromChord(sub.chord, chord.beat, std::max(view.editIncrement(), half)));
+                    } else if(!sub.before) {
+                        chord = theory::fromChord(sub.chord, chord.beat, chord.length);
+                    }
+                    harmonyMenuIndex = -1;
+                    break;
+                }
+                ImGui::EndMenu();
+            }
+            if(harmonyMenuIndex >= 0 && ImGui::MenuItem("Delete")) {
                 edit();
                 harmony.chords.erase(harmony.chords.begin() + harmonyMenuIndex);
                 harmonyMenuIndex = -1;
@@ -2600,6 +2617,17 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             if(unread == 0) ImGui::CloseCurrentPopup();
         }
         ImGui::TextDisabled("Bars split by |; without, one chord a bar.");
+        if(ImGui::BeginMenu("Progressions")) {
+            for(const auto& [name, numerals] : theory::progressions())
+                if(ImGui::MenuItem(name.c_str())) {
+                    const auto typed = theory::typeChords(harmony, numerals, harmonyTypeBeat, bar);
+                    edit();
+                    for(const auto& chord : typed) theory::putChord(harmony, chord);
+                    ImGui::CloseCurrentPopup();
+                }
+            ImGui::EndMenu();
+        }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("A common progression in the key there, one chord a bar, from beat %.2f", harmonyTypeBeat);
         ImGui::EndPopup();
     }
     // The playhead.

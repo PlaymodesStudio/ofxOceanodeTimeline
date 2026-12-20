@@ -223,6 +223,79 @@ inline void masksAt(const Data& h, double beat, uint16_t& tones, uint16_t& scale
     }
 }
 
+// ---- Composition aids (phase 4) ----
+
+// Chords that can take this one's place, with what they are: the tritone
+// substitute of a dominant, the relative, the parallel, and (to put before
+// it) its secondary dominant.
+struct Substitute { std::string label; harmonybox::Chord chord; bool before = false; };
+inline std::vector<Substitute> substitutes(const ChordData& data) {
+    const auto c = toChord(data);
+    std::vector<Substitute> out;
+    auto make = [](int root, const std::string& quality) { return harmonybox::makeChord(harmonybox::pc(root), quality); };
+    if(c.isDominant()) out.push_back({"Tritone substitute", make(c.root + 6, "7")});
+    if(c.isMinor()) {
+        out.push_back({"Relative major", make(c.root + 3, c.has(10) ? "maj7" : "")});
+        out.push_back({"Parallel major", make(c.root, c.has(10) ? "maj7" : "")});
+    } else if(c.has(4)) {
+        out.push_back({"Relative minor", make(c.root - 3, c.has(11) ? "m7" : "m")});
+        out.push_back({"Parallel minor", make(c.root, c.has(11) ? "m7" : "m")});
+    }
+    out.push_back({"Its secondary dominant, before it", make(c.root + 7, "7"), true});
+    return out;
+}
+
+// Common progressions, as numerals in the key (one chord a bar).
+inline const std::vector<std::pair<std::string, std::string>>& progressions() {
+    static const std::vector<std::pair<std::string, std::string>> list = {
+        {"Pop (I V vi IV)", "I V vi IV"},
+        {"Axis (vi IV I V)", "vi IV I V"},
+        {"Fifties (I vi IV V)", "I vi IV V"},
+        {"Jazz ii-V-I", "ii7 V7 Imaj7 Imaj7"},
+        {"Jazz turnaround (I vi ii V)", "Imaj7 vi7 ii7 V7"},
+        {"Royal road (IV V iii vi)", "IVmaj7 V7 iii7 vi7"},
+        {"Canon (I V vi iii IV I IV V)", "I V vi iii IV I IV V"},
+        {"Andalusian (i bVII bVI V)", "i bVII bVI V"},
+        {"Minor plagal (i iv i v)", "i iv i v"},
+        {"Dorian vamp (i7 IV7)", "i7 IV7 i7 IV7"},
+        {"Mixolydian (I bVII IV I)", "I bVII IV I"},
+        {"Blues (12 bars)", "I7 I7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7"},
+    };
+    return list;
+}
+
+// Chords from notes: where the set of notes sounding changes, a chord of
+// those notes (its bass their lowest) for that stretch; the same chord in a
+// row is one. Notes as (start beat, length, pitch) on the timeline.
+struct HeldNote { double beat, length; int pitch; };
+inline std::vector<ChordData> chordsFromNotes(const std::vector<HeldNote>& notes, double minimumLength = 0.25) {
+    std::vector<double> cuts;
+    for(const auto& n : notes) { cuts.push_back(n.beat); cuts.push_back(n.beat + n.length); }
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end(), [](double a, double b) { return std::abs(a - b) < 1e-6; }), cuts.end());
+    std::vector<ChordData> out;
+    for(size_t i = 0; i + 1 < cuts.size(); ++i) {
+        const double from = cuts[i], to = cuts[i + 1];
+        std::vector<int> pcs;
+        int bass = 1000;
+        for(const auto& n : notes)
+            if(n.beat < to - 1e-6 && n.beat + n.length > from + 1e-6) { pcs.push_back(n.pitch); bass = std::min(bass, n.pitch); }
+        if(pcs.empty()) continue;
+        const auto chord = harmonybox::fromPcs(pcs, bass);
+        if(!out.empty() && std::abs(out.back().beat + out.back().length - from) < 1e-6 && toChord(out.back()).same(chord))
+            out.back().length += to - from;
+        else out.push_back(fromChord(chord, from, to - from));
+    }
+    // Stretches too short to be a chord (a passing note) join the one before.
+    std::vector<ChordData> kept;
+    for(const auto& c : out) {
+        if(c.length < minimumLength - 1e-6 && !kept.empty() && std::abs(kept.back().beat + kept.back().length - c.beat) < 1e-6)
+            kept.back().length += c.length;
+        else kept.push_back(c);
+    }
+    return kept;
+}
+
 // ---- Follow: notes as places in the harmony ----
 
 // The semitones above the root a following note counts its degrees in, at

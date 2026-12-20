@@ -1968,6 +1968,24 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             amount("Probability", &ofxOceanodeTimelinePianoNote::probability);
             amount("Mutation", &ofxOceanodeTimelinePianoNote::mutation);
             ImGui::Separator();
+            // The harmony from these notes: a chord wherever what sounds changes.
+            if(ImGui::MenuItem(several ? "Chords from these notes" : "Chord from this note")) {
+                std::vector<ofxOceanodeTimelineHarmonyTheory::HeldNote> held;
+                auto take = [&](const ofxOceanodeTimelinePianoNote& note) {
+                    const double start = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, note.startBeat, 0);
+                    const double end = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, note.startBeat + note.durationBeats, 0);
+                    if(!note.slide) held.push_back({start, std::max(1.0 / 64.0, end - start), note.pitch});
+                };
+                if(several) { for(int index : pianoSelectedNoteIndices) if(index >= 0 && index < static_cast<int>(lane->pianoNotes.size())) take(lane->pianoNotes[index]); }
+                else take(lane->pianoNotes[pianoMenuNoteIndex]);
+                timeline.beginTimelineEdit(sequence);
+                sequence.harmony.shown = true;
+                if(sequence.harmony.keys.empty()) sequence.harmony.keys.push_back({0.0, 0, 0});
+                for(const auto& chord : ofxOceanodeTimelineHarmonyTheory::chordsFromNotes(held))
+                    ofxOceanodeTimelineHarmonyTheory::putChord(sequence.harmony, chord);
+            }
+            if(ImGui::IsItemHovered())
+                ImGui::SetTooltip("Writes the Harmony track's chords from these notes: one where what sounds changes\n(passing notes shorter than a quarter join the chord before).");
             ImGui::TextDisabled(several ? "Delete key: remove them" : "Delete key: remove it");
         } else ImGui::CloseCurrentPopup();
         ImGui::EndPopup();

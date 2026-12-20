@@ -202,6 +202,29 @@ int main(int, char**) {
               (stack.empty() ? std::string("-") : ofToString(stack[0])) + ")");
     }
 
+    // ---- Composition aids.
+    {
+        theory::Data d;
+        d.keys = {{0.0, 0, 0}};
+        harmonybox::Chord g7, am;
+        harmonybox::parseChord("G7", g7); harmonybox::parseChord("Am", am);
+        bool tritone = false, relative = false;
+        for(const auto& sub : theory::substitutes(theory::fromChord(g7, 0, 4))) if(sub.label == "Tritone substitute" && sub.chord.name(true) == "Db7") tritone = true;
+        for(const auto& sub : theory::substitutes(theory::fromChord(am, 0, 4))) if(sub.label == "Relative major" && sub.chord.name(false) == "C") relative = true;
+        check(tritone && relative, "Substitutes: G7's tritone sub Db7, Am's relative major C");
+        int unreadAll = 0;
+        for(const auto& [name, numerals] : theory::progressions()) {
+            int unread = 0;
+            if(theory::typeChords(d, numerals, 0.0, 4.0, &unread).empty()) ++unreadAll;
+            unreadAll += unread;
+        }
+        check(unreadAll == 0, "Every library progression reads (" + ofToString(unreadAll) + " unread)");
+        // C E G for two beats, then F A C: two chords.
+        const auto found = theory::chordsFromNotes({{0, 2, 60}, {0, 2, 64}, {0, 2, 67}, {2, 2, 65}, {2, 2, 69}, {2, 2, 72}});
+        check(found.size() == 2 && theory::symbol(found[0], theory::keyAt(d, 0)) == "C" && theory::symbol(found[1], theory::keyAt(d, 0)) == "F" &&
+              found[1].beat == 2.0, "Chords from notes: C then F");
+    }
+
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Harmony passed: typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
                  "save/load, undo, Global Pitch following.\n";
