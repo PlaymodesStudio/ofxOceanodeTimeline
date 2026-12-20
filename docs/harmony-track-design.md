@@ -391,3 +391,29 @@ the last sounding value, so older builds still open the file.
   selected instrument track, else the first track whose rolls show the
   harmony, for 0.8 s.
 
+
+## Scales on the Harmony row (2026-12-20)
+
+A region of the Harmony row can be a scale instead of a chord (`scale` on
+the region, its steps above the root in `iv`; saved only when set).
+
+- **Writing one:** type a root and a scale's name or its own steps:
+  "C dorian", "D whole tone", "ii:phrygian" (a numeral in the key there),
+  "Eb [0 2 4 7 9]". Typed text mixes chords and scales ("D dorian | G7 |
+  C lydian"). A region's menu has "Make it a scale" (its own scale, the key
+  bent to the chord, or any of the list on its root), "Another scale", and
+  "Back to a chord". The wheel moves its root by a fifth; Shift+wheel picks
+  the next scale.
+- **The list:** major, dorian, phrygian, lydian, mixolydian, minor, locrian,
+  harmonic and melodic minor, lydian dominant, altered, phrygian dominant,
+  Hungarian minor, major and minor pentatonic, blues, whole tone, diminished
+  (whole-half), half-whole, chromatic. Steps of no listed scale show as
+  "[0 2 4 7 9]".
+- **Who takes what:** what follows a scale takes all of it: Snap's shading,
+  Follow as Scale, a Global Pitch following the chord's scale, the Timeline
+  Harmony node's Scale output. What plays a chord takes its 1-3-5(-7) (steps
+  1, 3, 5 and 7; 1, 3, 5 for a scale of fewer than seven): Follow as Chord,
+  chord tones, the brush, Fill from harmony, audition, the arp's chords and
+  the node's Chord and Notes outputs. A scale has no substitutes.
+- Drawn in teal, with its steps as ticks along its bottom edge.
+- Tests in `tests/harmony_regression.py`.

@@ -1951,6 +1951,10 @@ struct ofxOceanodeTimelineHarmonyChord {
     int bass = -1;          // slash bass pitch class, -1: the root
     std::vector<int> intervals{0, 4, 7};
     std::string quality;    // its symbol after the root ("m7", "maj9"...)
+    // A scale instead of a chord (Dorian, whole-tone, a set of its own):
+    // intervals are its steps above the root (0 first). What plays it as a
+    // chord takes its 1-3-5(-7); what follows a scale takes all of it.
+    bool scale = false;
 };
 struct ofxOceanodeTimelineHarmony {
     bool shown = false;     // the timeline has its Harmony track (one at most)

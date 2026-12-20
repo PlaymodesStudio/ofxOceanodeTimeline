@@ -6,7 +6,7 @@
 //  the model: keys and chords over its beats) with the chord theory shared
 //  with HarmonyBox (ofxOceanodeHarmonyTheory.h, core): what sounds at a beat,
 //  how a chord is written (its symbol, its Roman numeral in the key), chords
-//  typed as text ("Dm7 G7 | Cmaj7", or "ii7 V7 | I"), the key's chords for
+//  typed as text ("Dm7 G7 | Cmaj7", or "ii7 V7 | I", or scales: "C dorian"), the key's chords for
 //  a palette, and the scale a follower (Global Pitch, a roll's shading)
 //  takes at a beat. docs/harmony-track-design.md. Header only.
 //
@@ -45,10 +45,94 @@ inline const ChordData* chordAt(const Data& h, double beat) {
     return nullptr;
 }
 
+// ---- Scales: a region of the Harmony row can be a scale ----
+
+struct ScaleType { const char* name; std::vector<int> steps; std::vector<const char*> aliases; };
+inline const std::vector<ScaleType>& scaleTypes() {
+    static const std::vector<ScaleType> list = {
+        {"major", {0, 2, 4, 5, 7, 9, 11}, {"ionian"}},
+        {"dorian", {0, 2, 3, 5, 7, 9, 10}, {}},
+        {"phrygian", {0, 1, 3, 5, 7, 8, 10}, {}},
+        {"lydian", {0, 2, 4, 6, 7, 9, 11}, {}},
+        {"mixolydian", {0, 2, 4, 5, 7, 9, 10}, {}},
+        {"minor", {0, 2, 3, 5, 7, 8, 10}, {"aeolian", "naturalminor"}},
+        {"locrian", {0, 1, 3, 5, 6, 8, 10}, {}},
+        {"harmonic minor", {0, 2, 3, 5, 7, 8, 11}, {}},
+        {"melodic minor", {0, 2, 3, 5, 7, 9, 11}, {"jazzminor"}},
+        {"lydian dominant", {0, 2, 4, 6, 7, 9, 10}, {"lydianb7"}},
+        {"altered", {0, 1, 3, 4, 6, 8, 10}, {"superlocrian"}},
+        {"phrygian dominant", {0, 1, 4, 5, 7, 8, 10}, {}},
+        {"hungarian minor", {0, 2, 3, 6, 7, 8, 11}, {}},
+        {"major pentatonic", {0, 2, 4, 7, 9}, {"pentatonic"}},
+        {"minor pentatonic", {0, 3, 5, 7, 10}, {}},
+        {"blues", {0, 3, 5, 6, 7, 10}, {}},
+        {"whole tone", {0, 2, 4, 6, 8, 10}, {"wholetone"}},
+        {"diminished", {0, 2, 3, 5, 6, 8, 9, 11}, {"wholehalf", "whdiminished"}},
+        {"half-whole", {0, 1, 3, 4, 6, 7, 9, 10}, {"halfwhole", "hwdiminished", "dominantdiminished"}},
+        {"chromatic", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {}},
+    };
+    return list;
+}
+// A word as the scale lookup reads it: lower case, letters and digits only.
+inline std::string scaleKey(const std::string& text) {
+    std::string out;
+    for(char ch : text) if(std::isalnum(static_cast<unsigned char>(ch))) out += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return out;
+}
+inline const ScaleType* findScale(const std::string& name) {
+    const std::string key = scaleKey(name);
+    if(key.empty()) return nullptr;
+    for(const auto& type : scaleTypes()) {
+        if(scaleKey(type.name) == key) return &type;
+        for(const char* alias : type.aliases) if(key == alias) return &type;
+    }
+    return nullptr;
+}
+// Its steps above the root, sorted, 0 first.
+inline std::vector<int> scaleSteps(const ChordData& c) {
+    std::vector<int> steps{0};
+    for(int v : c.intervals) steps.push_back(harmonybox::pc(v));
+    std::sort(steps.begin(), steps.end());
+    steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+    return steps;
+}
+// Its name ("dorian"), or its steps ("[0 2 4 7 9]") when it is none of the list.
+inline std::string scaleName(const std::vector<int>& steps) {
+    for(const auto& type : scaleTypes()) if(type.steps == steps) return type.name;
+    std::string out = "[";
+    for(size_t i = 0; i < steps.size(); ++i) out += (i ? " " : "") + std::to_string(steps[i]);
+    return out + "]";
+}
+inline ChordData fromScale(int root, const std::vector<int>& steps, double beat, double length) {
+    ChordData c;
+    c.beat = beat;
+    c.length = length;
+    c.root = harmonybox::pc(root);
+    c.scale = true;
+    c.intervals = steps;
+    c.intervals = scaleSteps(c);
+    c.quality = scaleName(c.intervals);
+    return c;
+}
+
+// A region as a chord: itself, or a scale's 1-3-5(-7) (its steps 1, 3, 5
+// and 7, or 1, 3, 5 for a scale of fewer than seven).
 inline harmonybox::Chord toChord(const ChordData& c) {
     harmonybox::Chord chord;
     chord.root = harmonybox::pc(c.root);
     chord.bass = c.bass < 0 ? -1 : harmonybox::pc(c.bass);
+    if(c.scale) {
+        const auto steps = scaleSteps(c);
+        chord.iv.clear();
+        const std::vector<size_t> picks = steps.size() >= 7 ? std::vector<size_t>{0, 2, 4, 6} : std::vector<size_t>{0, 2, 4};
+        for(size_t i : picks) if(i < steps.size()) chord.iv.push_back(steps[i]);
+        std::vector<int> pcs;
+        for(int v : chord.iv) pcs.push_back(chord.root + v);
+        // Its symbol, when the stack is a chord the theory names on that root.
+        const auto named = harmonybox::fromPcs(pcs, chord.root);
+        chord.quality = named.root == chord.root && named.bass < 0 ? named.quality : std::string();
+        return chord;
+    }
     chord.iv = c.intervals.empty() ? std::vector<int>{0, 4, 7} : c.intervals;
     chord.quality = c.quality;
     return chord;
@@ -64,7 +148,10 @@ inline ChordData fromChord(const harmonybox::Chord& chord, double beat, double l
     return c;
 }
 
-inline std::string symbol(const ChordData& c, const harmonybox::Key& key) { return toChord(c).name(key.flats()); }
+inline std::string symbol(const ChordData& c, const harmonybox::Key& key) {
+    if(c.scale) return harmonybox::pcName(harmonybox::pc(c.root), key.flats()) + " " + scaleName(scaleSteps(c));
+    return toChord(c).name(key.flats());
+}
 inline std::string roman(const ChordData& c, const harmonybox::Key& key) { return harmonybox::roman(toChord(c), key); }
 inline std::string keyName(const harmonybox::Key& key) {
     return harmonybox::pcName(key.tonic, key.flats()) + " " + harmonybox::modeNames()[std::clamp(key.mode, 0, harmonybox::NUM_MODES - 1)];
@@ -105,6 +192,57 @@ inline bool parseRoman(const std::string& textIn, const harmonybox::Key& key, ha
     return true;
 }
 
+// A scale: a root (a note name, or a numeral in `key`) and a scale's name
+// or its steps, joined by ':' or '_' or nothing ("Cdorian", "D:whole-tone",
+// "ii:dorian", "Eb[0 2 4 7 9]"). False when it is not one.
+inline bool parseScale(const std::string& tokenIn, const harmonybox::Key& key, int& root, std::vector<int>& steps) {
+    std::string token = tokenIn;
+    if(token.empty()) return false;
+    size_t p = 0;
+    const char first = static_cast<char>(std::toupper(static_cast<unsigned char>(token[0])));
+    if(first >= 'A' && first <= 'G') {
+        static const int naturals[7] = {9, 11, 0, 2, 4, 5, 7};   // A..G
+        root = naturals[first - 'A'];
+        p = 1;
+        while(p < token.size() && (token[p] == '#' || token[p] == 'b')) { root += token[p] == '#' ? 1 : -1; ++p; }
+    } else {
+        // A numeral: the longest that reads (its quality is the scale's).
+        int accidental = 0;
+        while(p < token.size() && (token[p] == 'b' || token[p] == '#')) { accidental += token[p] == 'b' ? -1 : 1; ++p; }
+        static const char* numerals[7] = {"vii", "iii", "vi", "iv", "ii", "v", "i"};
+        static const int degrees[7] = {6, 2, 5, 3, 1, 4, 0};
+        std::string lower = scaleKey(token.substr(p));
+        int degree = -1;
+        for(int i = 0; i < 7; ++i) {
+            const std::string n = numerals[i];
+            if(lower.compare(0, n.size(), n) == 0) { degree = degrees[i]; p += n.size(); break; }
+        }
+        if(degree < 0) return false;
+        root = key.tonic + harmonybox::modeScale(key.mode)[degree] + accidental;
+    }
+    root = harmonybox::pc(root);
+    std::string rest = token.substr(p);
+    while(!rest.empty() && (rest.front() == ':' || rest.front() == '_' || rest.front() == ' ')) rest.erase(rest.begin());
+    if(rest.empty()) return false;
+    if(rest.front() == '[') {
+        // Its own steps, in semitones above the root.
+        steps = {0};
+        std::string number;
+        for(char ch : rest.substr(1)) {
+            if(std::isdigit(static_cast<unsigned char>(ch))) { number += ch; continue; }
+            if(!number.empty()) { steps.push_back(harmonybox::pc(std::stoi(number))); number.clear(); }
+            if(ch == ']') break;
+        }
+        std::sort(steps.begin(), steps.end());
+        steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+        return steps.size() >= 2;
+    }
+    const auto* type = findScale(rest);
+    if(type == nullptr) return false;
+    steps = type->steps;
+    return true;
+}
+
 // A chord symbol, else a Roman numeral in `key`.
 inline bool parseToken(const std::string& token, const harmonybox::Key& key, harmonybox::Chord& out) {
     if(token.empty()) return false;
@@ -112,6 +250,17 @@ inline bool parseToken(const std::string& token, const harmonybox::Key& key, har
     // (A note name first: a symbol; "I", "V"... are numerals.)
     if(first >= 'A' && first <= 'G' && harmonybox::parseChord(token, out)) return true;
     return parseRoman(token, key, out);
+}
+
+// A region as typed: a scale, else a chord. False when neither.
+inline bool parseRegion(const std::string& token, const harmonybox::Key& key, double beat, double length, ChordData& out) {
+    int root = 0;
+    std::vector<int> steps;
+    if(parseScale(token, key, root, steps)) { out = fromScale(root, steps, beat, length); return true; }
+    harmonybox::Chord chord;
+    if(!parseToken(token, key, chord)) return false;
+    out = fromChord(chord, beat, length);
+    return true;
 }
 
 // Chords typed as text, from `start`: bars split by '|' (each bar's chords
@@ -122,12 +271,33 @@ inline std::vector<ChordData> typeChords(const Data& h, const std::string& text,
     auto words = [](const std::string& part) {
         std::vector<std::string> out;
         std::string word;
+        int bracket = 0;   // (a scale's own steps, "[0 2 4 7 9]", stay one word)
         for(char ch : part) {
-            if(std::isspace(static_cast<unsigned char>(ch)) || ch == ',') { if(!word.empty()) out.push_back(word); word.clear(); }
-            else word += ch;
+            if(ch == '[') ++bracket;
+            if(ch == ']') bracket = std::max(0, bracket - 1);
+            if(bracket == 0 && ch != ']' && (std::isspace(static_cast<unsigned char>(ch)) || ch == ',')) {
+                if(!word.empty()) out.push_back(word);
+                word.clear();
+            } else word += ch;
         }
         if(!word.empty()) out.push_back(word);
-        return out;
+        // A root and a scale's name written apart ("C dorian", "D whole tone"):
+        // one word.
+        std::vector<std::string> joined;
+        for(size_t i = 0; i < out.size(); ++i) {
+            std::string word = out[i];
+            for(size_t take = std::min<size_t>(3, out.size() - i - 1); take >= 1; --take) {
+                std::string name;
+                for(size_t j = 1; j <= take; ++j) name += out[i + j];
+                if(findScale(name) != nullptr || (take == 1 && !out[i + 1].empty() && out[i + 1].front() == '[')) {
+                    word += ":" + name;
+                    i += take;
+                    break;
+                }
+            }
+            joined.push_back(word);
+        }
+        return joined;
     };
     std::vector<std::vector<std::string>> bars;
     if(text.find('|') != std::string::npos) {
@@ -146,8 +316,8 @@ inline std::vector<ChordData> typeChords(const Data& h, const std::string& text,
         if(bar.empty()) continue;
         const double each = beatsPerBar / static_cast<double>(bar.size());
         for(const auto& token : bar) {
-            harmonybox::Chord chord;
-            if(parseToken(token, keyAt(h, at), chord)) out.push_back(fromChord(chord, at, each));
+            ChordData region;
+            if(parseRegion(token, keyAt(h, at), at, each, region)) out.push_back(region);
             else if(unread != nullptr) ++*unread;
             at += each;
         }
@@ -201,6 +371,10 @@ inline void scaleAt(const Data& h, double beat, int follow, int& root, std::vect
     }
     const auto c = toChord(*chord);
     root = c.root;
+    if(chord->scale && follow == 1) {   // a scale region: itself
+        for(int v : scaleSteps(*chord)) degrees.push_back(static_cast<float>(v));
+        return;
+    }
     if(follow == 2) {
         for(int p : c.pcs()) degrees.push_back(static_cast<float>(harmonybox::pc(p - c.root)));
         std::sort(degrees.begin(), degrees.end());
@@ -219,7 +393,8 @@ inline void masksAt(const Data& h, double beat, uint16_t& tones, uint16_t& scale
     if(const auto* chord = chordAt(h, beat)) {
         const auto c = toChord(*chord);
         tones = c.mask();
-        for(float d : harmonybox::chordScale(c, key)) scale |= static_cast<uint16_t>(1u << harmonybox::pc(c.root + static_cast<int>(d)));
+        if(chord->scale) for(int v : scaleSteps(*chord)) scale |= static_cast<uint16_t>(1u << harmonybox::pc(c.root + v));
+        else for(float d : harmonybox::chordScale(c, key)) scale |= static_cast<uint16_t>(1u << harmonybox::pc(c.root + static_cast<int>(d)));
     } else {
         for(int v : key.scale()) scale |= static_cast<uint16_t>(1u << v);
     }
@@ -232,8 +407,9 @@ inline void masksAt(const Data& h, double beat, uint16_t& tones, uint16_t& scale
 // it) its secondary dominant.
 struct Substitute { std::string label; harmonybox::Chord chord; bool before = false; };
 inline std::vector<Substitute> substitutes(const ChordData& data) {
-    const auto c = toChord(data);
     std::vector<Substitute> out;
+    if(data.scale) return out;   // (a scale has none)
+    const auto c = toChord(data);
     auto make = [](int root, const std::string& quality) { return harmonybox::makeChord(harmonybox::pc(root), quality); };
     if(c.isDominant()) out.push_back({"Tritone substitute", make(c.root + 6, "7")});
     if(c.isMinor()) {
@@ -354,7 +530,8 @@ inline std::vector<int> followSteps(const Data& h, double beat, int as, int& roo
     }
     const auto c = toChord(*chord);
     root = c.root;
-    if(as == 1) for(float d : harmonybox::chordScale(c, key)) steps.push_back(static_cast<int>(d));
+    if(as == 1 && chord->scale) steps = scaleSteps(*chord);
+    else if(as == 1) for(float d : harmonybox::chordScale(c, key)) steps.push_back(static_cast<int>(d));
     else for(int p : c.pcs()) steps.push_back(harmonybox::pc(p - c.root));
     std::sort(steps.begin(), steps.end());
     steps.erase(std::unique(steps.begin(), steps.end()), steps.end());

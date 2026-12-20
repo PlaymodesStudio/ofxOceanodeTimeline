@@ -123,6 +123,9 @@ public:
             for(const auto& chord : h->chords) {
                 r ^= static_cast<uint64_t>(std::llround(chord.beat * 960.0)) + static_cast<uint64_t>(chord.root * 7919 + chord.bass + 13);
                 r *= 1099511628211ULL;
+                for(int v : chord.intervals) { r ^= static_cast<uint64_t>(v + 101); r *= 1099511628211ULL; }
+                r ^= chord.scale ? 0x5ca1eULL : 0;
+                r *= 1099511628211ULL;
             }
         return r;
     }

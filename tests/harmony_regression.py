@@ -267,8 +267,63 @@ int main(int, char**) {
         check(open == 0, "...and ends on time");
     }
 
+    // ---- Scales as regions.
+    {
+        ofxOceanodeTimelineHarmony sh;
+        sh.keys.push_back({0.0, 0, 0});
+        const harmonybox::Key ck;
+        int unreadScales = 0;
+        auto regions = theory::typeChords(sh, "D dorian | G7 | C whole tone | Eb [0 2 4 7 9] | ii:phrygian", 0.0, 4.0, &unreadScales);
+        check(unreadScales == 0 && regions.size() == 5, "Scales typed: " + ofToString(regions.size()) + ", unread " + ofToString(unreadScales));
+        if(regions.size() == 5) {
+            check(regions[0].scale && regions[0].root == 2 && theory::scaleSteps(regions[0]) == std::vector<int>({0, 2, 3, 5, 7, 9, 10}),
+                  "D dorian");
+            check(!regions[1].scale, "G7 stays a chord");
+            check(regions[2].scale && theory::symbol(regions[2], ck) == "C whole tone", "C whole tone: " + theory::symbol(regions[2], ck));
+            check(regions[3].scale && regions[3].root == 3 && theory::scaleSteps(regions[3]) == std::vector<int>({0, 2, 4, 7, 9}) &&
+                  (theory::symbol(regions[3], ck) == "D# major pentatonic" || theory::symbol(regions[3], ck) == "Eb major pentatonic"),
+                  "Its own steps, named when known: " + theory::symbol(regions[3], ck));
+            check(regions[4].scale && regions[4].root == 2 && theory::scaleSteps(regions[4])[1] == 1, "A numeral's scale: ii phrygian is D phrygian");
+            // As a chord: its 1-3-5-7.
+            const auto dm = theory::toChord(regions[0]);
+            check(dm.root == 2 && dm.iv == std::vector<int>({0, 3, 7, 10}) && dm.name(false) == "Dm7", "D dorian as a chord: " + dm.name(false));
+            for(const auto& r : regions) theory::putChord(sh, r);
+            // What follows a scale takes all of it; what plays a chord, its stack.
+            int root = 0;
+            std::vector<float> degrees;
+            theory::scaleAt(sh, 1.0, 1, root, degrees);
+            check(root == 2 && degrees == std::vector<float>({0, 2, 3, 5, 7, 9, 10}), "Follow as Scale in D dorian: the scale");
+            theory::scaleAt(sh, 1.0, 2, root, degrees);
+            check(degrees == std::vector<float>({0, 3, 7, 10}), "Chord tones in D dorian: D F A C");
+            uint16_t tones = 0, scaleMask = 0;
+            theory::masksAt(sh, 9.0, tones, scaleMask);
+            check(scaleMask == 0b010101010101, "Whole tone: its six pitch classes shaded");
+            const auto stack = theory::chordStack(sh, 1.0, 50);
+            check(stack == std::vector<int>({50, 53, 57, 60}), "The brush in D dorian: D F A C");
+            check(theory::substitutes(regions[0]).empty(), "A scale has no substitutes");
+            // Follow as Scale: a note keeps its step.
+            int degree = 0, octave = 0, offset = 0;
+            theory::placeOf(sh, 1.0, 1, 64, degree, octave, offset);   // E: dorian's 2nd step
+            check(degree == 1 && offset == 0, "E in D dorian: step 2");
+            check(theory::pitchOf(sh, 9.0, 1, degree, octave, offset) == 62, "Step 2 of C whole tone: D (" +
+                  ofToString(theory::pitchOf(sh, 9.0, 1, degree, octave, offset)) + ")");
+        }
+        // Saved and loaded with the timeline.
+        auto* scaleSequence = model.timelineFor(model.timelinesOfCanvas("").front());
+        model.beginTimelineEdit(*scaleSequence);
+        scaleSequence->harmony = sh;
+        scaleSequence->harmony.shown = true;
+        model.endTimelineEdit(*scaleSequence);
+        const auto withScales = model.toJson();
+        model.clear();
+        model.fromJson(withScales);
+        scaleSequence = model.timelineFor(model.timelinesOfCanvas("").front());
+        check(!scaleSequence->harmony.chords.empty() && scaleSequence->harmony.chords[0].scale &&
+              theory::scaleSteps(scaleSequence->harmony.chords[0]).size() == 7, "Scales saved and loaded");
+    }
+
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Harmony passed: typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
+    std::cout << "Harmony passed: scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
                  "save/load, undo, Global Pitch following.\n";
     return 0;
 }

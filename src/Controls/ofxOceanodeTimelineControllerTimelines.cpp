@@ -2526,12 +2526,21 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         else if(c.isDominant() || degree == 7) fill = IM_COL32(120, 70, 60, 255);
         else if(degree == 5 || degree == 2) fill = IM_COL32(95, 85, 125, 255);
         if(!k.contains(c.root)) fill = IM_COL32(110, 90, 50, 255);   // borrowed or secondary
+        if(chord.scale) fill = IM_COL32(40, 100, 112, 255);           // a scale
         const bool dragged = harmonyDrag.index == static_cast<int>(i);
         dl->AddRectFilled(ImVec2(x0 + 1.0f, chordTop), ImVec2(x1 - 1.0f, chordTop + chordHeight), fill, 3.0f);
         if(dragged) dl->AddRect(ImVec2(x0 + 1.0f, chordTop), ImVec2(x1 - 1.0f, chordTop + chordHeight), IM_COL32(255, 255, 255, 200), 3.0f);
         dl->PushClipRect(ImVec2(x0, chordTop), ImVec2(x1 - 2.0f, chordTop + chordHeight), true);
         dl->AddText(ImVec2(x0 + 5.0f, chordTop + 2.0f), IM_COL32(245, 245, 245, 255), theory::symbol(chord, k).c_str());
-        dl->AddText(ImVec2(x0 + 5.0f, chordTop + chordHeight * 0.5f + 1.0f), IM_COL32(200, 200, 210, 200), theory::roman(chord, k).c_str());
+        dl->AddText(ImVec2(x0 + 5.0f, chordTop + chordHeight * 0.5f + 1.0f), IM_COL32(200, 200, 210, 200),
+                    (chord.scale ? "scale  " + theory::roman(chord, k) : theory::roman(chord, k)).c_str());
+        // A scale's steps, small ticks along its bottom edge (one per pitch class).
+        if(chord.scale && x1 - x0 > 30.0f * scale) {
+            const float tick = std::min(4.0f * scale, (x1 - x0 - 10.0f) / 12.0f);
+            for(int v : theory::scaleSteps(chord))
+                dl->AddRectFilled(ImVec2(x0 + 5.0f + v * tick, chordTop + chordHeight - 3.0f * scale),
+                                  ImVec2(x0 + 4.0f + (v + 1) * tick, chordTop + chordHeight - 1.0f), IM_COL32(170, 230, 235, 220));
+        }
         dl->PopClipRect();
         if(hoverZone && mouse.y >= chordTop && mouse.x >= x0 && mouse.x < x1) {
             hovered = static_cast<int>(i);
@@ -2542,7 +2551,8 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     if(hovered >= 0 && harmonyDrag.index < 0 && !ImGui::IsAnyItemActive()) {
         if(hoveredEdge != 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         ImGui::SetTooltip("Click to hear it (on the selected instrument track). Drag to move, its edges to resize.\n"
-                          "Wheel: root by a fifth; Shift+wheel: quality. Right-click: change, substitute, delete.\nDouble-click empty space: type chords from there.");
+                          "Wheel: root by a fifth; Shift+wheel: quality (a scale: the next scale).\n"
+                          "Right-click: change, make it a scale, substitute, delete.\nDouble-click empty space: type chords or scales from there.");
     }
     // Drag: move or resize, on the grid.
     if(hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -2592,14 +2602,27 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         auto& chord = harmony.chords[hovered];
         auto c = theory::toChord(chord);
         const int step = ImGui::GetIO().MouseWheel > 0.0f ? 1 : -1;
-        if(ImGui::GetIO().KeyShift) {
+        if(chord.scale) {
+            // A scale: its root by a fifth, or (Shift) the next scale of the list.
+            auto steps = theory::scaleSteps(chord);
+            int root = chord.root;
+            if(ImGui::GetIO().KeyShift) {
+                const auto& types = theory::scaleTypes();
+                const int n = static_cast<int>(types.size());
+                int at = -1;
+                for(int t = 0; t < n; ++t) if(types[t].steps == steps) at = t;
+                steps = types[((at + step) % n + n) % n].steps;
+            } else root += 7 * step;
+            chord = theory::fromScale(root, steps, chord.beat, chord.length);
+            ImGui::GetIO().MouseWheel = 0.0f;
+        } else if(ImGui::GetIO().KeyShift) {
             int at = 0;
             for(int q = 0; q < count; ++q) if(c.quality == qualities[q]) at = q;
             c = harmonybox::makeChord(c.root, qualities[((at + step) % count + count) % count], c.bass);
         } else {
             c = harmonybox::makeChord(c.root + 7 * step, c.quality.empty() || harmonybox::findQuality(c.quality) != nullptr ? c.quality : "", -1);
         }
-        chord = theory::fromChord(c, chord.beat, chord.length);
+        if(!chord.scale) chord = theory::fromChord(c, chord.beat, chord.length);
         ImGui::GetIO().MouseWheel = 0.0f;   // (the view doesn't scroll as well)
     }
     // Right-click a chord: change it, delete it.
@@ -2611,18 +2634,50 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     if(ImGui::BeginPopup("##harmonyChordMenu")) {
         if(harmonyMenuIndex >= 0 && harmonyMenuIndex < static_cast<int>(harmony.chords.size())) {
             auto& chord = harmony.chords[harmonyMenuIndex];
-            ImGui::TextDisabled("Chord (a symbol or a numeral; Enter):");
+            ImGui::TextDisabled("Chord or scale (Dm7, ii7, C dorian, D [0 2 4 7 9]; Enter):");
             if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-            ImGui::SetNextItemWidth(160.0f * scale);
+            ImGui::SetNextItemWidth(200.0f * scale);
             if(ImGui::InputText("##harmonyChordText", harmonyText, sizeof(harmonyText), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                harmonybox::Chord c;
-                if(theory::parseToken(harmonyText, theory::keyAt(harmony, chord.beat), c)) {
+                theory::ChordData region;
+                if(theory::parseRegion(harmonyText, theory::keyAt(harmony, chord.beat), chord.beat, chord.length, region)) {
                     edit();
-                    chord = theory::fromChord(c, chord.beat, chord.length);
+                    chord = region;
                     ImGui::CloseCurrentPopup();
                 }
             }
-            if(ImGui::BeginMenu("Substitute")) {
+            // A scale on its root instead (or back to a chord).
+            if(ImGui::BeginMenu(chord.scale ? "Another scale" : "Make it a scale")) {
+                const auto k = theory::keyAt(harmony, chord.beat);
+                const auto steps = chord.scale ? theory::scaleSteps(chord) : std::vector<int>();
+                if(!chord.scale) {
+                    const auto c = theory::toChord(chord);
+                    std::vector<int> own;
+                    for(float d : harmonybox::chordScale(c, k)) own.push_back(static_cast<int>(d));
+                    if(ImGui::MenuItem(("Its own scale (" + theory::scaleName(theory::scaleSteps(theory::fromScale(c.root, own, 0, 1))) + ")").c_str())) {
+                        edit();
+                        chord = theory::fromScale(c.root, own, chord.beat, chord.length);
+                    }
+                    if(ImGui::IsItemHovered()) ImGui::SetTooltip("The key's scale bent to the chord, as Snap and Follow as Scale take it now");
+                    ImGui::Separator();
+                }
+                const std::string rootName = harmonybox::pcName(harmonybox::pc(chord.root), k.flats());
+                for(const auto& type : theory::scaleTypes())
+                    if(ImGui::MenuItem((rootName + " " + type.name).c_str(), nullptr, chord.scale && steps == type.steps)) {
+                        edit();
+                        chord = theory::fromScale(chord.root, type.steps, chord.beat, chord.length);
+                    }
+                ImGui::EndMenu();
+            }
+            if(chord.scale) {
+                const auto c = theory::toChord(chord);
+                const auto k = theory::keyAt(harmony, chord.beat);
+                if(ImGui::MenuItem(("Back to a chord: " + c.name(k.flats())).c_str())) {
+                    edit();
+                    chord = theory::fromChord(c, chord.beat, chord.length);
+                }
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its 1-3-5(-7), what a pad, the brush, the arp and Follow as Chord play of it");
+            }
+            if(ImGui::BeginMenu("Substitute", !chord.scale)) {
                 const auto k = theory::keyAt(harmony, chord.beat);
                 for(const auto& sub : theory::substitutes(chord)) {
                     if(!ImGui::MenuItem((sub.label + ": " + sub.chord.name(k.flats())).c_str())) continue;
@@ -2660,7 +2715,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         ImGui::TextDisabled("Chords from beat %.2f (Enter):", harmonyTypeBeat);
         if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         ImGui::SetNextItemWidth(320.0f * scale);
-        if(ImGui::InputTextWithHint("##harmonyTyped", "Dm7 G7 | Cmaj7 Am7 |  or  ii7 V7 | I vi", harmonyText, sizeof(harmonyText),
+        if(ImGui::InputTextWithHint("##harmonyTyped", "Dm7 G7 | Cmaj7 Am7 |  or  ii7 V7 | I vi  or  C dorian | F lydian", harmonyText, sizeof(harmonyText),
                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
             int unread = 0;
             const auto typed = theory::typeChords(harmony, harmonyText, harmonyTypeBeat, bar, &unread);
@@ -2670,7 +2725,8 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             }
             if(unread == 0) ImGui::CloseCurrentPopup();
         }
-        ImGui::TextDisabled("Bars split by |; without, one chord a bar.");
+        ImGui::TextDisabled("Bars split by |; without, one chord a bar. A scale: a root and its name\n"
+                            "(C dorian, ii:phrygian, D whole tone) or its steps (Eb [0 2 4 7 9]).");
         if(ImGui::BeginMenu("Progressions")) {
             for(const auto& [name, numerals] : theory::progressions())
                 if(ImGui::MenuItem(name.c_str())) {

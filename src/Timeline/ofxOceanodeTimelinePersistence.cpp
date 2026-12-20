@@ -965,8 +965,11 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
                           {"keys", ofJson::array()}, {"chords", ofJson::array()}};
         for(const auto& key : h.keys) harmony["keys"].push_back({{"beat", key.beat}, {"tonic", key.tonic}, {"mode", key.mode}});
         for(const auto& chord : h.chords)
+        {
             harmony["chords"].push_back({{"beat", chord.beat}, {"length", chord.length}, {"root", chord.root},
                                          {"bass", chord.bass}, {"iv", chord.intervals}, {"quality", chord.quality}});
+            if(chord.scale) harmony["chords"].back()["scale"] = true;
+        }
         json["harmony"] = std::move(harmony);
     }
     return json;
@@ -1162,6 +1165,7 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 ofxOceanodeTimelineHarmonyChord chord;
                 chord.beat = c.value("beat", 0.0); chord.length = std::max(1.0 / 64.0, c.value("length", 4.0));
                 chord.root = c.value("root", 0); chord.bass = c.value("bass", -1); chord.quality = c.value("quality", std::string());
+                chord.scale = c.value("scale", false);
                 if(c.contains("iv") && c["iv"].is_array()) {
                     chord.intervals.clear();
                     for(const auto& v : c["iv"]) if(v.is_number()) chord.intervals.push_back(v.get<int>());
