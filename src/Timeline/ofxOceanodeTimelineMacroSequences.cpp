@@ -1810,7 +1810,9 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
         }
     }
     serviceTrackRequests();
+    forgetChannelMemo();   // (tracks deleted or duplicated with their graphs)
     serviceMixerTracks();
+    forgetChannelMemo();   // (buses and returns added or taken out)
     syncMixerTracks();
     if(pendingChannels.empty() && pendingStripLooks.empty() && pendingEffectEdits.empty() &&
        pendingWaveChannels.empty() && pendingChannelWidth == 0) return;
@@ -2000,7 +2002,10 @@ bool ofxOceanodeTimelineManager::hasChannelTracks() const {
 // node made, cabled or deleted), and after the timeline's own patch work.
 void ofxOceanodeTimelineManager::freshChannelMemo() const {
     const uint64_t frame = ofGetFrameNum();
-    const uint64_t revision = container == nullptr ? 0 : container->getCanvasHistoryRevision();
+    // (Any recorded canvas edit, an undo or redo of one, or a node made or
+    // deleted on the root canvas: what was found may be gone.)
+    const uint64_t revision = container == nullptr ? 0
+        : container->getCanvasHistoryRevision() * 1000003ULL + container->getCanvasHistorySerial() * 7919ULL + container->getNodesRevision();
     if(channelMemo.frame == frame && channelMemo.revision == revision) return;
     channelMemo.frame = frame;
     channelMemo.revision = revision;

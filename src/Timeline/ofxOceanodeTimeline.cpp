@@ -8140,6 +8140,8 @@ void ofxOceanodeTimelineManager::clearLiveOverride(const std::string& trackId, c
 }
 
 void ofxOceanodeTimelineManager::clear() {
+    forgetChannelMemo();   // (what the frame found belongs to the project before)
+    reharmonizeGates.clear();
     // A new project: no keyboard voices held over its tracks.
     if(!isEngine()) {
         ofxOceanodeTimelineLiveOverlay::voices().clear();
