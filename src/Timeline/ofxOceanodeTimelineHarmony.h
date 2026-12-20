@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -294,6 +296,40 @@ inline std::vector<ChordData> chordsFromNotes(const std::vector<HeldNote>& notes
         else kept.push_back(c);
     }
     return kept;
+}
+
+inline std::vector<int> chordStack(const Data& h, double beat, int pitch);
+
+// Generate: a progression in a key, by a style of HarmonyBox's generator
+// (harmonybox::styleNames()). The audio addon that has the generator
+// (ofxOceanodeSuperCollider) fills the slot; empty: none here.
+struct GenerateRequest {
+    int style = 0, key = 0, mode = 0, count = 4;
+    float color = 0.3f, extensions = 0.4f, tension = 0.4f;
+    uint64_t seed = 1;
+};
+inline std::function<std::vector<harmonybox::Chord>(const GenerateRequest&)>& generator() {
+    static std::function<std::vector<harmonybox::Chord>(const GenerateRequest&)> slot;
+    return slot;
+}
+
+// Notes from the harmony for a part that plays it (a pad, a bass line),
+// one per chord stretch from `from` to `to` (timeline beats): the chord
+// voiced close from near `around` (a pad), or its bass in the octave from
+// `around` (a bass line).
+inline std::vector<HeldNote> partFromHarmony(const Data& h, double from, double to, bool bass, int around) {
+    std::vector<HeldNote> out;
+    for(const auto& chord : h.chords) {
+        const double a = std::max(from, chord.beat), b = std::min(to, chord.beat + chord.length);
+        if(b <= a + 1e-6) continue;
+        if(bass) {
+            const auto c = toChord(chord);
+            out.push_back({a, b - a, around + harmonybox::pc(c.bassPc() - around)});
+            continue;
+        }
+        for(int pitch : chordStack(h, chord.beat, around)) out.push_back({a, b - a, pitch});
+    }
+    return out;
 }
 
 // ---- Follow: notes as places in the harmony ----

@@ -342,3 +342,27 @@ the last sounding value, so older builds still open the file.
   chord sounding there, voiced close upwards from its bass under the click.
 - Tests in `tests/harmony_regression.py`.
 
+## Phase 4 as built (2026-12-20)
+
+- **Substitute** (a chord's right-click): tritone substitute of a dominant,
+  relative and parallel major or minor, and its secondary dominant put
+  before it (in the first half of its time).
+- **Progressions** (in the Type popup): twelve common ones as numerals in
+  the key there (pop, axis, fifties, ii-V-I, turnaround, royal road, canon,
+  Andalusian, minor plagal, Dorian vamp, Mixolydian, 12-bar blues).
+- **Generate** ("Gen" on the harmony row): HarmonyBox's styles, bars,
+  color, extensions, tension and seed ("Another": the next seed), written
+  from the playhead's bar in the key there. The generator stays in
+  ofxOceanodeSuperCollider: it fills a hook the timeline offers
+  (`ofxOceanodeTimelineHarmonyTheory::generator()`); without it, Gen says so.
+- **Chords from notes** (a roll's note menu): a chord wherever what the
+  selected notes sound changes; passing notes shorter than a quarter join
+  the chord before.
+- **Fill from harmony** (an instrument track's menu): a clip over the whole
+  progression with its chords voiced (a pad) or its bass notes (a bass
+  line), following the harmony, so it moves when a chord changes. (Instead
+  of a separate "Harmony pad" track type: any instrument can be the pad.)
+- **Audition**: clicking a chord (without moving it) plays it on the
+  selected instrument track, else the first track whose rolls show the
+  harmony, for 0.8 s.
+

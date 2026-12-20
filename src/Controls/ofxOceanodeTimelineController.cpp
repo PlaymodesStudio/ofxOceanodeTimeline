@@ -5973,6 +5973,15 @@ void ofxOceanodeTimelineController::draw() {
                         ? "It stops being a channel: no Track graph or strip link, Delete and Duplicate copy only the track. Its nodes stay."
                         : "Its instrument's graph shows in the Track graph and its mixer strip follows the track (its sound must reach a Mixer Pro).");
             }
+            // A part that plays the harmony: a pad (its chords) or a bass line.
+            if(!track.noteGroups.empty() && !scope(timeline).harmony.chords.empty() && ImGui::BeginMenu("Fill from harmony")) {
+                const auto& chords = scope(timeline).harmony.chords;
+                const double from = chords.front().beat, to = chords.back().beat + chords.back().length;
+                if(ImGui::MenuItem("A pad (its chords)")) timeline.fillFromHarmony(scope(timeline), track.id, from, to, false);
+                if(ImGui::MenuItem("A bass line (its bass notes)")) timeline.fillFromHarmony(scope(timeline), track.id, from, to, true);
+                ImGui::TextDisabled("A clip over the whole progression, following it:\nchange a chord and its notes move.");
+                ImGui::EndMenu();
+            }
             // The timeline's harmony over this track's piano rolls (each
             // lane's Harmony setting, set for all of them at once).
             {

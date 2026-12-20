@@ -2383,6 +2383,46 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     }
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Type chords from the playhead's bar: \"Dm7 G7 | Cmaj7\" (bars split by |,\none chord a bar without), or numerals in the key: \"ii7 V7 | I\"");
     ImGui::SameLine();
+    if(ImGui::SmallButton("Gen##harmonyGenerate")) ImGui::OpenPopup("##harmonyGenerateMenu");
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Generate a progression (HarmonyBox's styles) from the playhead's bar");
+    if(ImGui::BeginPopup("##harmonyGenerateMenu")) {
+        auto& g = harmonyGenerate;
+        if(!theory::generator()) {
+            ImGui::TextDisabled("Needs HarmonyBox's generator (ofxOceanodeSuperCollider).");
+        } else {
+            const auto& styles = harmonybox::styleNames();
+            g.style = std::clamp(g.style, 0, static_cast<int>(styles.size()) - 1);
+            ImGui::SetNextItemWidth(160.0f * scale);
+            if(ImGui::BeginCombo("Style", styles[g.style].c_str())) {
+                for(int i = 0; i < static_cast<int>(styles.size()); ++i) if(ImGui::Selectable(styles[i].c_str(), i == g.style)) g.style = i;
+                ImGui::EndCombo();
+            }
+            ImGui::SetNextItemWidth(160.0f * scale); ImGui::SliderInt("Bars", &g.bars, 1, 16);
+            ImGui::SetNextItemWidth(160.0f * scale); ImGui::SliderFloat("Color", &g.color, 0.0f, 1.0f);
+            ImGui::SetNextItemWidth(160.0f * scale); ImGui::SliderFloat("Extensions", &g.extensions, 0.0f, 1.0f);
+            ImGui::SetNextItemWidth(160.0f * scale); ImGui::SliderFloat("Tension", &g.tension, 0.0f, 1.0f);
+            ImGui::SetNextItemWidth(160.0f * scale); ImGui::InputInt("Seed", &g.seed);
+            const auto key = theory::keyAt(harmony, writeBeat);
+            ImGui::TextDisabled("In %s, from beat %.0f, one chord a bar.", theory::keyName(key).c_str(), writeBeat);
+            auto write = [&]() {
+                theory::GenerateRequest request;
+                request.style = g.style; request.key = key.tonic; request.mode = key.mode; request.count = g.bars;
+                request.color = g.color; request.extensions = g.extensions; request.tension = g.tension;
+                request.seed = static_cast<uint64_t>(std::max(1, g.seed));
+                const auto chords = theory::generator()(request);
+                if(chords.empty()) return;
+                edit();
+                for(size_t i = 0; i < chords.size(); ++i)
+                    theory::putChord(harmony, theory::fromChord(chords[i], writeBeat + bar * static_cast<double>(i), bar));
+            };
+            if(ImGui::Button("Write")) write();
+            ImGui::SameLine();
+            if(ImGui::Button("Another")) { ++g.seed; write(); }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("The next seed: another progression, over the same bars");
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
     if(ImGui::SmallButton("Follow##harmonyFollow")) ImGui::OpenPopup("##harmonyFollowMenu");
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Global Pitch nodes that follow the harmony (%d)", static_cast<int>(harmony.followers.size()));
     if(ImGui::BeginPopup("##harmonyFollowMenu")) {
@@ -2501,7 +2541,8 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     const bool overChords = hoverZone && mouse.y >= chordTop;
     if(hovered >= 0 && harmonyDrag.index < 0 && !ImGui::IsAnyItemActive()) {
         if(hoveredEdge != 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-        ImGui::SetTooltip("Drag to move, its edges to resize. Wheel: root by a fifth; Shift+wheel: quality.\nRight-click: change, delete. Double-click empty space: type chords from there.");
+        ImGui::SetTooltip("Click to hear it (on the selected instrument track). Drag to move, its edges to resize.\n"
+                          "Wheel: root by a fifth; Shift+wheel: quality. Right-click: change, substitute, delete.\nDouble-click empty space: type chords from there.");
     }
     // Drag: move or resize, on the grid.
     if(hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -2524,6 +2565,19 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             // Released: it takes its place (what it covers of the others goes).
             if(harmonyDrag.index < static_cast<int>(harmony.chords.size())) {
                 const auto moved = harmony.chords[harmonyDrag.index];
+                // A click (not moved): hear it, on the selected instrument
+                // track, else the first track whose rolls show the harmony.
+                if(std::abs(moved.beat - harmonyDrag.beat) < 1e-9 && std::abs(moved.length - harmonyDrag.length) < 1e-9) {
+                    std::string target;
+                    if(selectedTracks.size() == 1)
+                        if(const auto* t = timeline.getTrack(sequence, *selectedTracks.begin()); t != nullptr && !t->noteGroups.empty()) target = t->id;
+                    for(const auto& t : sequence.tracks) {
+                        if(!target.empty()) break;
+                        for(const auto& clip : t.clips) for(const auto& lane : clip.lanes)
+                            if(target.empty() && lane.type == ofxOceanodeTimelineLaneType::PianoRoll && lane.pianoHarmony > 0) target = t.id;
+                    }
+                    if(!target.empty()) timeline.audition(scopeRef(), target, theory::chordStack(harmony, moved.beat, 60));
+                }
                 harmony.chords.erase(harmony.chords.begin() + harmonyDrag.index);
                 theory::putChord(harmony, moved);
             }

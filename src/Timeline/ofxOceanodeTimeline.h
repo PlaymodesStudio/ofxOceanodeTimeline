@@ -1012,6 +1012,14 @@ public:
     // `apply` false only counts them. The root update runs it for every
     // timeline, in a timeline edit when anything changes.
     int reharmonize(ofxOceanodeTimelineSequence& sequence, bool apply = true);
+    // Plays `pitches` on `trackId`'s instrument for `seconds` (a chord heard
+    // when clicked on the Harmony track), as the keyboard would.
+    void audition(const TimelineRef& ref, const std::string& trackId, const std::vector<int>& pitches, float seconds = 0.8f);
+    // A clip on `trackId` (an instrument track) playing the harmony from
+    // `from` to `to`: its chords voiced (a pad) or its bass notes (a bass
+    // line), the lane following the harmony so it moves with the chords.
+    // The new clip's id; empty when nothing to play.
+    std::string fillFromHarmony(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, double from, double to, bool bass);
 
     // ---- Live input: a keyboard plays and records channel tracks ----
     // A note played now, from any thread. With MIDI in the app, every input
@@ -2234,6 +2242,8 @@ private:
         std::vector<ofxOceanodeTimelinePianoNote> notes; // timeline beats
     };
     std::map<std::string, Take> takes;
+    struct AuditionOff { std::string key; int pitch; float at; };
+    std::vector<AuditionOff> auditionOffs;
     static std::string liveKey(const TimelineRef& ref, const std::string& trackId) { return ref.canvas + "\x1f" + ref.timeline + "\x1f" + trackId; }
     void liveNoteOn(LiveTrack& target, int pitch, float velocity);
     void liveNoteOff(LiveTrack& target, int pitch);

@@ -2967,6 +2967,15 @@ void ofxOceanodeTimelineManager::serviceLiveInput() {
         commitTake(it->second);
         it = takes.erase(it);
     }
+    // Auditioned notes end on time.
+    if(!auditionOffs.empty()) {
+        const float now = ofGetElapsedTimef();
+        for(auto it = auditionOffs.begin(); it != auditionOffs.end();) {
+            if(it->at > now) { ++it; continue; }
+            if(auto found = liveTracks.find(it->key); found != liveTracks.end()) liveNoteOff(found->second, it->pitch);
+            it = auditionOffs.erase(it);
+        }
+    }
     const auto notes = liveQueue->drain();
     if(notes.empty()) return;
     // Who plays: the armed tracks, else the selected one.
@@ -3445,4 +3454,43 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
         invalidateSchedule();
     }
     return changes;
+}
+
+void ofxOceanodeTimelineManager::audition(const TimelineRef& ref, const std::string& trackId, const std::vector<int>& pitches, float seconds) {
+    const auto normalized = normalizedRef(ref);
+    const auto key = liveKey(normalized, trackId);
+    auto& live = liveTracks[key];
+    live.ref = normalized;
+    live.trackId = trackId;
+    // (Not recorded: a take hears only the keyboard.)
+    const bool wasRecording = recording;
+    recording = false;
+    for(int pitch : pitches) {
+        liveNoteOn(live, pitch, 0.7f);
+        auditionOffs.push_back({key, pitch, static_cast<float>(ofGetElapsedTimef()) + seconds});
+    }
+    recording = wasRecording;
+}
+
+std::string ofxOceanodeTimelineManager::fillFromHarmony(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                        double from, double to, bool bass) {
+    namespace theory = ofxOceanodeTimelineHarmonyTheory;
+    const auto* track = getTrack(sequence, trackId);
+    if(track == nullptr || track->noteGroups.empty() || to <= from) return {};
+    const auto held = theory::partFromHarmony(sequence.harmony, from, to, bass, bass ? 36 : 60);
+    if(held.empty()) return {};
+    beginTimelineEdit(sequence);
+    std::string laneId;
+    const auto clipId = createNoteGroupClip(sequence, trackId, track->noteGroups.front().id, bass ? "Bass" : "Pad", from, to - from, &laneId);
+    auto* lane = clipId.empty() ? nullptr : getLane(sequence, trackId, clipId, laneId);
+    if(lane == nullptr) return {};
+    std::vector<ofxOceanodeTimelinePianoNote> notes;
+    for(const auto& note : held) notes.push_back({note.beat - from, note.length, note.pitch, 0.75f, 1.0f});
+    setPianoLaneNotes(sequence, trackId, clipId, laneId, std::move(notes), to - from);
+    if(auto* following = getLane(sequence, trackId, clipId, laneId)) {
+        following->pianoHarmony = 3;
+        following->pianoFollowAs = bass ? 2 : 0;
+    }
+    reharmonize(sequence);
+    return clipId;
 }

@@ -225,6 +225,48 @@ int main(int, char**) {
               found[1].beat == 2.0, "Chords from notes: C then F");
     }
 
+    // ---- Fill from harmony; audition.
+    {
+        auto* seq = model.timelineFor(model.timelinesOfCanvas("").front());
+        auto& hh = seq->harmony;
+        hh.chords.clear();
+        for(const auto& chord : theory::typeChords(hh, "C F G7 C", 16.0, 4.0)) theory::putChord(hh, chord);
+        class Voice : public ofxOceanodeNodeModel {
+        public:
+            Voice() : ofxOceanodeNodeModel("Voice") {}
+            ofParameter<std::vector<float>> pitch, gate;
+            void setup() override { addParameter(pitch.set("Pitch", {60}, {0}, {127})); addParameter(gate.set("Gate", {0}, {0}, {1})); }
+            bool getTimelineInstrument(ofxOceanodeTimelineInstrument& out) override {
+                out = {}; out.pitch = &getOceanodeParameter(pitch); out.gate = &getOceanodeParameter(gate); out.voices = 4; return true;
+            }
+        };
+        auto& voiceNode = owner->createNode(std::make_unique<Voice>(), 3);
+        auto& voice = static_cast<Voice&>(voiceNode.getNodeModel());
+        ofxOceanodeTimelineInstrument instrument;
+        voice.getTimelineInstrument(instrument);
+        const auto keys = model.createInstrumentTrack(*seq, "Keys", instrument, 0.0, 4.0);
+        const auto padClip = model.fillFromHarmony(*seq, keys, 16.0, 32.0, false);
+        const auto* clipData = padClip.empty() ? nullptr : model.getClip(*seq, keys, padClip);
+        check(clipData != nullptr && clipData->startBeat == 16.0 && clipData->lanes.size() == 1 && clipData->lanes[0].pianoHarmony == 3,
+              "A pad clip over the progression, following it");
+        if(clipData != nullptr && !clipData->lanes.empty()) {
+            const auto& notes = clipData->lanes[0].pianoNotes;
+            check(notes.size() == 3 + 3 + 4 + 3, "Its chords voiced: " + ofToString(notes.size()) + " notes");
+        }
+        const auto bassClip = model.fillFromHarmony(*seq, keys, 16.0, 32.0, true);
+        const auto* bassData = bassClip.empty() ? nullptr : model.getClip(*seq, keys, bassClip);
+        check(bassData != nullptr && bassData->lanes[0].pianoNotes.size() == 4 && bassData->lanes[0].pianoNotes[1].pitch == 41,
+              "A bass line: one note a chord (F at 41)");
+        model.audition(model.timelinesOfCanvas("").front(), keys, {60, 64, 67}, 0.0f);
+        int open = 0;
+        for(float g : voice.gate.get()) if(g > 0.0f) ++open;
+        check(open == 3, "Audition: the chord plays on the track's instrument");
+        model.serviceLiveInput();
+        open = 0;
+        for(float g : voice.gate.get()) if(g > 0.0f) ++open;
+        check(open == 0, "...and ends on time");
+    }
+
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Harmony passed: typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
                  "save/load, undo, Global Pitch following.\n";

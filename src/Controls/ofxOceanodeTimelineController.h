@@ -1109,10 +1109,12 @@ private:
     void drawHarmonyRow(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineEditorView& view, float contentWidth,
                         double playheadBeat, bool playing);
     struct HarmonyDrag { int index = -1; int mode = 0; double grabBeat = 0.0, beat = 0.0, length = 0.0; } harmonyDrag;
+    struct ofxOceanodeTimelineHarmonyGenerateSettings { int style = 0, bars = 4; float color = 0.3f, extensions = 0.4f, tension = 0.4f; int seed = 1; };
     char harmonyText[256] = "";
     double harmonyTypeBeat = 0.0, harmonyKeyBeat = 0.0;
     int harmonyMenuIndex = -1;
     bool harmonySevenths = false, openHarmonyType = false;
+    ofxOceanodeTimelineHarmonyGenerateSettings harmonyGenerate;
     // The Track graph of a mixer track (a return, a group, the master): its strip's controls.
     void drawMixerTrackPanel(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineTrack& track, float height);
     char macroControlName[64] = "";
