@@ -473,3 +473,29 @@ the region, its steps above the root in `iv`; saved only when set).
   (`theory::placeChords`), still selected. One undo step (the click's
   gesture). A click without moving on a selected chord selects it alone and
   plays it.
+
+## Live knobs (2026-12-21)
+
+The Harmony row unfolds (its arrow; a view, kept with the zoom in the view
+state, never an undo step) to show four live knobs and, under each chord, a
+one-octave keyboard of the notes it sounds (the bass brighter).
+
+- The chords stay as written. `theory::sounding()` is how they play, in this
+  order: **Sh** (Shift) (each tone moves N degrees along the key's scale, a borrowed
+  note keeping its offset: I becomes ii, V7 becomes vi7; a scale region becomes
+  the next mode; keys stay), **Neg** (negative harmony around the key's axis,
+  as Global Pitch's Negative: C becomes Cm, G7 becomes Dm7b5, and the key's mode
+  is mirrored), **Tr** (Transpose, semitones, chords and keys), **Inv** (which chord
+  tone is the bass, in chords with no written slash; only inversion, no spread yet).
+- Everything that follows reads the sounding harmony: Global Pitch followers,
+  Follow lanes (they move with a knob and back), the Arp's "Chords from",
+  Fill from harmony, the Timeline Harmony node, a roll's shading and chord
+  brush, and Hear. The row names and colours chords as they sound; editing
+  (typing, wheel, palette, substitutes) works on the written chords, whose
+  symbol the hover tooltip gives.
+- Global Pitch followers take the moved key and chords as their Scale Root and
+  Scale; their own Transpose and Shift stay the user's. Inversion reaches only
+  what voices a chord (the node's notes and bass, Fill, Hear, the brush), not a
+  scale-snapping follower nor a lane following as bass (it takes the root).
+- The knobs are saved with the harmony (only when set) and undone with the
+  timeline. Test: `tests/harmony_live_regression.py`.

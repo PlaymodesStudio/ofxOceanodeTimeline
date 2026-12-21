@@ -346,7 +346,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawExtraTab(ofxOceanodeTimelineLaneEdi
             it = *it < 0 || *it >= static_cast<int>(lane.pianoNotes.size()) ? selection.erase(it) : std::next(it);
         const auto before = lane.pianoNotes.size();
         ofxOceanodeTimelinePianoToolContext toolContext{lane, selection, sourceDuration(context.clip)};
-        toolContext.harmony = &context.sequence.harmony;
+        ofxOceanodeTimelineHarmony heardScratch;   // (the harmony as it sounds)
+        toolContext.harmony = &ofxOceanodeTimelineHarmonyTheory::sounding(context.sequence.harmony, heardScratch);
         toolContext.toTimeline = [clip = &context.clip](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, beat, 0); };
         tool.draw(toolContext);
         // A curve it asked to show: the PROB strip edits it.
@@ -662,7 +663,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         std::set<int> none;
         const auto before = lane->pianoNotes.size();
         ofxOceanodeTimelinePianoToolContext toolContext{*lane, none, sourceDuration(*clip)};
-        toolContext.harmony = &sequence.harmony;
+        ofxOceanodeTimelineHarmony heardScratch;   // (the harmony as it sounds)
+        toolContext.harmony = &ofxOceanodeTimelineHarmonyTheory::sounding(sequence.harmony, heardScratch);
         toolContext.toTimeline = [clip](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, beat, 0); };
         tool.refresh(toolContext);
         if(lane->pianoNotes.size() != before) {
@@ -678,7 +680,9 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     auto beatAtOffset = [&](float pixels) { return view.pixelsToBeat(pixels); };
     // Harmony snap: a note at `sourceBeat` onto the scale sounding there
     // (Shift: a chord tone), the nearest pitch (the lower on a tie).
-    const auto& harmony = sequence.harmony;
+    // (As it sounds: its Transpose, Shift... applied.)
+    ofxOceanodeTimelineHarmony harmonyScratch;
+    const auto& harmony = ofxOceanodeTimelineHarmonyTheory::sounding(sequence.harmony, harmonyScratch);
     const bool harmonyShown = lane->pianoHarmony > 0 && (!harmony.chords.empty() || !harmony.keys.empty());
     auto harmonySnap = [&](double sourceBeat, int pitch) {
         if(lane->pianoHarmony < 2 || !harmonyShown) return pitch;

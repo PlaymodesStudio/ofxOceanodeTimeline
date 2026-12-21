@@ -59,7 +59,8 @@ public:
     void update(ofEventArgs&) override {
         // (The timelines' list changes rarely: looked at twice a second.)
         if(ofGetFrameNum() - listFrame >= 30 || names.empty()) { refreshList(); listFrame = ofGetFrameNum(); }
-        const auto* harmony = harmonyNow();
+        ofxOceanodeTimelineHarmony scratch;
+        const auto* harmony = harmonyNow(scratch);
         if(harmony == nullptr) return;
         namespace theory = ofxOceanodeTimelineHarmonyTheory;
         const double beat = beatNow();
@@ -116,25 +117,29 @@ public:
     ofAbstractParameter& notesOutput() { return chordPcs; }
     std::vector<float> notesAt(double beat) {
         std::vector<float> out;
-        if(const auto* h = harmonyNow())
+        ofxOceanodeTimelineHarmony scratch;
+        if(const auto* h = harmonyNow(scratch))
             if(const auto* chord = ofxOceanodeTimelineHarmonyTheory::chordAt(*h, beat))
                 for(int p : ofxOceanodeTimelineHarmonyTheory::chordStack(*h, chord->beat, low.get() + 11))
                     if(p >= low.get()) out.push_back(static_cast<float>(p));
         return out;
     }
     float rootAt(double beat) {
-        if(const auto* h = harmonyNow())
+        ofxOceanodeTimelineHarmony scratch;
+        if(const auto* h = harmonyNow(scratch))
             if(const auto* chord = ofxOceanodeTimelineHarmonyTheory::chordAt(*h, beat)) return static_cast<float>(harmonybox::pc(chord->root));
         return 0.0f;
     }
     double chordStartAt(double beat) {
-        if(const auto* h = harmonyNow())
+        ofxOceanodeTimelineHarmony scratch;
+        if(const auto* h = harmonyNow(scratch))
             if(const auto* chord = ofxOceanodeTimelineHarmonyTheory::chordAt(*h, beat)) return chord->beat;
         return 0.0;
     }
     uint64_t revision() {
         uint64_t r = 1469598103934665603ULL;
-        if(const auto* h = harmonyNow())
+        ofxOceanodeTimelineHarmony scratch;
+        if(const auto* h = harmonyNow(scratch))
             for(const auto& chord : h->chords) {
                 r ^= static_cast<uint64_t>(std::llround(chord.beat * 960.0)) + static_cast<uint64_t>(chord.root * 7919 + chord.bass + 13);
                 r *= 1099511628211ULL;
@@ -164,11 +169,13 @@ private:
         const auto refs = m->timelinesOfCanvas(canvas);
         return refs.empty() ? TimelineRef{} : refs.front();
     }
-    const ofxOceanodeTimelineHarmony* harmonyNow() {
+    // The harmony as it sounds (its Transpose, Shift... applied: then in
+    // `scratch`, the caller's own, as these are read from an arp's engine too).
+    const ofxOceanodeTimelineHarmony* harmonyNow(ofxOceanodeTimelineHarmony& scratch) {
         auto* m = manager();
         const auto ref = target();
         const auto* sequence = m == nullptr || ref.timeline.empty() ? nullptr : m->findTimeline(ref);
-        return sequence == nullptr ? nullptr : &sequence->harmony;
+        return sequence == nullptr ? nullptr : &ofxOceanodeTimelineHarmonyTheory::sounding(sequence->harmony, scratch);
     }
     double beatNow() {
         double beat = 0.0;

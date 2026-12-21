@@ -3156,6 +3156,7 @@ void ofxOceanodeTimelineController::draw() {
     auto viewportLock = std::make_unique<ReadOnlyInputGuard>(editLocked);
     if(auto lane = shownBpmLaneTarget(timeline); lane.points != nullptr && *lane.visible)
         bpmEditor.draw(lane, editorView(timeline, transportState.bpm, endBeat), contentWidth, transportState.beatPosition);
+    harmonyRowClicked = false;
     if(scope(timeline).harmony.shown)
         drawHarmonyRow(timeline, editorView(timeline, transportState.bpm, endBeat), contentWidth, transportState.beatPosition,
                        transportState.isPlaying);
@@ -3168,7 +3169,8 @@ void ofxOceanodeTimelineController::draw() {
     // *any* track already claimed this frame's click.
     anyClipInteractionClaimedThisFrame = false;
     bool emptyTrackAreaClickedThisFrame = false;
-    bool trackPadClickedThisFrame = false;
+    // (A click on the Harmony track keeps the selected track: its chords play on it.)
+    bool trackPadClickedThisFrame = harmonyRowClicked;
     clipScreenRects.clear(); // refilled by drawClip below, for box selection
     trackMarkerScreenRects.clear(); // refilled by the Marker Track's row, for the same box
     clipDropRows.clear();    // refilled per clip row below, for Cmd+drag duplicate

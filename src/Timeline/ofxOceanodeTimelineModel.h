@@ -1732,6 +1732,9 @@ struct ofxOceanodeTimelineViewState {
     // edge was dragged has its own (ofxOceanodeTimelineTrack::trackHeight),
     // and so does every Wave track.
     float trackHeight = kMinTrackHeight;
+    // The Harmony row unfolded: its knobs and a keyboard under each chord
+    // (a view: kept with the zoom, not in a timeline's undo).
+    bool harmonyUnfolded = false;
 };
 
 // Optional, addon-agnostic hook that lets a project which also includes
@@ -2053,7 +2056,18 @@ struct ofxOceanodeTimelineHarmony {
     // chord's scale (the key bent to the chord), 2 the chord's tones.
     std::vector<std::string> followers;
     int follow = 1;
-    bool empty() const { return !shown && keys.empty() && chords.empty() && followers.empty(); }
+    // The instrument track a clicked chord is heard on (its id); empty: the
+    // selected instrument track, else the first one.
+    std::string auditionTrack;
+    // Live: what it plays as, the chords staying as written (theory::sounding
+    // applies them; everything that follows it reads that). In order: Shift
+    // (degrees along the key, each tone: I becomes ii), Negative (mirrored
+    // around the key's axis, as Global Pitch's), Transpose (semitones, keys
+    // too), Inversion (which chord tone is the bass, chords with no slash).
+    int transpose = 0, degreeShift = 0, inversion = 0;
+    bool negative = false;
+    bool transformed() const { return transpose != 0 || degreeShift != 0 || inversion != 0 || negative; }
+    bool empty() const { return !shown && keys.empty() && chords.empty() && followers.empty() && !transformed(); }
 };
 
 class ofxOceanodeTimelineSequence {

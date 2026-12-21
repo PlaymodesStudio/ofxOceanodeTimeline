@@ -1140,6 +1140,13 @@ private:
     int harmonyWheelFrame = -10;   // the last frame the mouse was over a Harmony region: the wheel is its own then
     ofxOceanodeTimelineHarmonyChord harmonyPick;   // the type popup's picked chord or scale (Insert writes it)
     bool harmonySevenths = false, openHarmonyType = false;
+    // The track a clicked chord plays on: the Hear choice, else the instrument
+    // track selected when the click began (harmonyPressTrack), else the
+    // selected one, else the first whose rolls show the harmony, else the
+    // first instrument track. Empty: none.
+    std::string harmonyHearTarget(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineSequence& sequence) const;
+    std::string harmonyPressTrack;
+    bool harmonyRowClicked = false;   // this frame's left click landed on the Harmony track (the track selection stays)
     ofxOceanodeTimelineHarmonyGenerateSettings harmonyGenerate;
     // The Track graph of a mixer track (a return, a group, the master): its strip's controls.
     void drawMixerTrackPanel(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineTrack& track, float height);

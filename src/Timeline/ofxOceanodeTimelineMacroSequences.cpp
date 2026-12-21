@@ -3462,8 +3462,9 @@ void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
     // is forgotten, so ticking it again sends at once.
     std::set<std::string> listed;
     for(auto& [ref, sequence] : allTimelineSequences()) {
-        const auto& harmony = sequence->harmony;
-        if(harmony.followers.empty() || (harmony.keys.empty() && harmony.chords.empty())) continue;
+        if(sequence->harmony.followers.empty() || (sequence->harmony.keys.empty() && sequence->harmony.chords.empty())) continue;
+        ofxOceanodeTimelineHarmony scratch;   // (as it sounds: Transpose, Shift... applied)
+        const auto& harmony = ofxOceanodeTimelineHarmonyTheory::sounding(sequence->harmony, scratch);
         double beat = 0.0;
         if(!timelinePlayheadBeat(ref, beat)) beat = 0.0;
         int root = 0;
@@ -3639,6 +3640,9 @@ int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& s
     if(tools.empty()) return 0;
     int changed = 0;
     const bool open = timelineEditOpen(sequence);
+    // (The tools read the harmony as it sounds.)
+    ofxOceanodeTimelineHarmony scratch;
+    const auto& heard = ofxOceanodeTimelineHarmonyTheory::sounding(sequence.harmony, scratch);
     for(auto& track : sequence.tracks)
         for(auto& clip : track.clips)
             for(auto& lane : clip.lanes) {
@@ -3650,7 +3654,7 @@ int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& s
                     if(tool.stale) {
                         std::set<int> none;
                         ofxOceanodeTimelinePianoToolContext probe{lane, none, ofxOceanodeTimelineClipTime::sourceDuration(clip)};
-                        probe.harmony = &sequence.harmony;
+                        probe.harmony = &heard;
                         const auto* at = &clip;
                         probe.toTimeline = [at](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*at, beat, 0); };
                         if(!tool.stale(probe)) continue;
@@ -3659,7 +3663,7 @@ int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& s
                     auto trial = lane;
                     std::set<int> none;
                     ofxOceanodeTimelinePianoToolContext context{trial, none, ofxOceanodeTimelineClipTime::sourceDuration(clip)};
-                    context.harmony = &sequence.harmony;
+                    context.harmony = &heard;
                     const auto* at = &clip;
                     context.toTimeline = [at](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*at, beat, 0); };
                     tool.refresh(context);
@@ -3681,7 +3685,9 @@ int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& s
 int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequence, bool apply) {
     namespace theory = ofxOceanodeTimelineHarmonyTheory;
     int changes = 0;
-    const auto& harmony = sequence.harmony;
+    // (As it sounds: a knob turned moves the following notes too.)
+    ofxOceanodeTimelineHarmony scratch;
+    const auto& harmony = theory::sounding(sequence.harmony, scratch);
     // What the pass reads, as one number: the harmony, and each following
     // lane's notes and where its clip sits. Unchanged since a pass found
     // nothing to do: nothing to do (each frame asks; few edits change it).
@@ -3770,7 +3776,8 @@ std::string ofxOceanodeTimelineManager::fillFromHarmony(ofxOceanodeTimelineSeque
     namespace theory = ofxOceanodeTimelineHarmonyTheory;
     const auto* track = getTrack(sequence, trackId);
     if(track == nullptr || track->noteGroups.empty() || to <= from) return {};
-    const auto held = theory::partFromHarmony(sequence.harmony, from, to, bass, bass ? 36 : 60);
+    ofxOceanodeTimelineHarmony scratch;
+    const auto held = theory::partFromHarmony(theory::sounding(sequence.harmony, scratch), from, to, bass, bass ? 36 : 60);
     if(held.empty()) return {};
     beginTimelineEdit(sequence);
     std::string laneId;

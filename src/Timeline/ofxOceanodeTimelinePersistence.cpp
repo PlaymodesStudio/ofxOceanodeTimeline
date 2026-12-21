@@ -55,7 +55,8 @@ ofJson viewToJson(const ofxOceanodeTimelineViewState& view) {
         {"pixelsPerSecond", view.pixelsPerSecond},
         {"labelWidth", view.labelWidth},
         {"trackHeight", view.trackHeight},
-        {"scrollX", view.scrollX}
+        {"scrollX", view.scrollX},
+        {"harmonyUnfolded", view.harmonyUnfolded}
     };
 }
 void viewFromJson(const ofJson& json, ofxOceanodeTimelineViewState& view) {
@@ -65,6 +66,7 @@ void viewFromJson(const ofJson& json, ofxOceanodeTimelineViewState& view) {
     view.scrollX = std::max(0.0f, json.value("scrollX", 0.0f));
     view.labelWidth = ofClamp(json.value("labelWidth", 280.0f), 200.0f, 520.0f);
     view.trackHeight = ofClamp(json.value("trackHeight", kMinTrackHeight), kMinTrackHeight, kMaxTrackHeight);
+    view.harmonyUnfolded = json.value("harmonyUnfolded", false);
 }
 
 // A window's Edge tool, by name (a file without one keeps the default, Trim).
@@ -1004,6 +1006,12 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
         const auto& h = sequence.harmony;
         ofJson harmony = {{"shown", h.shown}, {"follow", h.follow}, {"followers", h.followers},
                           {"keys", ofJson::array()}, {"chords", ofJson::array()}};
+        if(!h.auditionTrack.empty()) harmony["audition"] = h.auditionTrack;
+        // (Its live knobs and fold, only when set.)
+        if(h.transpose != 0) harmony["transpose"] = h.transpose;
+        if(h.degreeShift != 0) harmony["shift"] = h.degreeShift;
+        if(h.inversion != 0) harmony["inversion"] = h.inversion;
+        if(h.negative) harmony["negative"] = true;
         for(const auto& key : h.keys) harmony["keys"].push_back({{"beat", key.beat}, {"tonic", key.tonic}, {"mode", key.mode}});
         for(const auto& chord : h.chords)
         {
@@ -1191,6 +1199,11 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
         auto& harmony = sequence.harmony;
         harmony.shown = h.value("shown", false);
         harmony.follow = std::clamp(h.value("follow", 1), 0, 2);
+        harmony.auditionTrack = h.value("audition", std::string());
+        harmony.transpose = std::clamp(h.value("transpose", 0), -12, 12);
+        harmony.degreeShift = std::clamp(h.value("shift", 0), -7, 7);
+        harmony.inversion = std::clamp(h.value("inversion", 0), 0, 3);
+        harmony.negative = h.value("negative", false);
         if(h.contains("followers") && h["followers"].is_array())
             for(const auto& f : h["followers"]) if(f.is_string()) harmony.followers.push_back(f.get<std::string>());
         if(h.contains("keys") && h["keys"].is_array())

@@ -655,4 +655,169 @@ inline std::vector<int> chordStack(const Data& h, double beat, int pitch) {
     return stack;
 }
 
+// ---- Live: the harmony as it sounds (Shift, Negative, Transpose, Inversion) ----
+// The chords stay as written; what follows the harmony (Global Pitch, Follow
+// lanes, the Arp, the Harmony node, a roll's shading) reads sounding(). The
+// copy has the same chords in the same order, at the same beats:
+// sounding.chords[i] is how chords[i] sounds (its keys may start with one
+// at 0, the transposed C major before the first).
+
+// `pitch` moved `steps` degrees along the key's scale, as far above its
+// degree as it was (a borrowed note stays borrowed); octaves carry.
+inline int shiftAlongKey(const harmonybox::Key& key, int pitch, int steps) {
+    const auto& rel = harmonybox::modeScale(key.mode);
+    const int r = pitch - key.tonic;
+    const int octave = static_cast<int>(std::floor(r / 12.0));
+    const int within = r - 12 * octave;
+    int degree = 0;
+    for(int i = 0; i < 7; ++i) if(rel[i] <= within) degree = i;
+    const int offset = within - rel[degree];
+    const int moved = degree + steps;
+    const int carry = moved >= 0 ? moved / 7 : -((-moved + 6) / 7);
+    return key.tonic + 12 * (octave + carry) + rel[moved - carry * 7] + offset;
+}
+// A pitch class mirrored around the key's axis, between its tonic's minor
+// and major third (Global Pitch's Negative): in C, C<->G, E<->Eb.
+inline int negativeOf(const harmonybox::Key& key, int p) { return harmonybox::pc(2 * key.tonic + 7 - p); }
+// The key mirrored: its tonic, the mode of the mirrored scale (major <->
+// minor, dorian <-> mixolydian; the nearest mode when it is none).
+inline harmonybox::Key negativeKey(const harmonybox::Key& key) {
+    uint16_t mirrored = 0;
+    for(int v : harmonybox::modeScale(key.mode)) mirrored |= static_cast<uint16_t>(1u << harmonybox::pc(7 - v));
+    int best = key.mode, bestDistance = 99;
+    for(int m = 0; m < harmonybox::NUM_MODES; ++m) {
+        uint16_t mask = 0;
+        for(int v : harmonybox::modeScale(m)) mask |= static_cast<uint16_t>(1u << v);
+        const int distance = harmonybox::maskCount(static_cast<uint16_t>(mask ^ mirrored));
+        if(distance < bestDistance) { best = m; bestDistance = distance; }
+    }
+    harmonybox::Key out = key;
+    out.mode = best;
+    return out;
+}
+// One chord or scale as it sounds, in `key` (the written key at its beat).
+inline ChordData soundingChord(const ChordData& written, const harmonybox::Key& key, const Data& h) {
+    ChordData out = written;
+    const int shift = std::clamp(h.degreeShift, -14, 14);
+    if(written.scale) {
+        int root = harmonybox::pc(written.root);
+        std::vector<int> tones;
+        for(int s : scaleSteps(written)) tones.push_back(root + s);
+        if(shift != 0) {
+            for(auto& t : tones) t = shiftAlongKey(key, t, shift);
+            root = shiftAlongKey(key, root, shift);
+        }
+        if(h.negative) {
+            for(auto& t : tones) t = negativeOf(key, t);
+            root = negativeOf(key, root + 7);   // (the tonic's mirror: C major's tonic stays C, as C minor)
+        }
+        root = harmonybox::pc(root + h.transpose);
+        std::vector<int> steps;
+        for(int t : tones) steps.push_back(harmonybox::pc(t + h.transpose - root));
+        out.root = root;
+        out.intervals = steps;
+        out.intervals = scaleSteps(out);
+        out.quality = scaleName(out.intervals);
+        return out;
+    }
+    harmonybox::Chord chord = toChord(written);
+    if(shift != 0 || h.negative) {
+        int root = chord.root, bass = chord.bass;
+        std::vector<int> tones;
+        for(int v : chord.iv) tones.push_back(chord.root + v);
+        if(shift != 0) {
+            for(auto& t : tones) t = shiftAlongKey(key, t, shift);
+            root = shiftAlongKey(key, root, shift);
+            if(bass >= 0) bass = harmonybox::pc(shiftAlongKey(key, bass, shift));
+        }
+        if(h.negative) {
+            // Its top tone's mirror is the new root (C -> Cm, G7 -> Dm7b5, Cmaj7 -> Abmaj7).
+            const int top = tones.empty() ? root : *std::max_element(tones.begin(), tones.end());
+            std::vector<int> pcs;
+            for(int t : tones) pcs.push_back(negativeOf(key, t));
+            const int newRoot = negativeOf(key, top);
+            chord = harmonybox::fromPcs(pcs, newRoot);
+            if(bass >= 0 && negativeOf(key, bass) != chord.root) chord.bass = negativeOf(key, bass);
+        } else {
+            std::vector<int> iv;
+            for(int t : tones) { int v = t - root; while(v < 0) v += 12; if(v != 0) iv.push_back(v); }
+            chord = harmonybox::fromIntervals(root, iv, bass);
+        }
+    }
+    chord.root = harmonybox::pc(chord.root + h.transpose);
+    if(chord.bass >= 0) chord.bass = harmonybox::pc(chord.bass + h.transpose);
+    // Inversion: a chord tone as its bass (a written slash bass stays).
+    if(h.inversion > 0 && written.bass < 0 && !chord.iv.empty()) {
+        std::vector<int> pcs;
+        for(int v : chord.iv) {
+            const int p = harmonybox::pc(chord.root + v);
+            if(std::find(pcs.begin(), pcs.end(), p) == pcs.end()) pcs.push_back(p);
+        }
+        const int n = h.inversion % static_cast<int>(pcs.size());
+        if(n > 0) chord.bass = pcs[n];
+    }
+    out.root = chord.root;
+    out.bass = chord.bass;
+    out.intervals = chord.iv;
+    out.quality = chord.quality;
+    return out;
+}
+// The whole harmony as it sounds (its own knobs back at 0: not applied twice).
+inline Data soundingCopy(const Data& h) {
+    Data out = h;
+    out.transpose = out.degreeShift = out.inversion = 0;
+    out.negative = false;
+    for(size_t i = 0; i < h.chords.size(); ++i) out.chords[i] = soundingChord(h.chords[i], keyAt(h, h.chords[i].beat), h);
+    for(auto& k : out.keys) {
+        harmonybox::Key key;
+        key.tonic = harmonybox::pc(k.tonic);
+        key.mode = std::clamp(k.mode, 0, harmonybox::NUM_MODES - 1);
+        if(h.negative) key = negativeKey(key);
+        k.tonic = harmonybox::pc(key.tonic + h.transpose);
+        k.mode = key.mode;
+    }
+    // (Before any key, C major: transposed, a key of its own at 0.)
+    if(h.transpose != 0 || h.negative) {
+        if(out.keys.empty() || out.keys.front().beat > 1e-9) {
+            harmonybox::Key c;
+            if(h.negative) c = negativeKey(c);
+            out.keys.insert(out.keys.begin(), {0.0, harmonybox::pc(h.transpose), c.mode});
+        }
+    }
+    return out;
+}
+// What sounding() depends on, as one number: the keys, the chords, the knobs.
+inline uint64_t soundingHash(const Data& h) {
+    uint64_t r = 1469598103934665603ULL;
+    auto mix = [&r](uint64_t v) { r ^= v; r *= 1099511628211ULL; };
+    mix(static_cast<uint64_t>(h.transpose + 100)); mix(static_cast<uint64_t>(h.degreeShift + 100));
+    mix(static_cast<uint64_t>(h.inversion + 100)); mix(h.negative ? 2 : 1);
+    for(const auto& k : h.keys) { mix(static_cast<uint64_t>(std::llround(k.beat * 960.0))); mix(static_cast<uint64_t>(k.tonic * 16 + k.mode + 7)); }
+    for(const auto& c : h.chords) {
+        mix(static_cast<uint64_t>(std::llround(c.beat * 960.0)));
+        mix(static_cast<uint64_t>(std::llround(c.length * 960.0)));
+        mix(static_cast<uint64_t>(c.root * 31 + c.bass + 7 + (c.scale ? 1000 : 0)));
+        for(int v : c.intervals) mix(static_cast<uint64_t>(v + 101));
+        for(char ch : c.quality) mix(static_cast<uint64_t>(static_cast<unsigned char>(ch)));
+    }
+    return r;
+}
+// `h` itself when no knob is turned, else its sounding copy in `scratch`
+// (which must outlive what reads it). Each frame asks several times (the
+// followers, the Follow lanes, the tools, the row, each roll): the theory
+// runs once per change, the others copy what it found (per thread: an
+// arp's engine reads it too).
+inline const Data& sounding(const Data& h, Data& scratch) {
+    if(!h.transformed()) return h;
+    struct Cached { uint64_t hash = 0; Data data; };
+    thread_local std::vector<Cached> cache;
+    const uint64_t hash = soundingHash(h);
+    for(const auto& c : cache)
+        if(c.hash == hash) { scratch = c.data; return scratch; }
+    scratch = soundingCopy(h);
+    if(cache.size() >= 16) cache.erase(cache.begin());
+    cache.push_back({hash, scratch});
+    return scratch;
+}
+
 } // namespace ofxOceanodeTimelineHarmonyTheory

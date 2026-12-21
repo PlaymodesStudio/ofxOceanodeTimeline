@@ -6,6 +6,7 @@
 #include "ofxOceanodeTimelineKnob.h"
 #include "Nodes/ofxOceanodeNodeModel.h"
 #include <unordered_set>
+#include <set>
 #include "Editors/ofxOceanodeTimelineLaneEditorUi.h"
 
 #include "Managers/ofxOceanodeContainer.h"
@@ -2399,6 +2400,22 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
 
 // ---- The Harmony track ----
 
+std::string ofxOceanodeTimelineController::harmonyHearTarget(ofxOceanodeTimelineManager& timeline,
+                                                             const ofxOceanodeTimelineSequence& sequence) const {
+    auto instrument = [&](const std::string& id) {
+        const auto* t = id.empty() ? nullptr : timeline.getTrack(sequence, id);
+        return t != nullptr && !t->noteGroups.empty();
+    };
+    if(instrument(sequence.harmony.auditionTrack)) return sequence.harmony.auditionTrack;
+    if(instrument(harmonyPressTrack)) return harmonyPressTrack;
+    if(selectedTracks.size() == 1 && instrument(*selectedTracks.begin())) return *selectedTracks.begin();
+    for(const auto& t : sequence.tracks)
+        for(const auto& clip : t.clips) for(const auto& lane : clip.lanes)
+            if(!t.noteGroups.empty() && lane.type == ofxOceanodeTimelineLaneType::PianoRoll && lane.pianoHarmony > 0) return t.id;
+    for(const auto& t : sequence.tracks) if(!t.noteGroups.empty()) return t.id;
+    return {};
+}
+
 void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineEditorView& view,
                                                    float contentWidth, double playheadBeat, bool playing) {
     namespace theory = ofxOceanodeTimelineHarmonyTheory;
@@ -2406,9 +2423,16 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     auto& harmony = sequence.harmony;
     const float scale = ImGui::GetFontSize() / 13.0f;
     const float keyHeight = ImGui::GetFrameHeight() * 0.85f, chordHeight = ImGui::GetFrameHeight() * 1.7f;
-    const float height = keyHeight + chordHeight + 6.0f * scale;
+    // Unfolded: a strip under the chords, its knobs on the left and a
+    // keyboard of what each chord plays on the right.
+    // (Read once: a click on the arrow shows from the next frame.)
+    bool& unfoldedView = timeline.getViewState().harmonyUnfolded;
+    const bool unfolded = unfoldedView;
+    const float stripHeight = unfolded ? ImGui::GetFrameHeight() * 1.6f + 2.0f * scale : 0.0f;
+    const float height = keyHeight + chordHeight + 6.0f * scale + stripHeight;
     ImGui::Dummy(ImVec2(contentWidth, height));
     const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+    if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) harmonyRowClicked = true;
     const float zoneLeft = min.x + ofxOceanodeTimelineLaneEditorUi::kLabelWidth;
     const float scrollX = timeline.getViewState().scrollX;
     const double bar = std::max(1.0 / 24.0, timeline.beatsPerBarOf(sequence));
@@ -2419,6 +2443,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     dl->AddRectFilled(min, ImVec2(zoneLeft, max.y), IM_COL32(150, 110, 60, 70));
     dl->AddLine(ImVec2(zoneLeft - 1.0f, min.y), ImVec2(zoneLeft - 1.0f, max.y), IM_COL32(220, 170, 90, 190));
     const float keyTop = min.y + 2.0f * scale, chordTop = keyTop + keyHeight + 2.0f * scale;
+    const float stripTop = chordTop + chordHeight + 2.0f * scale;
     auto edit = [&]() { timeline.beginTimelineEdit(sequence); };   // (closed by the editor's gesture)
     // Where a chord written now goes: the playhead's bar (while playing, the next bar).
     const double writeBeat = std::max(0.0, playing ? (std::floor(playheadBeat / bar + 1e-9) + 1.0) * bar
@@ -2426,9 +2451,13 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
 
     // ---- The left column: title, follow, type, palette ----
     ImGui::PushClipRect(min, ImVec2(zoneLeft, max.y), true);
-    ImGui::SetCursorScreenPos(ImVec2(min.x + 5.0f, keyTop));
+    ImGui::SetCursorScreenPos(ImVec2(min.x + 3.0f, keyTop));
+    if(ofxOceanodeTimelineEditorUi::foldButton("##harmonyFold", unfolded)) unfoldedView = !unfolded;   // (a view: no undo)
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip(unfolded ? "Fold: hide Transpose, Shift, Inversion, Negative and the keyboards"
+                                                                  : "Unfold: Transpose, Shift, Inversion, Negative, and a keyboard under each chord");
+    ImGui::SameLine(0.0f, 3.0f * scale);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Harmony");
+    ImGui::TextUnformatted(harmony.transformed() && !unfolded ? "Harmony*" : "Harmony");
     ImGui::SameLine();
     if(ImGui::SmallButton("Type##harmonyType")) {
         harmonyTypeBeat = writeBeat;
@@ -2508,6 +2537,27 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         ImGui::TextDisabled("While following, its Scale Root and Scale change with the\nchords at the playhead (set by hand, they hold until the next change).");
         ImGui::EndPopup();
     }
+    ImGui::SameLine();
+    if(ImGui::SmallButton("Hear##harmonyHear")) ImGui::OpenPopup("##harmonyHearMenu");
+    if(ImGui::IsItemHovered()) {
+        const auto* heard = timeline.getTrack(sequence, harmonyHearTarget(timeline, sequence));
+        ImGui::SetTooltip("The instrument a clicked chord plays on: %s%s", heard != nullptr ? heard->name.c_str() : "none",
+                          harmony.auditionTrack.empty() ? " (automatic)" : "");
+    }
+    if(ImGui::BeginPopup("##harmonyHearMenu")) {
+        ImGui::TextDisabled("Clicked chords play on:");
+        if(ImGui::RadioButton("The selected instrument track", harmony.auditionTrack.empty())) { edit(); harmony.auditionTrack.clear(); }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("The one selected when you click (else the first instrument track)");
+        ImGui::Separator();
+        bool any = false;
+        for(const auto& t : sequence.tracks) {
+            if(t.noteGroups.empty()) continue;
+            any = true;
+            if(ImGui::RadioButton((t.name + "##hear" + t.id).c_str(), harmony.auditionTrack == t.id)) { edit(); harmony.auditionTrack = t.id; }
+        }
+        if(!any) ImGui::TextDisabled("No instrument track in this timeline.");
+        ImGui::EndPopup();
+    }
     // The palette: the key's chords at the playhead, written for a bar at the playhead's bar.
     ImGui::SetCursorScreenPos(ImVec2(min.x + 5.0f, chordTop + 2.0f * scale));
     const auto key = theory::keyAt(harmony, writeBeat);
@@ -2526,7 +2576,41 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     ImGui::SameLine(0.0f, 4.0f * scale);
     if(ImGui::SmallButton(harmonySevenths ? "7##paletteSize" : "3##paletteSize")) harmonySevenths = !harmonySevenths;
     if(ImGui::IsItemHovered()) ImGui::SetTooltip(harmonySevenths ? "Sevenths (click for triads)" : "Triads (click for sevenths)");
+    // ---- Unfolded: how it sounds, live (the chords stay as written) ----
+    if(unfolded) {
+        ImGui::SetCursorScreenPos(ImVec2(min.x + 5.0f, stripTop + (stripHeight - ImGui::GetFrameHeight()) * 0.5f));
+        // (Named inside the field: the column can be narrow.)
+        auto knob = [&](const char* id, int& value, int lo, int hi, const char* format, const char* tip) {
+            ImGui::SetNextItemWidth(48.0f * scale);
+            int v = value;
+            if(ImGui::DragInt(id, &v, 0.08f, lo, hi, format, ImGuiSliderFlags_AlwaysClamp) && v != value) { edit(); value = v; }
+            if(ImGui::IsItemClicked(ImGuiMouseButton_Right) && value != 0) { edit(); value = 0; }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nDrag, or double-click to type; right-click: 0.", tip);
+            ImGui::SameLine(0.0f, 4.0f * scale);
+        };
+        knob("##harmonyTranspose", harmony.transpose, -12, 12, "Tr %+d",
+             "Transpose: semitones, chords and keys. Everything that follows the harmony moves with it\n"
+             "(Global Pitch followers take the moved key and chords; their own Transpose stays yours).");
+        knob("##harmonyShift", harmony.degreeShift, -7, 7, "Sh %+d",
+             "Shift: each chord's notes move along the key's scale (+1: I becomes ii, V becomes vi).\n"
+             "Borrowed notes stay as far off the scale as they were; keys stay.");
+        knob("##harmonyInversion", harmony.inversion, 0, 3, "Inv %d",
+             "Inversion: which chord tone is the bass (0 the root, 1 the third...), in chords with no slash bass.\n"
+             "Heard in what voices the chord: the Harmony node's notes and bass, Fill (pad and bass), Hear, the chord brush.\n"
+             "Not in a scale-snapping follower (Global Pitch), nor in a lane following as bass (it takes the root).");
+        const bool negative = harmony.negative;
+        if(negative) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(170, 120, 60, 255));
+        if(ImGui::SmallButton("Neg##harmonyNegative")) { edit(); harmony.negative = !harmony.negative; }
+        if(negative) ImGui::PopStyleColor();
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("Negative harmony (as Global Pitch's): each chord mirrored around its key's axis,\n"
+                              "between the tonic's minor and major third. In C: C becomes Cm, G7 becomes Dm7b5, F becomes Gm.");
+    }
     ImGui::PopClipRect();
+    // The harmony as it sounds (what the blocks name and the keyboards show):
+    // chord i of it is how chord i sounds. (After the column: its edits are in.)
+    theory::Data heardScratch;
+    const auto& heard = theory::sounding(harmony, heardScratch);
 
     // ---- The timeline side: keys, then chords ----
     ImGui::PushClipRect(ImVec2(zoneLeft, min.y), max, true);
@@ -2543,18 +2627,18 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         return std::string(text);
     };
     // Keys: each to the next; before the first, C major (greyed: none set).
-    const double firstKey = harmony.keys.empty() ? std::max(view.endBeat, bar) : harmony.keys.front().beat;
+    const double firstKey = heard.keys.empty() ? std::max(view.endBeat, bar) : heard.keys.front().beat;
     if(firstKey > 1e-6) {
         const float x0 = xOf(0.0), x1 = xOf(firstKey);
         dl->AddRectFilled(ImVec2(x0, keyTop), ImVec2(x1 - 1.0f, keyTop + keyHeight), IM_COL32(50, 47, 42, 255), 2.0f);
         dl->AddText(ImVec2(x0 + 4.0f, keyTop + 1.0f), IM_COL32(150, 140, 120, 200), "C major (no key set)");
     }
-    for(size_t i = 0; i < harmony.keys.size(); ++i) {
-        const double from = harmony.keys[i].beat;
-        const double to = i + 1 < harmony.keys.size() ? harmony.keys[i + 1].beat : std::max(view.endBeat, from + bar);
+    for(size_t i = 0; i < heard.keys.size(); ++i) {
+        const double from = heard.keys[i].beat;
+        const double to = i + 1 < heard.keys.size() ? heard.keys[i + 1].beat : std::max(view.endBeat, from + bar);
         const float x0 = xOf(from), x1 = xOf(to);
         dl->AddRectFilled(ImVec2(x0, keyTop), ImVec2(x1 - 1.0f, keyTop + keyHeight), IM_COL32(70, 60, 45, 255), 2.0f);
-        harmonybox::Key k; k.tonic = harmony.keys[i].tonic; k.mode = harmony.keys[i].mode;
+        harmonybox::Key k; k.tonic = heard.keys[i].tonic; k.mode = heard.keys[i].mode;
         dl->AddText(ImVec2(x0 + 4.0f, keyTop + 1.0f), IM_COL32(235, 210, 160, 255), theory::keyName(k).c_str());
     }
     const bool overKeys = hoverZone && mouse.y < keyTop + keyHeight;
@@ -2627,10 +2711,11 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     int hovered = -1, hoveredEdge = 0;
     const float edgeGrab = 5.0f * scale;
     for(size_t i = 0; i < harmony.chords.size(); ++i) {
-        const auto& chord = harmony.chords[i];
+        // (Named, coloured and shown as it sounds; edited as written.)
+        const auto& chord = i < heard.chords.size() ? heard.chords[i] : harmony.chords[i];
         const float x0 = xOf(chord.beat), x1 = xOf(chord.beat + chord.length);
         if(x1 < zoneLeft || x0 > max.x) continue;   // (off screen: not drawn, not hovered)
-        const auto k = theory::keyAt(harmony, chord.beat);
+        const auto k = theory::keyAt(heard, chord.beat);
         const auto c = theory::toChord(chord);
         // Coloured by function: the tonic, dominants, others.
         const int degree = harmonybox::pc(c.root - k.tonic);
@@ -2659,6 +2744,37 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                                   ImVec2(x0 + 4.0f + (v + 1) * tick, chordTop + chordHeight - 1.0f), IM_COL32(170, 230, 235, 220));
         }
         dl->PopClipRect();
+        // Unfolded: an octave from C under it, its notes lit (the bass brighter).
+        if(unfolded) {
+            const float kbLeft = x0 + 4.0f, kbTop = stripTop + 2.0f * scale, kbBottom = stripTop + stripHeight - 2.0f * scale;
+            const float kbWidth = std::min(x1 - x0 - 8.0f, 7.0f * 13.0f * scale);
+            if(kbWidth >= 7.0f * 4.0f) {
+                uint16_t lit = 0;
+                if(chord.scale) for(int v : theory::scaleSteps(chord)) lit |= static_cast<uint16_t>(1u << harmonybox::pc(chord.root + v));
+                else lit = c.mask();
+                const int bassPc = chord.scale ? harmonybox::pc(chord.root) : c.bassPc();
+                const ImU32 on = chord.scale ? IM_COL32(120, 215, 225, 255) : IM_COL32(240, 190, 90, 255);
+                const ImU32 onBass = IM_COL32(255, 120, 70, 255);
+                const float white = kbWidth / 7.0f;
+                static const int whites[7] = {0, 2, 4, 5, 7, 9, 11};
+                for(int w = 0; w < 7; ++w) {
+                    const int p = whites[w];
+                    const bool isOn = (lit >> p) & 1;
+                    const ImVec2 a(kbLeft + w * white, kbTop), b(kbLeft + (w + 1) * white - 1.0f, kbBottom);
+                    dl->AddRectFilled(a, b, !isOn ? IM_COL32(215, 215, 210, 255) : p == bassPc ? onBass : on, 1.0f);
+                }
+                // Black keys over the whites, after C, D, F, G and A.
+                static const int blacks[5][2] = {{1, 1}, {3, 2}, {6, 4}, {8, 5}, {10, 6}};
+                const float blackWidth = white * 0.6f, blackBottom = kbTop + (kbBottom - kbTop) * 0.6f;
+                for(const auto& bk : blacks) {
+                    const int p = bk[0];
+                    const bool isOn = (lit >> p) & 1;
+                    const float cx = kbLeft + bk[1] * white - 0.5f;
+                    dl->AddRectFilled(ImVec2(cx - blackWidth * 0.5f, kbTop), ImVec2(cx + blackWidth * 0.5f, blackBottom),
+                                      !isOn ? IM_COL32(30, 30, 34, 255) : p == bassPc ? onBass : on, 1.0f);
+                }
+            }
+        }
         if(hoverZone && mouse.y >= chordTop && mouse.x >= x0 && mouse.x < x1) {
             hovered = static_cast<int>(i);
             hoveredEdge = mouse.x < x0 + edgeGrab ? 1 : mouse.x > x1 - edgeGrab ? 2 : 0;
@@ -2667,24 +2783,26 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     const bool overChords = hoverZone && mouse.y >= chordTop;
     if(hovered >= 0 && harmonyDrag.index < 0 && !ImGui::IsAnyItemActive()) {
         if(hoveredEdge != 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-        ImGui::SetTooltip("Click to hear it (on the selected instrument track). Drag to move, its edges to resize.\n"
+        ImGui::SetTooltip("Click to hear it (on the Hear track, else the selected instrument track). Drag to move, its edges to resize.\n"
                           "Shift/Cmd+click: add to or take from the selection; drag over empty space: select a span.\n"
                           "Selected: drag one to move them all, the outer edges to stretch them all.\n"
                           "Wheel: root by a fifth; Shift+wheel: quality (a scale: the next scale).\n"
-                          "Right-click: change, make it a scale, substitute, delete.\nDouble-click empty space: type chords or scales from there.");
+                          "Right-click: change, make it a scale, substitute, delete.\nDouble-click empty space: type chords or scales from there.%s",
+                          harmony.transformed() && hovered < static_cast<int>(harmony.chords.size())
+                              ? ("\n\nWritten " + theory::symbol(harmony.chords[hovered], theory::keyAt(harmony, harmony.chords[hovered].beat)) +
+                                 "; it sounds as named here (the unfolded Harmony row's Tr, Sh, Inv, Neg).").c_str() : "");
     }
-    // Hear a chord, on the selected instrument track, else the first track
-    // whose rolls show the harmony.
+    // Hear a chord or scale (as a chord), on the Hear target, else the
+    // instrument track selected when the click began (a click here clears
+    // the selection before it ends), else the first whose rolls show the
+    // harmony, else the first instrument track.
     auto hear = [&](const theory::ChordData& chord) {
-        std::string target;
-        if(selectedTracks.size() == 1)
-            if(const auto* t = timeline.getTrack(sequence, *selectedTracks.begin()); t != nullptr && !t->noteGroups.empty()) target = t->id;
-        for(const auto& t : sequence.tracks) {
-            if(!target.empty()) break;
-            for(const auto& clip : t.clips) for(const auto& lane : clip.lanes)
-                if(target.empty() && lane.type == ofxOceanodeTimelineLaneType::PianoRoll && lane.pianoHarmony > 0) target = t.id;
-        }
-        if(!target.empty()) timeline.audition(scopeRef(), target, theory::chordStack(harmony, chord.beat, 60));
+        const std::string target = harmonyHearTarget(timeline, sequence);
+        if(target.empty()) return;
+        theory::Data alone;
+        // (As it sounds.)
+        alone.chords = {harmony.transformed() ? theory::soundingChord(chord, theory::keyAt(harmony, chord.beat), harmony) : chord};
+        timeline.audition(scopeRef(), target, theory::chordStack(alone, chord.beat, 60));
     };
     // Press a chord: Shift/Cmd toggles it in the selection; else a drag,
     // of the whole selection when it is part of one (on a body, or the
@@ -2692,6 +2810,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     if(hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         const auto& io = ImGui::GetIO();
         const auto& chord = harmony.chords[hovered];
+        harmonyPressTrack = selectedTracks.size() == 1 ? *selectedTracks.begin() : std::string();
         if(io.KeyShift || io.KeySuper || io.KeyCtrl) {
             const auto found = std::find_if(harmonySelection.begin(), harmonySelection.end(), [&](double b) { return std::abs(b - chord.beat) < 1e-6; });
             if(found != harmonySelection.end()) harmonySelection.erase(found);
@@ -2843,7 +2962,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             for(int q = 0; q < count; ++q) if(c.quality == qualities[q]) at = q;
             c = harmonybox::makeChord(c.root, qualities[((at + step) % count + count) % count], c.bass);
         } else {
-            c = harmonybox::makeChord(c.root + 7 * step, c.quality.empty() || harmonybox::findQuality(c.quality) != nullptr ? c.quality : "", -1);
+            c = harmonybox::fromIntervals(c.root + 7 * step, c.iv, -1);
         }
         if(!chord.scale) chord = theory::fromChord(c, chord.beat, chord.length);
         ImGui::GetIO().MouseWheel = 0.0f;   // (the view doesn't scroll as well)
@@ -2861,7 +2980,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                 const std::string label = harmonybox::pcName(pitch, flats) + (k.contains(pitch) ? "" : "  (outside the key)");
                 if(ImGui::Selectable(label.c_str(), harmonybox::pc(region.root) == pitch)) {
                     if(region.scale) region = theory::fromScale(pitch, theory::scaleSteps(region), region.beat, region.length);
-                    else region = theory::fromChord(harmonybox::makeChord(pitch, region.quality, region.bass), region.beat, region.length);
+                    else region = theory::fromChord(harmonybox::fromIntervals(pitch, region.intervals, region.bass), region.beat, region.length);
                     changed = true;
                 }
             }
@@ -2910,6 +3029,77 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                 ImGui::EndCombo();
             }
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its bass (a slash chord)");
+        }
+        // Its notes on an octave of keys: click one to add or take it away,
+        // right-click one to make it the root. Heard as it changes.
+        {
+            std::set<int> pcs;
+            pcs.insert(harmonybox::pc(region.root));
+            for(int v : region.intervals) pcs.insert(harmonybox::pc(region.root + v));
+            const float keyW = 15.0f * scale, keyH = 44.0f * scale, blackW = keyW * 0.62f, blackH = keyH * 0.6f;
+            static const int whitePcs[7] = {0, 2, 4, 5, 7, 9, 11};
+            static const int blackPcs[5] = {1, 3, 6, 8, 10};
+            static const int blackAfter[5] = {0, 1, 3, 4, 5};   // the white key each black one sits after
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##pickKeys", ImVec2(keyW * 7.0f, keyH), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+            const bool leftClick = ImGui::IsItemClicked(ImGuiMouseButton_Left), rightClick = ImGui::IsItemClicked(ImGuiMouseButton_Right);
+            const bool keysHovered = ImGui::IsItemHovered();
+            auto blackRect = [&](int i) {
+                const float x = origin.x + keyW * static_cast<float>(blackAfter[i] + 1) - blackW * 0.5f;
+                return std::make_pair(ImVec2(x, origin.y), ImVec2(x + blackW, origin.y + blackH));
+            };
+            // The key under the mouse (black ones over white), -1 none.
+            int under = -1;
+            if(keysHovered) {
+                const ImVec2 m = ImGui::GetIO().MousePos;
+                for(int i = 0; i < 5 && under < 0; ++i) {
+                    const auto r = blackRect(i);
+                    if(m.x >= r.first.x && m.x < r.second.x && m.y >= r.first.y && m.y < r.second.y) under = blackPcs[i];
+                }
+                if(under < 0) under = whitePcs[std::clamp(static_cast<int>((m.x - origin.x) / keyW), 0, 6)];
+            }
+            ImDrawList* kdl = ImGui::GetWindowDrawList();
+            const int rootPc = harmonybox::pc(region.root), bassPc = region.scale || region.bass < 0 ? -1 : harmonybox::pc(region.bass);
+            auto keyColor = [&](int p, bool black) {
+                if(p == rootPc) return IM_COL32(255, 180, 70, 255);
+                if(pcs.count(p)) return black ? IM_COL32(190, 120, 40, 255) : IM_COL32(240, 200, 130, 255);
+                return black ? IM_COL32(30, 30, 34, 255) : IM_COL32(215, 215, 220, 255);
+            };
+            for(int i = 0; i < 7; ++i) {
+                const ImVec2 a(origin.x + keyW * i, origin.y), b(origin.x + keyW * (i + 1) - 1.0f, origin.y + keyH);
+                kdl->AddRectFilled(a, b, keyColor(whitePcs[i], false), 2.0f);
+                if(under == whitePcs[i]) kdl->AddRect(a, b, IM_COL32(120, 170, 255, 255), 2.0f, 0, 1.5f);
+            }
+            for(int i = 0; i < 5; ++i) {
+                const auto r = blackRect(i);
+                kdl->AddRectFilled(r.first, r.second, keyColor(blackPcs[i], true), 2.0f);
+                if(under == blackPcs[i]) kdl->AddRect(r.first, r.second, IM_COL32(120, 170, 255, 255), 2.0f, 0, 1.5f);
+            }
+            // The bass of a slash chord: a dot at the foot of its key.
+            if(bassPc >= 0) {
+                float cx = 0.0f, cy = origin.y + keyH - 6.0f * scale;
+                for(int i = 0; i < 7; ++i) if(whitePcs[i] == bassPc) cx = origin.x + keyW * (i + 0.5f);
+                for(int i = 0; i < 5; ++i) if(blackPcs[i] == bassPc) { const auto r = blackRect(i); cx = (r.first.x + r.second.x) * 0.5f; cy = r.second.y - 5.0f * scale; }
+                kdl->AddCircleFilled(ImVec2(cx, cy), 2.5f * scale, IM_COL32(60, 110, 220, 255));
+            }
+            if(keysHovered)
+                ImGui::SetTooltip("Click a key: add it or take it away. Right-click: make it the root.\n"
+                                  "(The root, in orange, stays; a blue dot marks a slash bass.)");
+            if(under >= 0 && (leftClick || rightClick)) {
+                int root = rootPc;
+                if(rightClick) { root = under; pcs.insert(under); }
+                else if(under != rootPc) { if(!pcs.erase(under)) pcs.insert(under); }
+                std::vector<int> steps;
+                for(int p : pcs) steps.push_back(harmonybox::pc(p - root));
+                std::sort(steps.begin(), steps.end());
+                if(region.scale) region = theory::fromScale(root, steps, region.beat, region.length);
+                else {
+                    const int bass = region.bass < 0 || harmonybox::pc(region.bass) == root ? -1 : region.bass;
+                    region = theory::fromChord(harmonybox::fromIntervals(root, steps, bass), region.beat, region.length);
+                }
+                changed = true;
+                hear(region);
+            }
         }
         return changed;
     };
