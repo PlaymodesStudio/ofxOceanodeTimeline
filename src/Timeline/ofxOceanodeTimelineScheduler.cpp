@@ -126,7 +126,13 @@ bool ofxOceanodeTimelineManager::scheduledValueAt(const ofxOceanodeTransportStat
     if(transport.isPlaying && transport.driverMode != TransportDriverMode::FrameStep) {
         ActiveValueMap values;
         const std::set<std::string> only{path};
-        const double offsetSeconds = dueUs > nowUs ? static_cast<double>(dueUs - nowUs) / 1000000.0 : 0.0;
+        // What is sent at dueUs plays the musical instant dueUs minus the
+        // path's latency: a gate sent its glide early lands, after the block's
+        // closing edge, on the value after the block, not the one inside it
+        // (else a correction after an edit mid-block reopened it for good).
+        const int64_t musicalUs = static_cast<int64_t>(dueUs) - pathLatencyOffsetUs(path);
+        const double offsetSeconds = musicalUs > static_cast<int64_t>(nowUs)
+            ? static_cast<double>(musicalUs - static_cast<int64_t>(nowUs)) / 1000000.0 : 0.0;
         const double beat = beatAtOffset(transport, offsetSeconds);
         // Behind the playhead means the probe wrapped into the next loop pass.
         const bool nextPass = transport.loopActive() && beat < transport.beatPosition;
@@ -134,6 +140,20 @@ bool ofxOceanodeTimelineManager::scheduledValueAt(const ofxOceanodeTransportStat
         if(computeParameterValue(bindingsIt->second, values, parameter, outValue)) return true;
     }
     return computeParameterValue(bindingsIt->second, activeAutomationValues, parameter, outValue);
+}
+
+int64_t ofxOceanodeTimelineManager::pathLatencyOffsetUs(const std::string& path) const {
+    // As runScheduler's latencyOffsetUs: macro timelines first, the first track binding the path decides.
+    for(const auto* sequence : evaluatedSequences()) for(const auto& track : sequence->tracks) {
+        float latencyMs = trackLatencyWithFolders(track);
+        for(const auto& played : playedMacros)
+            if(played.sequence.get() == sequence)
+                latencyMs = ofClamp(latencyMs + played.outerLatencyMs, -kMaxTrackLatencyOffsetMs, kMaxTrackLatencyOffsetMs);
+        if(latencyMs == 0.0f) continue;
+        for(const auto& binding : track.bindings)
+            if(binding.parameterPath == path) return static_cast<int64_t>(std::llround(latencyMs * 1000.0));
+    }
+    return 0;
 }
 
 // Events already handed to a backend cannot be recalled (scsynth's /clearSched

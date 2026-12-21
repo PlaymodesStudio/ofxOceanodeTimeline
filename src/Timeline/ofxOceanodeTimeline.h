@@ -2313,6 +2313,11 @@ private:
     // instant, following the tempo map and wrapping at the loop end.
     double beatAtOffset(const ofxOceanodeTransportState& transport, double offsetSeconds) const;
     // Value path will hold at dueUs, for a correction stamped then.
+    // A path's track latency (its folders' and outer macro tracks' added), in
+    // microseconds, as the scheduler shifts its events: a value sent at a due
+    // time is the one due at that time minus this (a Mute or FX Track's gate
+    // goes out its glide early).
+    int64_t pathLatencyOffsetUs(const std::string& path) const;
     bool scheduledValueAt(const ofxOceanodeTransportState& transport, uint64_t nowUs, uint64_t dueUs,
                           const std::string& path, ofxOceanodeAbstractParameter* parameter,
                           std::string& outValue) const;
