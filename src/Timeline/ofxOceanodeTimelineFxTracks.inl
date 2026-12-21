@@ -128,6 +128,23 @@ bool fxBlockAt(const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineP
     return found;
 }
 
+// A block's draws' key: its track (the values' copy draws as the gates'
+// one), its clip, its place in it, its repeat, and the play context.
+// Seed 0: fresh draws on every pass and every play (the session's salt); a
+// seed: the same draws every time, every pass (the clip's repeats still
+// differ from each other).
+uint64_t fxBlockKey(const ofxOceanodeTimelineTrack& track, const FxBlockAt& block, const ofxOceanodeTimelinePlayContext& context) {
+    const auto& clip = *block.clip;
+    const std::string trackId = track.fxRole == 2 && track.id.rfind("~fxv:", 0) == 0 ? track.id.substr(5) : track.id;
+    uint64_t key = std::hash<std::string>{}(trackId) * 0x9e3779b97f4a7c15ULL ^ std::hash<std::string>{}(clip.id);
+    key = fxMix(key ^ static_cast<uint64_t>(std::llround(block.sourceStart * 960.0)) * 0xd6e8feb86659fd93ULL);
+    key = fxMix(key ^ static_cast<uint64_t>(block.cycle) * 0xbf58476d1ce4e5b9ULL);
+    if(track.fxSeed > 0) key ^= fxMix(static_cast<uint64_t>(track.fxSeed));
+    else key ^= context.salt ^ context.generation * 0xbf58476d1ce4e5b9ULL ^ context.pass * 0x94d049bb133111ebULL ^
+                fxMix(context.instanceKey);
+    return key;
+}
+
 // The effect a block plays (-1: none), drawn from its clip's chance and weights.
 int fxChoose(const ofxOceanodeTimelineTrack& track, const FxBlockAt& block, const ofxOceanodeTimelinePlayContext& context) {
     const auto& clip = *block.clip;
@@ -139,18 +156,7 @@ int fxChoose(const ofxOceanodeTimelineTrack& track, const FxBlockAt& block, cons
     double total = 0.0;
     for(const auto& effect : track.fxEffects) total += weightOf(effect);
     if(total <= 0.0) return -1;
-    // The block: its track (the values' copy rolls as the gates' one), its
-    // clip, its place in it, its repeat.
-    const std::string trackId = track.fxRole == 2 && track.id.rfind("~fxv:", 0) == 0 ? track.id.substr(5) : track.id;
-    uint64_t key = std::hash<std::string>{}(trackId) * 0x9e3779b97f4a7c15ULL ^ std::hash<std::string>{}(clip.id);
-    key = fxMix(key ^ static_cast<uint64_t>(std::llround(block.sourceStart * 960.0)) * 0xd6e8feb86659fd93ULL);
-    key = fxMix(key ^ static_cast<uint64_t>(block.cycle) * 0xbf58476d1ce4e5b9ULL);
-    // Seed 0: fresh draws on every pass and every play (the session's salt);
-    // a seed: the same draws every time, every pass (the clip's repeats
-    // still differ from each other).
-    if(track.fxSeed > 0) key ^= fxMix(static_cast<uint64_t>(track.fxSeed));
-    else key ^= context.salt ^ context.generation * 0xbf58476d1ce4e5b9ULL ^ context.pass * 0x94d049bb133111ebULL ^
-                fxMix(context.instanceKey);
+    const uint64_t key = fxBlockKey(track, block, context);
     if(clip.fxChance < 1.0f && fxUniform(key) >= clip.fxChance) return -1;
     double target = fxUniform(key ^ 0x5851f42d4c957f2dULL) * total;
     int last = -1;
@@ -802,7 +808,13 @@ std::vector<std::pair<const ofxOceanodeTimelineParameterBinding*, std::string>> 
                 if(kind.value < 0 || kind.value >= static_cast<int>(effect.values.size())) break;
                 const auto& value = effect.values[kind.value];
                 float number = value.rest;
-                if(choice == kind.effect) number = value.ramp ? value.block + (value.end - value.block) * static_cast<float>(position) : value.block;
+                if(choice == kind.effect && !value.choices.empty()) {
+                    // One of its choices, drawn per block (a repeat length).
+                    const double u = fxUniform(fxBlockKey(track, block, context) ^ 0x2545f4914f6cdd1dULL * static_cast<uint64_t>(kind.value + 1));
+                    number = value.choices[std::min(value.choices.size() - 1, static_cast<size_t>(u * value.choices.size()))];
+                } else if(choice == kind.effect) {
+                    number = value.ramp ? value.block + (value.end - value.block) * static_cast<float>(position) : value.block;
+                }
                 values.emplace_back(&binding, fxNumberText(number, binding.valueType));
                 break;
             }

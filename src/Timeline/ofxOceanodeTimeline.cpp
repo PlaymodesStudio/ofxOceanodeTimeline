@@ -5274,8 +5274,38 @@ bool ofxOceanodeTimelineManager::setClipChance(ofxOceanodeTimelineSequence& sequ
     if(const auto* track = getTrack(sequence, trackId); track != nullptr && track->isMorphTrack) chance = 1.0f;
     if(clip == nullptr || clip->chance == chance) return false;
     clip->chance = chance;
+    // Set by hand, a linked clip follows no one any more; the clips that
+    // follow this one take its chance (they share its roll).
+    clip->chanceLink.clear();
+    for(auto& other : sequence.tracks)
+        for(auto& follower : other.clips)
+            if(follower.chanceLink == clipId) follower.chance = chance;
     // The roll reads the clip's chance, so it changes now; follow the
     // transport's pass as the next update would.
+    if(container != nullptr) playContext = playContextFor(container->getTransportState());
+    refreshPlaybackEnablement();
+    return true;
+}
+
+bool ofxOceanodeTimelineManager::setClipChanceLink(const std::string& trackId, const std::string& clipId, const std::string& leaderClipId) {
+    return setClipChanceLink(editSequence(), trackId, clipId, leaderClipId);
+}
+
+bool ofxOceanodeTimelineManager::setClipChanceLink(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                   const std::string& clipId, const std::string& leaderClipId) {
+    auto* clip = getClip(sequence, trackId, clipId);
+    if(clip == nullptr || leaderClipId == clipId) return false;
+    const ofxOceanodeTimelineClip* leader = nullptr;
+    for(const auto& track : sequence.tracks)
+        for(const auto& other : track.clips) if(!leaderClipId.empty() && other.id == leaderClipId) leader = &other;
+    if(!leaderClipId.empty() && (leader == nullptr || !leader->chanceLink.empty())) return false;   // (no chains)
+    if(clip->chanceLink == leaderClipId) return false;
+    clip->chanceLink = leaderClipId;
+    if(leader != nullptr) clip->chance = leader->chance;
+    // Clips that followed this one follow its leader now (or roll on their own).
+    for(auto& track : sequence.tracks)
+        for(auto& other : track.clips)
+            if(other.chanceLink == clipId) { other.chanceLink = leaderClipId; if(leader != nullptr) other.chance = leader->chance; }
     if(container != nullptr) playContext = playContextFor(container->getTransportState());
     refreshPlaybackEnablement();
     return true;

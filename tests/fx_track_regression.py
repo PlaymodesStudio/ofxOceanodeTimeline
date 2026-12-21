@@ -266,6 +266,30 @@ int main(int, char**) {
     check(g(repeatStrip) == 0.0f && g(filterStrip) == 1.0f && repeatNode->go.get(), "The repeater drawn: its strip open, Go on");
     at(5.0);
     check(!repeatNode->go.get() && g(repeatStrip) == 1.0f, "Before the block: Go off");
+    // A value drawn per block from a list (a repeater's length).
+    check(model.addFxValue(*sequence, fx, repeatId, rule()->fxEffects[1].node, "Cutoff"), "A drawn value of the repeater");
+    model.getFxEffect(*sequence, fx, repeatId)->values.back().choices = {400.0f, 200.0f, 800.0f};
+    model.getFxEffect(*sequence, fx, repeatId)->values.back().rest = 1000.0f;
+    {
+        std::set<float> drawn;
+        bool inList = true;
+        for(int i = 0; i < 40; ++i) {
+            at(6.5);
+            const float v = repeatNode->cutoff.get();
+            drawn.insert(v);
+            inList = inList && (v == 400.0f || v == 200.0f || v == 800.0f);
+        }
+        { std::string seen; for(float v : drawn) seen += ofToString(v) + " ";
+          check(inList && drawn.size() == 3, "Each block draws one of the list (seen: " + seen + ")"); }
+        // One draw for the whole block (a seed: seeks don't draw again).
+        model.setFxTrackSeed(*sequence, fx, 7);
+        at(6.1); const float first = repeatNode->cutoff.get();
+        at(7.9);
+        check(repeatNode->cutoff.get() == first, "...held for the whole block");
+        model.setFxTrackSeed(*sequence, fx, 0);
+        at(5.0);
+        check(repeatNode->cutoff.get() == 1000.0f, "Outside: at rest");
+    }
     // Chance 0: dry.
     model.setClipFxChance(*sequence, fx, clip, 0.0f);
     at(6.5);

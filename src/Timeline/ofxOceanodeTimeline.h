@@ -1380,6 +1380,12 @@ public:
     bool setClipMuted(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId, bool muted);
     bool setClipChance(const std::string& trackId, const std::string& clipId, float chance);
     bool setClipChance(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId, float chance);
+    // `clipId` shares `leaderClipId`'s roll and chance (they play or rest
+    // together on every pass); empty: its own roll again. A clip that follows
+    // another can't be followed (false).
+    bool setClipChanceLink(const std::string& trackId, const std::string& clipId, const std::string& leaderClipId);
+    bool setClipChanceLink(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
+                           const std::string& leaderClipId);
     // The notes a piano lane plays in one repeat of the current clip start,
     // mutations applied (indexed like its pianoNotes). False when it has no
     // mutating notes. For the editor's preview of the playing repeat. On the

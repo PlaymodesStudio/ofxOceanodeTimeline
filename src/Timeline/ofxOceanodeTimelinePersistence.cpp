@@ -679,9 +679,12 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
             effectJson["node"] = effect.node;
             effectJson["color"] = {effect.color.r, effect.color.g, effect.color.b};
             effectJson["values"] = ofJson::array();
-            for(const auto& value : effect.values)
-                effectJson["values"].push_back({{"node", value.node}, {"parameter", value.parameter}, {"block", value.block},
-                                                {"end", value.end}, {"ramp", value.ramp}, {"rest", value.rest}});
+            for(const auto& value : effect.values) {
+                ofJson valueJson = {{"node", value.node}, {"parameter", value.parameter}, {"block", value.block},
+                                    {"end", value.end}, {"ramp", value.ramp}, {"rest", value.rest}};
+                if(!value.choices.empty()) valueJson["choices"] = value.choices;
+                effectJson["values"].push_back(std::move(valueJson));
+            }
             trackJson["fxEffects"].push_back(std::move(effectJson));
         }
     }
@@ -775,6 +778,7 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         }
         clipJson["muted"] = clip.muted;
         clipJson["chance"] = clip.chance;
+        if(!clip.chanceLink.empty()) clipJson["chanceLink"] = clip.chanceLink;
         // (An FX Track's block choices: ofxOceanodeTimelineFxTracks.inl.)
         if(clip.fxChance != 1.0f) clipJson["fxChance"] = clip.fxChance;
         if(!clip.fxWeights.empty()) {
@@ -1463,6 +1467,7 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 if(track.isWaveTrack) clip.repeatContent = clipJson.value("waveLoop", false);
                 clip.muted = clipJson.value("muted", false);
                 clip.chance = ofClamp(clipJson.value("chance", 1.0f), 0.0f, 1.0f);
+                clip.chanceLink = clipJson.value("chanceLink", std::string());
                 clip.fxChance = ofClamp(clipJson.value("fxChance", 1.0f), 0.0f, 1.0f);
                 clip.fxWeights.clear();
                 if(clipJson.contains("fxWeights") && clipJson["fxWeights"].is_object())
@@ -2053,6 +2058,8 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             value.end = valueJson.value("end", value.block);
                             value.ramp = valueJson.value("ramp", false);
                             value.rest = valueJson.value("rest", 0.0f);
+                            if(valueJson.contains("choices") && valueJson["choices"].is_array())
+                                for(const auto& choice : valueJson["choices"]) if(choice.is_number()) value.choices.push_back(choice.get<float>());
                             effect.values.push_back(std::move(value));
                         }
                     if(std::none_of(track.fxEffects.begin(), track.fxEffects.end(), [&](const auto& e) { return e.id == effect.id; }))

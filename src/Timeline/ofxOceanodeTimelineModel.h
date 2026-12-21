@@ -1033,6 +1033,11 @@ struct ofxOceanodeTimelineClip {
     // the clip starts: each play/seek and each loop pass. The result is not
     // stored here: see ofxOceanodeTimelineClipChanceSilenced().
     float chance = 1.0f;
+    // The clip whose roll this one shares (its id; empty: its own): linked,
+    // the two play or rest together on every pass (a gap that only cuts when
+    // the hit it frames plays). Its chance follows that clip's
+    // (setClipChanceLink); edited by hand, the link goes.
+    std::string chanceLink;
     // FX Track clips (ofxOceanodeTimelineFxTracks.inl): each block of the
     // clip's Toggle lane plays one of its track's effects, or none. fxChance:
     // the chance a block plays one at all; then one is drawn by its weight
@@ -1442,6 +1447,9 @@ struct ofxOceanodeTimelineFxValue {
     float end = 1.0f;
     bool ramp = false;
     float rest = 0.0f;
+    // Not empty: each block draws one of these instead (evenly), say a
+    // repeater's length; `block` and the ramp are then not used.
+    std::vector<float> choices;
 };
 // One effect of an FX track: its node, fed by the track's return node and
 // playing into a mixer strip of its own (found from the patch), and the

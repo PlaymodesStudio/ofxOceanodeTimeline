@@ -289,6 +289,32 @@ inline void drawWindow(ofxOceanodeTimelineManager& timeline, ofxOceanodeTimeline
             ImGui::SameLine();
             valueEditor("##rest", value.rest, range, 70.0f);
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("Outside its blocks, while playing. (Stopped, the node keeps what it has: set it there and hear it.)");
+            // Or one of a list, drawn per block ("4, 2.667, 2": a repeater's lengths).
+            {
+                static std::map<std::string, std::string> drafts;   // (the field while typed in)
+                const std::string key = fxId + "/" + effect.id + "/" + std::to_string(j);
+                std::string text;
+                for(size_t c = 0; c < value.choices.size(); ++c) {
+                    char number[32];
+                    std::snprintf(number, sizeof(number), "%s%g", c ? ", " : "", value.choices[c]);
+                    text += number;
+                }
+                auto draft = drafts.find(key);
+                char buffer[256];
+                std::snprintf(buffer, sizeof(buffer), "%s", draft != drafts.end() ? draft->second.c_str() : text.c_str());
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(130.0f);
+                if(ImGui::InputTextWithHint("##choices", "or draw from...", buffer, sizeof(buffer))) drafts[key] = buffer;
+                if(ImGui::IsItemDeactivatedAfterEdit()) {
+                    value.choices.clear();
+                    for(const auto& token : ofSplitString(buffer, ",", true, true))
+                        if(!token.empty()) value.choices.push_back(ofToFloat(token));
+                    drafts.erase(key);
+                }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("A list (comma separated): each block draws one of them, evenly, instead of the\n"
+                                      "block value. BeatRepeat Pro's Repeat: 4 a beat, 2.667 a dotted beat, 2 half a bar...");
+            }
             ImGui::SameLine();
             if(ImGui::SmallButton("Now") && parameter != nullptr) value.block = value.end = currentValue(*parameter);
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its block value from what the node has now (stop, set it on the node, then Now).");

@@ -654,7 +654,8 @@ static bool chanceSilenced(float probability, const std::string& id,
 
 bool ofxOceanodeTimelineClipChanceSilenced(const ofxOceanodeTimelineClip& clip,
                                            const ofxOceanodeTimelinePlayContext& context) {
-    return chanceSilenced(clip.chance, clip.id, context);
+    // (A linked clip rolls as the clip it follows: the same draw.)
+    return chanceSilenced(clip.chance, clip.chanceLink.empty() ? clip.id : clip.chanceLink, context);
 }
 
 bool ofxOceanodeTimelineLaneChanceSilenced(const ofxOceanodeTimelineLane& lane,
@@ -2936,7 +2937,8 @@ uint64_t ofxOceanodeTimelineManager::sequenceSignature(const ofxOceanodeTimeline
                 hash.add(effect.id); hash.add(effect.node); hash.add(effect.values.size());
                 for(const auto& value : effect.values) {
                     hash.add(value.node); hash.add(value.parameter); hash.add(value.block); hash.add(value.end);
-                    hash.add(value.ramp); hash.add(value.rest);
+                    hash.add(value.ramp); hash.add(value.rest); hash.add(value.choices.size());
+                    for(float choice : value.choices) hash.add(choice);
                 }
             }
             for(const auto& clip : track.clips) {
@@ -2976,7 +2978,7 @@ uint64_t ofxOceanodeTimelineManager::sequenceSignature(const ofxOceanodeTimeline
             hash.add(clip.reversed); hash.add(clip.macroSnapshot);
             hash.add(clip.morphSource); hash.add(clip.morphIn.morph); hash.add(clip.morphIn.biPow);
             hash.add(clip.morphIn.logBlend); hash.add(clip.morphIn.inPlace); hash.add(clip.morphIn.stamp);
-            hash.add(clip.muted); hash.add(clip.chance); hash.add(clip.isStateCapture);
+            hash.add(clip.muted); hash.add(clip.chance); hash.add(clip.chanceLink); hash.add(clip.isStateCapture);
             hash.add(clip.waveFilePath); hash.add(clip.waveGain); hash.add(clip.waveNormalizeGain); hash.add(clip.wavePlaybackRate); hash.add(clip.waveSourceStartBeat);
             hash.add(clip.waveFileDurationBeats); hash.add(clip.waveReverse);
             hash.add(clip.waveFadeInBeats); hash.add(clip.waveFadeOutBeats); hash.add(clip.waveCrossfadeCurve); hash.add(clip.waveTimestretch);

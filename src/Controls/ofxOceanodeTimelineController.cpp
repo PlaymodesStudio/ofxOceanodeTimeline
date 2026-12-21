@@ -7079,6 +7079,27 @@ void ofxOceanodeTimelineController::draw() {
             }
             if(ImGui::MenuItem("Mute clip", nullptr, clip.muted))
                 timeline.setClipMuted(scope(timeline), track.id, clip.id, !clip.muted);
+            // Its chance tied to another clip's: the same roll, the same chance.
+            if(!track.isMorphTrack && ImGui::BeginMenu("Chance follows")) {
+                if(ImGui::MenuItem("Its own roll", nullptr, clip.chanceLink.empty()))
+                    timeline.setClipChanceLink(scope(timeline), track.id, clip.id, std::string());
+                ImGui::Separator();
+                const std::string clipId = clip.id, trackId = track.id;
+                std::vector<std::pair<std::string, std::string>> leaders;   // id, label
+                for(const auto& other : scope(timeline).tracks)
+                    for(const auto& candidate : other.clips)
+                        if(candidate.id != clipId && candidate.chanceLink.empty())
+                            leaders.emplace_back(candidate.id, other.name + " / " + candidate.name + "  (" +
+                                                 std::to_string(static_cast<int>(std::round(candidate.chance * 100.0f))) + "%)");
+                for(const auto& [id, label] : leaders)
+                    if(ImGui::MenuItem((label + "##chanceLink" + id).c_str(), nullptr, clip.chanceLink == id))
+                        timeline.setClipChanceLink(scope(timeline), trackId, clipId, id);
+                ImGui::EndMenu();
+            } else if(!track.isMorphTrack && ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Share another clip's roll: this one plays exactly when that one does, with its\n"
+                                  "chance (a gap that only cuts when the hit it frames plays). Setting this clip's\n"
+                                  "own chance unlinks it.");
+            }
             // (Nor a Macro Morphing Track's: a source's graph only runs forwards.)
             if(!track.isWaveTrack && !track.isMorphTrack) { // Wave clips have their own Reverse
                 if(ImGui::MenuItem("Reverse", nullptr, track.isMacroTrack() && clip.reversed))

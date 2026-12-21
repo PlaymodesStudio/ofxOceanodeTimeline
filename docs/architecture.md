@@ -248,6 +248,14 @@ Targets view; its clips are edited in the clip editor like any Toggle lane.
 Mute Tracks in macro timelines placed by clips are not resolved (only a
 timeline's own engine copy binds them). `tests/mute_track_regression.py`.
 
+## Linked clip chance
+
+`ofxOceanodeTimelineClip::chanceLink` (clip menu > Chance follows): a clip that follows
+another rolls with that clip's id instead of its own, so on every start both play or both
+rest (a Mute gap that only cuts when the hit it frames plays). `setClipChanceLink` gives it
+the leader's chance and `setClipChance` on the leader passes it on; set by hand, the
+follower unlinks. No chains. Saved when set. Test: tests/clip_chance_link_regression.py.
+
 ## FX Track
 
 `ofxOceanodeTimelineTrack::isFxTrack` (`ofxOceanodeTimelineFxTracks.inl`, UI in
@@ -276,6 +284,8 @@ it targets, each block drawing which effect it plays. Nothing is patched by hand
   when `ramp`) and that rest elsewhere (`rest`): a repeater's Go, a filter sweep.
   Ramps step every 1/64 beat, each step a change beat (`fxRampBeats`), so they are
   scheduled too.
+  A value with `choices` draws one of them per block instead (evenly, from the block's
+  key: a repeater's length), held for the whole block.
 - **Played copy** (`bindFxTracks`, from `syncPlayer`, like `bindMuteTracks`): the
   copy of the track binds the strips' gates (latency: its own minus the glide); a
   second track (`~fxv:<id>`, `fxRole` 2) binds the values on the grid. Both are
