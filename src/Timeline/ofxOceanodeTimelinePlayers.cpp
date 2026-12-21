@@ -1565,6 +1565,11 @@ void ofxOceanodeTimelineManager::releaseWaveClips(const ofxOceanodeTimelineSeque
             if(kept == nullptr || !kept->isWaveTrack || next->findClip(track.id, clip.id) == nullptr)
                 waveAudioProvider->releaseWaveClip(waveKeyPrefix + track.id, clip.id);
     }
+    if(next == nullptr) {
+        for(const auto& voice : placedWaveVoices) waveAudioProvider->releaseWaveClip(voice.first, voice.second);
+        placedWaveVoices.clear();
+        placedWaveWindows.clear();
+    }
 }
 
 // ---- Restoring a stretched timeline clip ----

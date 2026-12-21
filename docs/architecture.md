@@ -346,7 +346,23 @@ with its bindings' modes. Mute, solo and latency are read within each
 track's own sequence (`sequenceOf`); the macro tracks' latencies add up
 around a copy, and a copy's offset wins on a path the host also drives.
 Wave tracks play on any timeline: each engine keys its voices apart
-(`waveKeyPrefix`, the timeline's time source id).
+(`waveKeyPrefix`, the timeline's time source id). A placed timeline's Wave
+clips play too: after its own timeline, the Wave pass reports every Wave
+clip of every timeline the engine places (`playedMacros`), under the placed
+timeline's own track key (its time source id, `|`, the track id: the key the
+node playing that track selects it by) and a clip id of the engine's (the
+clip id, `@`, the engine's prefix), apart from the voices that timeline plays
+with alone or placed by another one. They are reported every frame, as a
+track's own clips are: active through the time map of the placement playing
+at the playhead (the first found when several play one timeline at once),
+inactive otherwise, so the backend has the voice and its file before the
+playhead enters a placing clip and stops it as it stops any clip. A new
+repeat of the placing clip forces the backend's position sync
+(`placedWaveWindows`); a voice no longer reported (its clip, track or placed
+timeline is gone) is released (`placedWaveVoices`). Clip chance rolls with
+the placement's context. Not played: the mirrored copies of reversed placing
+clips (they leave Wave clips as written) and a Macro Morphing Track's
+sources. `tests/placed_wave_regression.py`.
 
 Inside played macro timelines, gate, toggle and step bindings write their
 rest value wherever no clip of theirs plays (`restWhenInactiveCache`, part

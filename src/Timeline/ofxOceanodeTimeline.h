@@ -2133,6 +2133,12 @@ private:
     // An engine's Wave voices are keyed apart from the main timeline's
     // (and other engines') by this prefix on the track id.
     std::string waveKeyPrefix;
+    // The Wave voices of placed timelines reported last frame, as (track
+    // key, voice clip id): one not reported again (its clip, track or placed
+    // timeline is gone) is released. And where each placed timeline's
+    // placement window started last frame (a change restarts its voices).
+    std::set<std::pair<std::string, std::string>> placedWaveVoices;
+    std::map<const ofxOceanodeTimelineSequence*, double> placedWaveWindows;
     // Releases the Wave voices of the clips in `previous` that `next` no
     // longer has (all of them when next is null).
     void releaseWaveClips(const ofxOceanodeTimelineSequence& previous, const ofxOceanodeTimelineSequence* next);

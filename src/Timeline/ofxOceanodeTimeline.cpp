@@ -7175,16 +7175,21 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
     // Wave tracks never touch the automation binding map. They are reported
     // through the optional audio backend as clip sources instead.
     if(waveAudioProvider != nullptr) {
-        for(const auto& placement : playedSequences(playContext, transport.beatPosition, transport.beatPosition)) {
-            // Voices are keyed by track and clip id: copies of a sequence would
-            // share them, so only the main timeline plays Wave clips for now.
-            if(placement.instanceKey != 0) continue;
-            const double beat = placement.map.toSequence(transport.beatPosition);
-            for(const auto& track : placement.sequence->tracks) {
+        // Every Wave clip of `sequence`, as (trackKeyPrefix + track id, clip
+        // id + voiceSuffix), read through `map`; `playing` false reports
+        // them all inactive (a placed timeline no clip plays right now).
+        const auto reportWaveClips = [&](const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTimeMap& map,
+                                         const ofxOceanodeTimelinePlayContext& context, const std::string& trackKeyPrefix,
+                                         const std::string& voiceSuffix, bool playing, bool restarted,
+                                         std::set<std::pair<std::string, std::string>>* reported) {
+            const double beat = map.toSequence(transport.beatPosition);
+            for(const auto& track : sequence.tracks) {
                 if(!track.isWaveTrack) continue;
-                const std::string waveKey = waveKeyPrefix + track.id;
-                const bool trackAudible = isTrackAudible(track);
+                const std::string waveKey = trackKeyPrefix + track.id;
+                const bool trackAudible = playing && isTrackAudible(track);
                 for(const auto& clip : track.clips) {
+                    const std::string voiceClipId = clip.id + voiceSuffix;
+                    if(reported != nullptr) reported->insert({waveKey, voiceClipId});
                     // A Wave clip that does not repeat maps its complete slice
                     // linearly over the visible clip, whatever the cached
                     // contentStretch says; a looping one plays the slice again
@@ -7199,9 +7204,9 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
                     // Source beats the whole clip plays (every repeat counted).
                     const double playedDuration = looping ? visibleDuration * sourcePerBeat : sourceDuration;
                     // Read faster where the sequence plays faster (its map's ratio).
-                    const double sourcePerTimelineBeat = sourcePerBeat / placement.map.ratio;
+                    const double sourcePerTimelineBeat = sourcePerBeat / map.ratio;
                     const double localBeat = beat - clip.startBeat;
-                    const bool active = trackAudible && !clip.muted && !isClipChanceSilenced(clip) && localBeat >= -kEpsilon && localBeat < visibleDuration - kEpsilon;
+                    const bool active = playing && trackAudible && !clip.muted && !ofxOceanodeTimelineClipChanceSilenced(clip, context) && localBeat >= -kEpsilon && localBeat < visibleDuration - kEpsilon;
                     const double waveSourceBeat = active
                         ? ofClamp(localBeat * sourcePerBeat, 0.0, playedDuration) : 0.0;
                     const float volume = ofClamp(evaluateWaveClipVolume(track, clip, beat), 0.0f, 4.0f);
@@ -7210,13 +7215,13 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
                     const float clipPlaybackRate = ofClamp(
                         static_cast<float>(clip.wavePlaybackRate * sourcePerTimelineBeat),
                         0.01f, 16.0f);
-                    waveAudioProvider->setWaveClipTimestretch(waveKey, clip.id, clip.waveTimestretch);
-                    waveAudioProvider->setWaveClipRepeat(waveKey, clip.id, looping ? playedDuration : 0.0,
+                    waveAudioProvider->setWaveClipTimestretch(waveKey, voiceClipId, clip.waveTimestretch);
+                    waveAudioProvider->setWaveClipRepeat(waveKey, voiceClipId, looping ? playedDuration : 0.0,
                                                          looping ? ofxOceanodeTimelineClipTime::contentOffset(clip) : 0.0);
-                    waveAudioProvider->setWaveClipFilter(waveKey, clip.id, std::max(0, std::min(3, track.waveFilterType)),
+                    waveAudioProvider->setWaveClipFilter(waveKey, voiceClipId, std::max(0, std::min(3, track.waveFilterType)),
                         ofxOceanodeTimelineWaveFilter::cutoffHz(ofxOceanodeTimelineWaveFilter::cutoffAt(track, beat)),
                         ofxOceanodeTimelineWaveFilter::resonanceAt(track, beat));
-                    waveAudioProvider->updateWaveClip(waveKey, clip.id, clip.waveFilePath, clip.waveGain * clip.waveNormalizeGain,
+                    waveAudioProvider->updateWaveClip(waveKey, voiceClipId, clip.waveFilePath, clip.waveGain * clip.waveNormalizeGain,
                                                       volume, clip.waveNumChannels, waveSourceBeat,
                                                       clip.contentDurationBeats,
                                                       clip.waveSourceStartBeat,
@@ -7226,10 +7231,53 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
                                                                    : clip.waveFileDurationMs * transport.bpm / 60000.0),
                                                       clipPlaybackRate, clip.waveReverse, transport.bpm,
                                                       transport.isPlaying, active,
-                                                      loopWrappedThisFrame);
+                                                      loopWrappedThisFrame || restarted);
                 }
             }
+        };
+        const auto placements = playedSequences(playContext, transport.beatPosition, transport.beatPosition);
+        // The played timeline itself.
+        reportWaveClips(playedSequence, {}, playContext, waveKeyPrefix, std::string(), true, false, nullptr);
+        // The timelines it places. Each is reported under its own timeline's
+        // track key (the key the node playing that track selects it by) and
+        // with a clip id of this engine's, apart from the voices that
+        // timeline plays with alone, or placed by another one. Every frame,
+        // like a track's own clips: inactive while no clip plays the
+        // timeline, so the backend has the voice (and its file) before the
+        // playhead enters a placing clip and stops it as it stops any clip.
+        // Where several placements play one timeline at once the first one
+        // found sounds, as the value walk takes them. Not reported: the
+        // mirrored copies of reversed clips (they leave Wave clips as
+        // written) and a Macro Morphing Track's sources.
+        std::set<std::pair<std::string, std::string>> reportedNow;
+        std::map<const ofxOceanodeTimelineSequence*, double> windowsNow;
+        for(const auto& played : playedMacros) {
+            if(played.reversed || !played.morphSource.empty() || played.sequence == nullptr) continue;
+            const auto& sequence = *played.sequence;
+            if(std::none_of(sequence.tracks.begin(), sequence.tracks.end(),
+                            [](const auto& track) { return track.isWaveTrack; })) continue;
+            const PlayedSequence* placement = nullptr;
+            for(const auto& candidate : placements)
+                if(candidate.sequence == &sequence && candidate.instanceKey != 0) { placement = &candidate; break; }
+            const std::string trackKeyPrefix =
+                timeSourceId({played.canvas, sequence.timelineId.empty() ? played.timeline : sequence.timelineId}) + "|";
+            // A new repeat of the placing clip (or another placing clip)
+            // starts the timeline again: the voice takes its position at once.
+            bool restarted = false;
+            if(placement != nullptr) {
+                const auto before = placedWaveWindows.find(&sequence);
+                restarted = before != placedWaveWindows.end() && std::abs(before->second - placement->windowFrom) > kEpsilon;
+                windowsNow[&sequence] = placement->windowFrom;
+            }
+            reportWaveClips(sequence, placement != nullptr ? placement->map : ofxOceanodeTimelineTimeMap{},
+                            placement != nullptr ? placement->contextFrom(playContext) : playContext,
+                            trackKeyPrefix, "@" + waveKeyPrefix, placement != nullptr, restarted, &reportedNow);
         }
+        // A voice no longer reported: its clip, track or placed timeline is gone.
+        for(const auto& voice : placedWaveVoices)
+            if(reportedNow.count(voice) == 0) waveAudioProvider->releaseWaveClip(voice.first, voice.second);
+        placedWaveVoices.swap(reportedNow);
+        placedWaveWindows.swap(windowsNow);
     }
 }
 

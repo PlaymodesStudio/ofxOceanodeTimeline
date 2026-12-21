@@ -514,7 +514,8 @@ What was built, and where it differs from the plan above.
   root transport now owns a clock that always runs (internal, frame-step, or
   while an external clock plays).
 - **Wave tracks (decision 5).** Free timelines play theirs (engines feed the
-  same provider under their own keys); placed copies still do not.
+  same provider under their own keys); placed copies do since 2026-12-21
+  (see architecture.md, "Wave tracks play on any timeline").
 - **Immediate root actions.** The root transport's own Play/Stop/Seek stay
   immediate (as before); only free timelines launch at timestamped instants.
   A pending start inside the scheduling window is scheduled from its instant,

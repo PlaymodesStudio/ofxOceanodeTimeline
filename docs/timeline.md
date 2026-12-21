@@ -1021,8 +1021,11 @@ These settings are saved with each timeline (in the preset, or in the macro's
 `sequence.json`, so a macro's timelines travel with the macro into the
 library and back), its clock source included. A macro's timeline playing free
 is also what the macro's canvas plays to: nodes inside it whose Time Source
-is Auto follow it. Its Wave tracks play too (a dependent timeline's only
-while it previews).
+is Auto follow it. Its Wave tracks play too. A dependent timeline's Wave
+clips play where the clips placing it play it, through their repeats and
+stretch, and while it previews. Where two clips play the same timeline at
+once, its Wave clips follow one of them. A reversed placing clip plays none
+of them, nor does a Macro Morphing Track.
 
 **Placing a timeline as clips.** **+ Track** on the toolbar, then **Timeline
 track**, adds a track to the timeline shown whose clips play another
