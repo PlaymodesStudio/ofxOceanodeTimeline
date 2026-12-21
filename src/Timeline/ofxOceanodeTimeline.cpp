@@ -3205,6 +3205,9 @@ bool ofxOceanodeTimelineManager::computeClipSplit(const ofxOceanodeTimelineClip&
     // Cut content as it plays: a rotated clip is laid out from its offset first.
     ofxOceanodeTimelineClip original = placed;
     bakeContentOffset(original);
+    // The content as written: a notes node's Step Offset (drawn, not saved)
+    // turns both parts again once they play.
+    original.playOffsetBeats = 0.0;
     const double minimum = 1.0 / 96.0;
     const double clipEnd = original.startBeat + original.durationBeats;
     if(timelineBeat <= original.startBeat + minimum || timelineBeat >= clipEnd - minimum) return false;
@@ -6682,6 +6685,7 @@ void ofxOceanodeTimelineManager::update() {
     // The primary's engines applied their values in their pass above; the
     // host applies them again (applyAutomation) once the nodes ran.
     if(isEngine()) applyAutomation();
+    else refreshPlayOffsets(); // the editors draw notes where they sound
     endParameterCache();
     closeSourceSignatures();
 }

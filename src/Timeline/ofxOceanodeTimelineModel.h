@@ -1006,6 +1006,11 @@ struct ofxOceanodeTimelineClip {
     // clips keep their file position in waveSourceStartBeat, and use this
     // only while they repeat: where in the slice the first pass starts.
     double contentOffsetBeats = 0.0;
+    // Added to it while playing, never saved nor edited: the notes node's
+    // Step Offset (ofxOceanodeTimelineInstrument::playOffsetBeats), set each
+    // frame (refreshPlayOffsets). Its sign follows contentOffsetBeats: a
+    // positive play offset delays the notes, so it is subtracted there.
+    mutable double playOffsetBeats = 0.0;
     // What a Trim of the clip's start hides (resizeClipStart): the content
     // that was before the clip's start, as a clip of its own -- its lanes
     // (by id) hold what was cut from this clip's, over [0, its
@@ -1231,6 +1236,10 @@ namespace ofxOceanodeTimelineClipTime {
                        double timelineBeat);
     // contentOffsetBeats kept inside [0, source duration).
     double contentOffset(const ofxOceanodeTimelineClip& clip);
+    // What plays: contentOffset with the clip's play offset (the notes node's
+    // Step Offset), inside [0, source duration). The source <-> timeline
+    // mappings use it; edits keep using contentOffset.
+    double playedOffset(const ofxOceanodeTimelineClip& clip);
     // Whether the clip shows repeats of its content: it is set to repeat and
     // plays more than one pass of it, or plays it turned (from an offset).
     // These are what the Edge tool's Trim keeps. (New clips are set to

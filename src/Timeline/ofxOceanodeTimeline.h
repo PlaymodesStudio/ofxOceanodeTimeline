@@ -2244,6 +2244,10 @@ private:
     // linear id lookups for every lane/change beat.
     void rebuildEvaluationIndexes();
     void invalidateEvaluationIndexes();
+    // Each piano track's clips take its notes node's play offset (a Timeline
+    // Piano Roll's Step Offset): read every frame, before the evaluation; a
+    // change rebuilds the indexes and corrects the schedule.
+    void refreshPlayOffsets();
     void refreshPlaybackEnablement();
     // Beats in (fromBeat, toBeat] at which any discrete lane can change value:
     // clip edges, repeat cycles, step grid cells, step/region/note boundaries.

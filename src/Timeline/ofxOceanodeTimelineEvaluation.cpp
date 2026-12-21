@@ -50,7 +50,7 @@ bool clipSourceBeat(const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimeli
 double curveEndSourceBeat(const ofxOceanodeTimelineClip& clip, double endBeat) {
     using namespace ofxOceanodeTimelineClipTime;
     const double content = sourceDuration(clip);
-    const double source = (endBeat - clip.startBeat) / effectiveStretch(clip) + contentOffset(clip);
+    const double source = (endBeat - clip.startBeat) / effectiveStretch(clip) + playedOffset(clip);
     double phase = std::fmod(source, content);
     if(source > 0.0 && (phase < kEpsilon || content - phase < kEpsilon)) phase = content;
     return phase;
@@ -1401,6 +1401,54 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
     rebuildParameterTrackColorCache();
 }
 
+void ofxOceanodeTimelineManager::refreshPlayOffsets() {
+    bool changed = false;
+    // An engine: the copies it plays. The primary plays nothing, but the
+    // editors draw its root canvas's timelines (with paths from the root):
+    // their clips take the offset too, so notes and handles show where they
+    // sound. (A macro's timeline may be shared by several copies of it, each
+    // with its own Step Offset: it is drawn as written.)
+    std::vector<ofxOceanodeTimelineSequence*> sequences;
+    if(isEngine()) sequences = evaluatedSequences();
+    else for(auto& timeline : rootTimelines.timelines) sequences.push_back(timeline.get());
+    for(auto* sequence : sequences) {
+        if(sequence == nullptr) continue;
+        for(auto& track : sequence->tracks) {
+            // The notes node: what the first piano lane's gate (or pitch) plays.
+            double offset = 0.0;
+            bool found = false;
+            for(const auto& clip : track.clips) {
+                for(const auto& lane : clip.lanes) {
+                    if(lane.type != ofxOceanodeTimelineLaneType::PianoRoll) continue;
+                    for(const auto* id : {&lane.pianoGateBindingId, &lane.pianoPitchBindingId}) {
+                        if(id->empty()) continue;
+                        const auto* binding = bindingInTrack(track, *id);
+                        auto* parameter = binding == nullptr ? nullptr : findParameterCached(binding->parameterPath);
+                        auto* model = parameter == nullptr ? nullptr : parameter->getNodeModel();
+                        ofxOceanodeTimelineInstrument instrument;
+                        if(model != nullptr && model->getTimelineInstrument(instrument) && std::isfinite(instrument.playOffsetBeats))
+                            offset = instrument.playOffsetBeats;
+                        found = true;
+                        break;
+                    }
+                    if(found) break;
+                }
+                if(found) break;
+            }
+            for(const auto& clip : track.clips)
+                if(clip.playOffsetBeats != offset) {
+                    clip.playOffsetBeats = offset;
+                    changed = true;
+                }
+        }
+    }
+    // (The primary's are only drawn: nothing of its own to correct.)
+    if(changed && isEngine()) {
+        invalidateEvaluationIndexes();
+        invalidateSchedule();
+    }
+}
+
 void ofxOceanodeTimelineManager::pianoLaneVoicesAndKit(const ofxOceanodeTimelineTrack& track,
                                                        const ofxOceanodeTimelineLane& lane,
                                                        int& voices, bool& kit, int* instrumentVoices,
@@ -1452,7 +1500,7 @@ std::vector<double> ofxOceanodeTimelineManager::pianoSlotsHeldAtStart(const ofxO
     // A repeating clip's voicing serves every repeat, and a rotated one does
     // not start at its first source beat: those keep their own allocation.
     if(lane.pianoGateBindingId.empty() || clip.repeatContent ||
-       ofxOceanodeTimelineClipTime::contentOffset(clip) > 0.0) return held;
+       ofxOceanodeTimelineClipTime::playedOffset(clip) > 0.0) return held;
     const auto trackIt = trackEvaluationIndexes.find(&track);
     if(trackIt == trackEvaluationIndexes.end()) return held;
     const auto& index = trackIt->second;
@@ -3134,7 +3182,7 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
                     // Those are play positions in the repeat. With a content offset the
                     // content plays rotated and wraps at its end: walk it in one range,
                     // or two either side of the wrap.
-                    const double contentOffset = ofxOceanodeTimelineClipTime::contentOffset(clip);
+                    const double contentOffset = ofxOceanodeTimelineClipTime::playedOffset(clip);
                     std::pair<double, double> contentRanges[2] = {{sourceFrom, sourceTo}, {0.0, -1.0}};
                     if(contentOffset > 0.0) {
                         double from = sourceFrom + contentOffset, to = sourceTo + contentOffset;
