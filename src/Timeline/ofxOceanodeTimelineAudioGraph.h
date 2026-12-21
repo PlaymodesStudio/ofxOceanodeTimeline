@@ -22,6 +22,7 @@
 #include "ofJson.h"
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 class ofxOceanodeContainer;
@@ -192,6 +193,40 @@ public:
     // on the grid. nullptr: this mixer has none.
     virtual ofxOceanodeAbstractParameter* stripMuteGate(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/) { return nullptr; }
     virtual bool setStripMuteGlide(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, float /*milliseconds*/) { return false; }
+    // FX tracks (ofxOceanodeTimelineFxTracks.inl). An FX track's sound path:
+    // the strips it targets write into the mixer's FX output `slot` instead
+    // of the master; that output feeds a return node (a one-block bridge, so
+    // the effects can play back into the same mixer) whose audio goes to a
+    // dry strip and to each effect, each effect into a strip of its own. The
+    // track crossfades between those strips with their mute gates.
+    // The return, made beside `mixer` (its FX output made if need be,
+    // `channels` wide), playing into a new strip named and coloured: the dry
+    // one. During the root update, in one canvas edit. nullptr with `error`.
+    virtual ofxOceanodeNodeModel* createFxReturn(ofxOceanodeNodeModel& /*mixer*/, int /*slot*/, const std::string& /*name*/,
+                                                 const ofColor& /*color*/, int /*channels*/, std::string& error) {
+        error = "This audio addon has no FX returns.";
+        return nullptr;
+    }
+    // A new effect node of `model` fed by `fxReturn`, playing into a new
+    // strip (an effect's: it rests closed until the track opens it).
+    virtual ofxOceanodeNodeModel* addFxEffect(ofxOceanodeNodeModel& /*fxReturn*/, const std::string& /*model*/,
+                                              const std::string& /*name*/, const ofColor& /*color*/, std::string& error) {
+        error = "This audio addon has no FX returns.";
+        return nullptr;
+    }
+    // An effect's nodes (`first` and the ones after it up to its strip)
+    // deleted; its strip stays, unpatched, as an ordinary strip.
+    virtual bool removeFxEffect(ofxOceanodeNodeModel& /*first*/, std::string& error) {
+        error = "This audio addon has no FX returns.";
+        return false;
+    }
+    // The strips (kind 0 a track, 1 a bus) that play into FX output `slot`
+    // now: exactly these. Not saved: the timeline sets them again.
+    virtual bool setFxRoutes(ofxOceanodeNodeModel& /*mixer*/, int /*slot*/, const std::vector<std::pair<int, int>>& /*strips*/) {
+        return false;
+    }
+    // A strip's part in an FX track: 0 none, 1 dry, 2 an effect's.
+    virtual bool setFxStripRole(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, int /*role*/) { return false; }
     virtual bool setMixerStripLook(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, const std::string& /*name*/,
                                    const ofColor& /*color*/) { return false; }
     // Its level, as channelLevel (negative: none).

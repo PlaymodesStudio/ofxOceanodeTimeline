@@ -1216,6 +1216,15 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
         // silent because the track that silenced it went quiet).
         if(track.isMuteTrack)
             for(const auto& binding : track.bindings) zeroWhenInactiveBindingsCache.emplace(&binding);
+        // An FX Track's copy, muted or soloed out: its dry strip open, its
+        // effects' strips closed, its values at rest.
+        if(track.fxRole != 0)
+            for(const auto& binding : track.bindings) {
+                const auto suffix = binding.id.substr(binding.id.rfind('#') + 1);
+                if(suffix == "dry") zeroWhenInactiveBindingsCache.emplace(&binding);
+                else if(suffix.rfind("fx:", 0) == 0) restWhenInactiveCache.emplace(&binding, "1");
+                else restWhenInactiveCache.emplace(&binding, binding.defaultValue);
+            }
         if(!isTrackAudible(track)) continue;
         const auto trackIt = trackEvaluationIndexes.find(&track);
         if(trackIt == trackEvaluationIndexes.end()) continue;
@@ -1956,6 +1965,17 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
         for(const auto& track : placement.sequence->tracks) {
             if(!isTrackAudible(track)) continue;
             contributionTrack = &track;
+            if(track.fxRole != 0) {
+                // An FX Track's played copy (ofxOceanodeTimelineFxTracks.inl):
+                // its gates and values from the block drawn at this beat, not
+                // from its lanes (they only give the scheduler its edges).
+                static const ofxOceanodeTimelineClip fxClip;
+                contributionClip = &fxClip;
+                contributionLanes.clear();
+                for(auto& [binding, value] : fxTrackValues(track, copyContext, beat, isPlaying))
+                    if(wantsBinding(binding)) contribute(binding, std::move(value));
+                continue;
+            }
             for(const auto& clip : track.clips) {
                 contributionClip = &clip;
                 contributionLanes.clear();
@@ -2906,6 +2926,24 @@ uint64_t ofxOceanodeTimelineManager::sequenceSignature(const ofxOceanodeTimeline
         // (A Mute Track's rule: what its played copy binds.)
         hash.add(track.isMuteTrack); hash.add(track.muteAll); hash.add(track.muteGlideMs); hash.add(track.muteTracks.size());
         for(const auto& id : track.muteTracks) hash.add(id);
+        // (An FX Track's rule, return and effects: what its played copy binds and plays.)
+        hash.add(track.isFxTrack);
+        if(track.isFxTrack) {
+            hash.add(track.fxAll); hash.add(track.fxGlideMs); hash.add(track.fxSeed); hash.add(track.fxSlot);
+            hash.add(track.fxCanvas); hash.add(track.fxReturn); hash.add(track.fxTracks.size());
+            for(const auto& id : track.fxTracks) hash.add(id);
+            for(const auto& effect : track.fxEffects) {
+                hash.add(effect.id); hash.add(effect.node); hash.add(effect.values.size());
+                for(const auto& value : effect.values) {
+                    hash.add(value.node); hash.add(value.parameter); hash.add(value.block); hash.add(value.end);
+                    hash.add(value.ramp); hash.add(value.rest);
+                }
+            }
+            for(const auto& clip : track.clips) {
+                hash.add(clip.fxChance); hash.add(clip.fxWeights.size());
+                for(const auto& [id, weight] : clip.fxWeights) { hash.add(id); hash.add(weight); }
+            }
+        }
         hash.add(track.waveVolume); hash.add(track.waveVolumeAutomationEnabled); hash.add(track.waveVolumeInterpolation);
         hash.add(track.waveFilterType); hash.add(track.waveFilterCutoff); hash.add(track.waveFilterResonance);
         hash.add(track.waveFilterCutoffAutomation); hash.add(track.waveFilterResonanceAutomation);
@@ -3042,6 +3080,13 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
         };
         for(const auto& track : placement.sequence->tracks) {
             if(track.isWaveTrack || !isTrackAudible(track)) continue; // audio, not automation
+            // An FX Track's ramps step on a grid of their own (ofxOceanodeTimelineFxTracks.inl).
+            if(track.fxRole == 2 && std::any_of(track.bindings.begin(), track.bindings.end(), [&](const auto& binding) {
+                   return wantedPaths.count(binding.parameterPath) > 0; })) {
+                std::vector<double> ramp;
+                fxRampBeats(track, copyContext, windowFrom, windowTo, ramp);
+                for(const double beat : ramp) addSequenceBeat(beat);
+            }
             for(const auto& clip : track.clips) {
                 if(clip.muted) continue;
                 if(std::none_of(clip.lanes.begin(), clip.lanes.end(),

@@ -1033,6 +1033,13 @@ struct ofxOceanodeTimelineClip {
     // the clip starts: each play/seek and each loop pass. The result is not
     // stored here: see ofxOceanodeTimelineClipChanceSilenced().
     float chance = 1.0f;
+    // FX Track clips (ofxOceanodeTimelineFxTracks.inl): each block of the
+    // clip's Toggle lane plays one of its track's effects, or none. fxChance:
+    // the chance a block plays one at all; then one is drawn by its weight
+    // in fxWeights (effect id -> weight; an effect not listed weighs 1, 0
+    // leaves it out). Rolled per block, repeat and loop pass.
+    float fxChance = 1.0f;
+    std::map<std::string, float> fxWeights;
     // Created by "Capture state as curve points". A track keeps at most one
     // such clip and grows it as captures are made at new playhead positions.
     // This is persisted so the workflow continues after loading a preset.
@@ -1424,6 +1431,30 @@ struct ofxOceanodeTimelineTrackMarker {
     ofColor color = ofColor(210, 80, 80, 255); // every new marker's, until changed
 };
 
+// FX Track (ofxOceanodeTimelineFxTracks.inl): a parameter of one of an
+// effect's nodes the track sets while a block plays that effect (`block`,
+// ramping to `end` over the block when `ramp`) and everywhere else (`rest`):
+// a repeater's Go, a filter sweep. Values in the parameter's own units.
+struct ofxOceanodeTimelineFxValue {
+    std::string node;        // the node's escaped name, in its track's fxCanvas
+    std::string parameter;   // the parameter's escaped name
+    float block = 1.0f;
+    float end = 1.0f;
+    bool ramp = false;
+    float rest = 0.0f;
+};
+// One effect of an FX track: its node, fed by the track's return node and
+// playing into a mixer strip of its own (found from the patch), and the
+// values it plays its blocks with.
+struct ofxOceanodeTimelineFxEffect {
+    std::string id;          // stable within its track ("fx1"...)
+    std::string name;
+    std::string model;       // what it was made of: made again from this if its node is missing on load
+    std::string node;        // its node's escaped name, in the track's fxCanvas
+    ofColor color = ofColor(150, 120, 210, 255);
+    std::vector<ofxOceanodeTimelineFxValue> values;
+};
+
 struct ofxOceanodeTimelineTrack {
     std::string id;
     std::string name;
@@ -1563,6 +1594,28 @@ struct ofxOceanodeTimelineTrack {
     bool muteAll = true;
     std::vector<std::string> muteTracks;
     float muteGlideMs = 10.0f;
+    // FX Track (createFxTrack, ofxOceanodeTimelineFxTracks.inl): effects
+    // played on chosen tracks in blocks. Its targets (fxAll / fxTracks, as a
+    // Mute Track's, channel tracks and group folders) play through the
+    // mixer's FX output fxSlot into its return node fxReturn (in canvas
+    // fxCanvas), which feeds a dry strip and each effect's strip. Its clips
+    // hold one Toggle lane: each block plays one effect, drawn by the clip's
+    // fxChance / fxWeights (fxSeed 0: fresh draws every pass; above 0: the
+    // same draws every time), crossfading over fxGlideMs, the fade ending on
+    // the block's edges. Saved without bindings: an engine's played copy gets
+    // the strips' gates and the effects' values (bindFxTracks). Several may
+    // exist, each with its own FX output.
+    bool isFxTrack = false;
+    bool fxAll = true;
+    std::vector<std::string> fxTracks;
+    float fxGlideMs = 10.0f;
+    int fxSeed = 0;
+    int fxSlot = -1;
+    std::string fxCanvas, fxReturn;
+    std::vector<ofxOceanodeTimelineFxEffect> fxEffects;
+    // Only in an engine's played copy (never saved): 1 the track of the
+    // strips' gates, 2 the track of the effects' values.
+    int fxRole = 0;
     // Channel track (ofxOceanodeTimelineAudioGraph.h): the instrument node
     // this track was made with, by its escaped name, and the canvas id of the
     // container it lives in (absolute, as canvasIdOf gives it). Its effects

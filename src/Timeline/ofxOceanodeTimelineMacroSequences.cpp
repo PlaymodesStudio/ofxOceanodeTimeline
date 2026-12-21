@@ -1796,6 +1796,7 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
         replayingTimelineEdit = replaying;
     }
     serviceLiveInput();
+    serviceFxTracks();
     applyHarmonyFollowers();
     for(auto& [ref, sequence] : allTimelineSequences())
         if(reharmonize(*sequence, false) > 0) {
@@ -3789,3 +3790,5 @@ std::string ofxOceanodeTimelineManager::fillFromHarmony(ofxOceanodeTimelineSeque
 
 // Mute Tracks: beside the channel lookups they resolve their targets with.
 #include "Timeline/ofxOceanodeTimelineMuteTracks.inl"
+// FX Tracks: the same, and the nodes they make.
+#include "Timeline/ofxOceanodeTimelineFxTracks.inl"

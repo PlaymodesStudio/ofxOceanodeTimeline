@@ -599,6 +599,13 @@ def main(*, cases=CASES, extra_sources=(), extra_includes=()):
             # Mute Tracks find their strips through channel tracks: none here.
             'uint64_t ofxOceanodeTimelineManager::muteTracksSignature(const ofxOceanodeTimelineSequence&) const { return 0; }\n'
             'void ofxOceanodeTimelineManager::bindMuteTracks(ofxOceanodeTimelineSequence&, const ofxOceanodeTimelineSequence&) {}\n'
+            # FX Tracks the same; evaluated nowhere here (no played copy binds them).
+            'uint64_t ofxOceanodeTimelineManager::fxTracksSignature(const ofxOceanodeTimelineSequence&) const { return 0; }\n'
+            'void ofxOceanodeTimelineManager::bindFxTracks(ofxOceanodeTimelineSequence&, const ofxOceanodeTimelineSequence&) {}\n'
+            'std::vector<std::pair<const ofxOceanodeTimelineParameterBinding*, std::string>> ofxOceanodeTimelineManager::fxTrackValues('
+            'const ofxOceanodeTimelineTrack&, const ofxOceanodeTimelinePlayContext&, double, bool) const { return {}; }\n'
+            'void ofxOceanodeTimelineManager::fxRampBeats(const ofxOceanodeTimelineTrack&, const ofxOceanodeTimelinePlayContext&, '
+            'double, double, std::vector<double>&) const {}\n'
             # A channel action's patch part (canvas edits, mixer strips): none here.
             'bool ofxOceanodeTimelineManager::stepLinkedPatch(const SequenceSnapshot&, bool) { return true; }\n'
             'ofxOceanodeContainer* ofxOceanodeTimelineManager::canvasContainer(const std::string& canvas) const '

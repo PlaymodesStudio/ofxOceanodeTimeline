@@ -1411,6 +1411,23 @@ std::string ofxOceanodeTimelineManager::duplicateTrack(ofxOceanodeTimelineSequen
     for(const auto& clip : source->clips) originals.push_back(clip.id);
     const size_t index = static_cast<size_t>(source - sequence.tracks.data()) + 1;
     const auto id = insertTrackCopy(sequence, *source, source->name + " copy", index);
+    if(auto* copy = getTrack(sequence, id); copy != nullptr && copy->isFxTrack) {
+        // A copy of an FX Track plays through nodes of its own, on a free FX
+        // output: made from its effects' models in the root update (serviceFxTracks).
+        std::set<int> used;
+        for(const auto& entry : allTimelineSequences())
+            for(const auto& track : entry.second->tracks) if(track.isFxTrack && &track != copy) used.insert(track.fxSlot);
+        for(const auto& track : sequence.tracks) if(track.isFxTrack && &track != copy) used.insert(track.fxSlot);
+        int slot = 0;
+        while(used.count(slot) > 0) ++slot;
+        copy->fxSlot = slot;
+        copy->fxReturn.clear();
+        copy->fxCanvas.clear();
+        for(auto& effect : copy->fxEffects) {
+            for(auto& value : effect.values) if(value.node == effect.node) value.node.clear();
+            effect.node.clear();
+        }
+    }
     std::map<std::string, std::string> clips;
     const auto& copied = getTrack(sequence, id)->clips;
     for(size_t i = 0; i < originals.size(); ++i) clips[originals[i]] = copied[i].id;
@@ -1928,7 +1945,8 @@ std::string ofxOceanodeTimelineManager::addBinding(ofxOceanodeTimelineSequence& 
                                                    ofxOceanodeTimelineAutomationMode mode) {
     auto* track = getTrack(sequence, trackId);
     if(track == nullptr || track->isWaveTrack || track->isGlobalTrack || track->isFolder || track->isMacroTrack() ||
-       track->isMorphTrack || track->isMarkerTrack || track->isMuteTrack || container == nullptr || !isStepLaneCompatible(parameter)) return std::string();
+       track->isMorphTrack || track->isMarkerTrack || track->isMuteTrack || track->isFxTrack || container == nullptr ||
+       !isStepLaneCompatible(parameter)) return std::string();
 
     // A gated macro's Active belongs to its macro track.
     if(isGatedMacroActive(parameter)) return std::string();
@@ -2944,10 +2962,10 @@ std::string ofxOceanodeTimelineManager::createClip(ofxOceanodeTimelineSequence& 
     ++sequence.nextClipNumber;
     track->clips.push_back(std::move(clip));
     invalidateEvaluationIndexes();
-    // A Mute Track's clip comes with its one Toggle lane (its gates).
-    if(track->isMuteTrack) {
+    // A Mute Track's clip comes with its one Toggle lane (its gates); an FX Track's too (its blocks).
+    if(track->isMuteTrack || track->isFxTrack) {
         const auto id = track->clips.back().id;
-        const auto laneId = createLane(sequence, trackId, id, "Mute", ofxOceanodeTimelineLaneType::MultiGate);
+        const auto laneId = createLane(sequence, trackId, id, track->isFxTrack ? "FX" : "Mute", ofxOceanodeTimelineLaneType::MultiGate);
         if(auto* lane = getLane(sequence, trackId, id, laneId)) {
             lane->multiRowCount = 1;   // a Toggle: one row
             lane->multiGateRows.resize(1);
@@ -5146,7 +5164,7 @@ bool ofxOceanodeTimelineManager::setTrackSolo(ofxOceanodeTimelineSequence& seque
     auto* track = getTrack(sequence, trackId);
     // (A Marker Track plays nothing: its solo would silence every other track.
     // A Mute Track's neither: it only silences.)
-    if(track == nullptr || track->isMarkerTrack || track->isMuteTrack) return false;
+    if(track == nullptr || track->isMarkerTrack || track->isMuteTrack || track->isFxTrack) return false;
     // Setting it by hand replaces what a Toggle lane drove, until a lane
     // drives it again (on the engine playing the timeline).
     bool wasDriven = false;

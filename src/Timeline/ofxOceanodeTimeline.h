@@ -145,6 +145,50 @@ public:
     // The Mute Track's mixer strips found in the patch now (for its header):
     // targets with a strip, and how many targets found none.
     int muteTrackStripCount(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& mute, int* missing = nullptr) const;
+    // ---- FX Track (see ofxOceanodeTimelineTrack::isFxTrack) ----
+    // A new one, targeting every channel track. Its return node and dry
+    // strip are made in the root update (serviceFxTracks), in the Song's
+    // mixer; any number per timeline, up to the mixer's FX outputs.
+    std::string createFxTrack(ofxOceanodeTimelineSequence& sequence, const std::string& requestedName = "FX");
+    // Its rule, as a Mute Track's: channel tracks and group folders (never
+    // a return, the master, a Mute or an FX track).
+    static bool fxTrackTargets(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& fx,
+                               const ofxOceanodeTimelineTrack& candidate);
+    static bool fxTrackTargetable(const ofxOceanodeTimelineTrack& candidate);
+    bool setFxTrackTarget(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& candidateId, bool on);
+    bool setFxTrackAll(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, bool all);
+    bool setFxTrackGlide(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, float milliseconds);
+    bool setFxTrackSeed(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, int seed);
+    // An effect of `model` (a node the audio provider can make) added: its
+    // node and strip are made in the root update, then it joins the track
+    // (one undo step with them). Removed: its node goes, its strip stays.
+    void requestFxEffect(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& model,
+                         const std::string& name);
+    void requestFxEffectRemoval(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& effectId);
+    // An effect's values (the parameters its blocks set): edited in place.
+    ofxOceanodeTimelineFxEffect* getFxEffect(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& effectId);
+    bool addFxValue(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& effectId,
+                    const std::string& node, const std::string& parameter);
+    bool removeFxValue(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& effectId, size_t index);
+    // A clip's choices: the chance a block plays an effect, each effect's weight.
+    bool setClipFxChance(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& clipId, float chance);
+    bool setClipFxWeight(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& clipId,
+                         const std::string& effectId, float weight);
+    // A clip's blocks written by a pattern: the last `lastBeats` beats of
+    // every `everyBars` bars of the clip (its Toggle lane's one row replaced).
+    bool fillFxPattern(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& clipId,
+                       int everyBars, double lastBeats);
+    // What an FX track's block at `beat` plays (an effect index, -1 none,
+    // and where in the block, 0..1), as playback rolls it now.
+    int fxTrackChoiceAt(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& fx, double beat,
+                        double* position = nullptr) const;
+    // Its nodes found in the patch now: the return, and each effect's node
+    // (nullptr when missing). And the strips' count it routes.
+    ofxOceanodeNodeModel* fxReturnNode(const ofxOceanodeTimelineTrack& fx) const;
+    ofxOceanodeNodeModel* fxEffectNode(const ofxOceanodeTimelineTrack& fx, const ofxOceanodeTimelineFxEffect& effect) const;
+    int fxTrackStripCount(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& fx, int* missing = nullptr) const;
+    // The root update's part: FX tracks' requested and missing nodes made.
+    void serviceFxTracks();
     // ---- Marker Track (see ofxOceanodeTimelineTrack::isMarkerTrack) ----
     // One per timeline: returns the existing one's id when there is one.
     std::string createMarkerTrack(ofxOceanodeTimelineSequence& sequence, const std::string& requestedName = "Markers");
@@ -2006,6 +2050,24 @@ private:
     void bindMuteTracks(ofxOceanodeTimelineSequence& copy, const ofxOceanodeTimelineSequence& source);
     // Every gate path each timeline's Mute Tracks have driven (as it keeps paths).
     std::map<const ofxOceanodeTimelineSequence*, std::set<std::string>> muteGatesDriven;
+    // FX Tracks (ofxOceanodeTimelineFxTracks.inl), as Mute Tracks: a hash of
+    // what their played copies bind (strips, nodes, routes; 0: none), and the
+    // copy given them: a track of strip gates, the glide early, and a track
+    // of the effects' values. The routes and the strips' roles are set here.
+    uint64_t fxTracksSignature(const ofxOceanodeTimelineSequence& sequence) const;
+    void bindFxTracks(ofxOceanodeTimelineSequence& copy, const ofxOceanodeTimelineSequence& source);
+    // The values a played copy's FX track holds at `beat` (collectActiveValues).
+    std::vector<std::pair<const ofxOceanodeTimelineParameterBinding*, std::string>> fxTrackValues(
+        const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelinePlayContext& context, double beat, bool isPlaying) const;
+    // A ramping value's steps (collectChangeBeats), in the sequence's beats.
+    void fxRampBeats(const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelinePlayContext& context,
+                     double fromBeat, double toBeat, std::vector<double>& beats) const;
+    // The FX routes each timeline set ((mixer, slot) pairs), to clear when gone.
+    std::map<const ofxOceanodeTimelineSequence*, std::set<std::pair<ofxOceanodeNodeModel*, int>>> fxRoutesSet;
+    struct FxRequest { TimelineRef ref; std::string trackId, model, name, effectId; bool remove = false; };
+    std::vector<FxRequest> pendingFxRequests;
+    std::set<std::string> fxMadeOnce;   // returns / effects made (again) since the last load (by key)
+    std::map<std::string, uint64_t> fxFailedAt;   // ...or not: the canvas serial it failed at
     // The engine playing a timeline, current with it (its player made if
     // the timeline has none yet); nullptr on an engine, or for no timeline.
     ofxOceanodeTimelineManager* syncedEngine(const TimelineRef& ref);

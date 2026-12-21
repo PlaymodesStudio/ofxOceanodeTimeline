@@ -246,7 +246,7 @@ std::vector<std::string> ofxOceanodeTimelineManager::selectSchedulablePaths() co
 double ofxOceanodeTimelineManager::laneRetriggerGapBeats(const ofxOceanodeTimelineTrack& track,
                                                          const ofxOceanodeTimelineLane& lane) const {
     // A Mute Track's blocks back to back are one silence: no edge between them.
-    if(track.isMuteTrack) return 0.0;
+    if(track.isMuteTrack || track.fxRole != 0) return 0.0;
     if(fastRetriggerPaths.empty()) return retriggerGapBeats;
     const auto trackIt = trackEvaluationIndexes.find(&track);
     if(trackIt == trackEvaluationIndexes.end()) return retriggerGapBeats;

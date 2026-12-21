@@ -660,6 +660,31 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         trackJson["channelSource"] = track.channelSource;
         trackJson["channelCanvas"] = track.channelCanvas;
     }
+    if(track.isFxTrack) {
+        // Its rule, its return and its effects; no bindings (ofxOceanodeTimelineFxTracks.inl).
+        trackJson["isFxTrack"] = true;
+        trackJson["fxAll"] = track.fxAll;
+        trackJson["fxTracks"] = track.fxTracks;
+        trackJson["fxGlideMs"] = track.fxGlideMs;
+        trackJson["fxSeed"] = track.fxSeed;
+        trackJson["fxSlot"] = track.fxSlot;
+        trackJson["fxCanvas"] = track.fxCanvas;
+        trackJson["fxReturn"] = track.fxReturn;
+        trackJson["fxEffects"] = ofJson::array();
+        for(const auto& effect : track.fxEffects) {
+            ofJson effectJson;
+            effectJson["id"] = effect.id;
+            effectJson["name"] = effect.name;
+            effectJson["model"] = effect.model;
+            effectJson["node"] = effect.node;
+            effectJson["color"] = {effect.color.r, effect.color.g, effect.color.b};
+            effectJson["values"] = ofJson::array();
+            for(const auto& value : effect.values)
+                effectJson["values"].push_back({{"node", value.node}, {"parameter", value.parameter}, {"block", value.block},
+                                                {"end", value.end}, {"ramp", value.ramp}, {"rest", value.rest}});
+            trackJson["fxEffects"].push_back(std::move(effectJson));
+        }
+    }
     if(track.isMuteTrack) {
         trackJson["isMuteTrack"] = true;
         trackJson["muteAll"] = track.muteAll;
@@ -750,6 +775,12 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         }
         clipJson["muted"] = clip.muted;
         clipJson["chance"] = clip.chance;
+        // (An FX Track's block choices: ofxOceanodeTimelineFxTracks.inl.)
+        if(clip.fxChance != 1.0f) clipJson["fxChance"] = clip.fxChance;
+        if(!clip.fxWeights.empty()) {
+            clipJson["fxWeights"] = ofJson::object();
+            for(const auto& [id, weight] : clip.fxWeights) clipJson["fxWeights"][id] = weight;
+        }
         clipJson["isStateCapture"] = clip.isStateCapture;
         clipJson["waveFilePath"] = clip.waveFilePath;
         clipJson["waveGain"] = clip.waveGain;
@@ -1432,6 +1463,11 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 if(track.isWaveTrack) clip.repeatContent = clipJson.value("waveLoop", false);
                 clip.muted = clipJson.value("muted", false);
                 clip.chance = ofClamp(clipJson.value("chance", 1.0f), 0.0f, 1.0f);
+                clip.fxChance = ofClamp(clipJson.value("fxChance", 1.0f), 0.0f, 1.0f);
+                clip.fxWeights.clear();
+                if(clipJson.contains("fxWeights") && clipJson["fxWeights"].is_object())
+                    for(auto it = clipJson["fxWeights"].begin(); it != clipJson["fxWeights"].end(); ++it)
+                        if(it.value().is_number()) clip.fxWeights[it.key()] = std::max(0.0f, it.value().get<float>());
                 clip.contentStretch = std::max(1.0 / 1024.0,
                     clipJson.value("contentStretch", clip.repeatContent
                         ? 1.0 : clip.durationBeats / clip.contentDurationBeats));
@@ -1976,6 +2012,58 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
 
         // A Mute Track: its rule. Its bindings are its played copy's only
         // (ofxOceanodeTimelineMuteTracks.inl): any in the file are dropped.
+        // An FX Track: its rule, return and effects. Its bindings are its
+        // played copy's only (ofxOceanodeTimelineFxTracks.inl): any in the file are dropped.
+        track.isFxTrack = !track.isWaveTrack && !track.isGlobalTrack && !track.isFolder && track.macroCanvas.empty() &&
+                          !track.isMorphTrack && !track.isMarkerTrack && !track.isChannelTrack() && !track.isMixerTrack() &&
+                          trackJson.value("isFxTrack", false);
+        if(track.isFxTrack) {
+            track.solo = false;   // (it has no solo, as a Mute Track)
+            track.fxAll = trackJson.value("fxAll", true);
+            track.fxGlideMs = ofClamp(trackJson.value("fxGlideMs", 10.0f), 0.0f, 100.0f);
+            track.fxSeed = std::max(0, trackJson.value("fxSeed", 0));
+            track.fxSlot = trackJson.value("fxSlot", -1);
+            track.fxCanvas = trackJson.value("fxCanvas", std::string());
+            track.fxReturn = trackJson.value("fxReturn", std::string());
+            track.fxTracks.clear();
+            if(trackJson.contains("fxTracks") && trackJson["fxTracks"].is_array())
+                for(const auto& id : trackJson["fxTracks"])
+                    if(id.is_string() && std::find(track.fxTracks.begin(), track.fxTracks.end(), id.get<std::string>()) == track.fxTracks.end())
+                        track.fxTracks.push_back(id.get<std::string>());
+            track.fxEffects.clear();
+            if(trackJson.contains("fxEffects") && trackJson["fxEffects"].is_array())
+                for(const auto& effectJson : trackJson["fxEffects"]) {
+                    if(!effectJson.is_object()) continue;
+                    ofxOceanodeTimelineFxEffect effect;
+                    effect.id = effectJson.value("id", std::string());
+                    if(effect.id.empty()) continue;
+                    effect.name = effectJson.value("name", effect.id);
+                    effect.model = effectJson.value("model", std::string());
+                    effect.node = effectJson.value("node", std::string());
+                    if(effectJson.contains("color") && effectJson["color"].is_array() && effectJson["color"].size() == 3)
+                        effect.color = ofColor(effectJson["color"][0].get<int>(), effectJson["color"][1].get<int>(), effectJson["color"][2].get<int>());
+                    if(effectJson.contains("values") && effectJson["values"].is_array())
+                        for(const auto& valueJson : effectJson["values"]) {
+                            if(!valueJson.is_object()) continue;
+                            ofxOceanodeTimelineFxValue value;
+                            value.node = valueJson.value("node", effect.node);
+                            value.parameter = valueJson.value("parameter", std::string());
+                            if(value.parameter.empty()) continue;
+                            value.block = valueJson.value("block", 1.0f);
+                            value.end = valueJson.value("end", value.block);
+                            value.ramp = valueJson.value("ramp", false);
+                            value.rest = valueJson.value("rest", 0.0f);
+                            effect.values.push_back(std::move(value));
+                        }
+                    if(std::none_of(track.fxEffects.begin(), track.fxEffects.end(), [&](const auto& e) { return e.id == effect.id; }))
+                        track.fxEffects.push_back(std::move(effect));
+                }
+            track.bindings.clear();
+            track.noteGroups.clear();
+            for(auto& clip : track.clips)
+                for(auto& lane : clip.lanes) { lane.bindingIds.clear(); lane.hiddenBindingIds.clear(); }
+        }
+
         track.isMuteTrack = !track.isWaveTrack && !track.isGlobalTrack && !track.isFolder && track.macroCanvas.empty() &&
                             !track.isMorphTrack && !track.isMarkerTrack && !track.isChannelTrack() && !track.isMixerTrack() &&
                             trackJson.value("isMuteTrack", false);
@@ -2489,6 +2577,9 @@ void ofxOceanodeTimelineManager::canvasFromJson(ofxOceanodeTimelineCanvas& canva
     // as an edit, it would be an undo step that makes itself again.
     forgetChannelMemo();
     settleAfterLoad = true;
+    // FX Tracks' missing nodes are made again after a load (ofxOceanodeTimelineFxTracks.inl).
+    fxMadeOnce.clear();
+    fxFailedAt.clear();
 }
 
 ofJson ofxOceanodeTimelineManager::upgradeTimelineDocument(ofJson json, bool macroFile) {

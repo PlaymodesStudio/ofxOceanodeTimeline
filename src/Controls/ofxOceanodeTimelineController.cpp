@@ -3,6 +3,7 @@
 #include "Editors/ofxOceanodeTimelinePresentation.h"
 #include "Editors/ofxOceanodeTimelineLaneEditorUi.h"
 #include "ofxOceanodeTimelineMuteTrackUi.h"
+#include "ofxOceanodeTimelineFxTrackUi.h"
 
 #include "ofxOceanodeContainer.h"
 #include "ofxOceanodeParameter.h"
@@ -5167,7 +5168,7 @@ void ofxOceanodeTimelineController::draw() {
         // regardless of its own collapsed flag.
         // (A Macro Morphing Track neither: it has no bindings.)
         const bool singleRowTrack = !targetsView || trackCollapsed || track.isWaveTrack || track.isGlobalTrack || track.isMacroTrack() ||
-                                    track.isMorphTrack || track.isMarkerTrack || track.isMuteTrack;
+                                    track.isMorphTrack || track.isMarkerTrack || track.isMuteTrack || track.isFxTrack;
         // Its row's height in the Clips view: its own once its bottom edge
         // was dragged, the view's default one otherwise.
         // (A Marker Track's pad has its buttons on the first row: it can be
@@ -5246,7 +5247,7 @@ void ofxOceanodeTimelineController::draw() {
             editorState.lastClipForTrack[track.id] = editorClip->id;
             expandClipLanes(track, editorClip->id);
         };
-        const bool addLaneButton = editorClip != nullptr && !track.isWaveTrack && !track.isMuteTrack;   // (one Toggle lane)
+        const bool addLaneButton = editorClip != nullptr && !track.isWaveTrack && !track.isMuteTrack && !track.isFxTrack;   // (one Toggle lane)
         // ---- The pad's rows (see padRow) ----
         // First row, from the left: fold arrow, colour, name, settings and
         // +; against the right edge: M and S, with the latency correction
@@ -5274,12 +5275,15 @@ void ofxOceanodeTimelineController::draw() {
         // edge, where it has no M or S.)
         constexpr float kKeyNavGap = 2.0f;
         // A Mute Track's Targets button (what it silences) sits there too.
+        // (An FX Track's: its Targets and its Effects window's button.)
         const std::string muteTargetsLabel = track.isMuteTrack
-            ? "-> " + ofxOceanodeTimelineMuteTrackUi::targetsLabel(scope(timeline), track) : std::string();
-        const bool keyButtons = track.isGlobalTrack || track.isMarkerTrack || track.isMuteTrack;
+            ? "-> " + ofxOceanodeTimelineMuteTrackUi::targetsLabel(scope(timeline), track)
+            : track.isFxTrack ? "-> " + ofxOceanodeTimelineFxTrackUi::targetsLabel(scope(timeline), track) : std::string();
+        const bool keyButtons = track.isGlobalTrack || track.isMarkerTrack || track.isMuteTrack || track.isFxTrack;
         const bool keysOnFirstRow = track.isMarkerTrack || !pad.hasSecondRow;
         const float keysY = keysOnFirstRow ? pad.y : pad.secondY;
         const float globalKeysWidth = !keyButtons ? 0.0f : track.isMuteTrack ? padButtonWidth(muteTargetsLabel.c_str())
+            : track.isFxTrack ? padButtonWidth("FX") + kKeyNavGap + padButtonWidth(muteTargetsLabel.c_str())
             : padButtonWidth("<") + kKeyNavGap + padButtonWidth(track.isMarkerTrack ? "+" : "+ Key") + kKeyNavGap + padButtonWidth(">");
         const float globalKeysX = (track.isMarkerTrack || pad.hasSecondRow ? pad.right : firstRowRight) - globalKeysWidth;
         if(keyButtons && keysOnFirstRow) firstRowRight = globalKeysX - padSpacing;
@@ -5405,7 +5409,8 @@ void ofxOceanodeTimelineController::draw() {
         // nothing to fold, so it gets no arrow.
         const ImVec2 arrowAt(pad.arrowX, pad.y);
         if(track.isMacroTrack() || track.isMorphTrack) drawFoldArrow(dl, arrowAt, track.macroUnfolded);
-        else if(targetsView && !track.isWaveTrack && !track.isGlobalTrack && !track.isMorphTrack && !track.isMarkerTrack && !track.isMuteTrack)
+        else if(targetsView && !track.isWaveTrack && !track.isGlobalTrack && !track.isMorphTrack && !track.isMarkerTrack && !track.isMuteTrack &&
+                !track.isFxTrack)
             drawFoldArrow(dl, arrowAt, !trackCollapsed);
         else if(editorArrow) drawFoldArrow(dl, arrowAt, editorOpenHere, editorArrowHovered ? IM_COL32(255, 255, 255, 255) : labelTextColor);
         if(editorArrowHovered && !ImGui::IsAnyItemActive())
@@ -5481,7 +5486,7 @@ void ofxOceanodeTimelineController::draw() {
             } else if((track.isMacroTrack() || track.isMorphTrack) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && overArrowSlot) {
                 if(auto* editTrack = timeline.getTrack(scope(timeline), track.id)) editTrack->macroUnfolded = !track.macroUnfolded;
             } else if(targetsView && !track.isWaveTrack && !track.isGlobalTrack && !track.isMorphTrack && !track.isMarkerTrack &&
-                      !track.isMuteTrack && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && overArrowSlot) {
+                      !track.isMuteTrack && !track.isFxTrack && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && overArrowSlot) {
                 if(auto* editTrack = timeline.getTrack(scope(timeline), track.id)) editTrack->collapsed = !trackCollapsed;
             } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
                 pendingTrackId = track.id;
@@ -5594,6 +5599,16 @@ void ofxOceanodeTimelineController::draw() {
                 anyClipInteractionClaimedThisFrame = true;
             ImGui::PopStyleColor();
         }
+        if(track.isFxTrack) {
+            // ---- An FX Track's Effects window and targets ----
+            ImGui::PushStyleColor(ImGuiCol_Text, labelTextColor);
+            ImGui::SetCursorScreenPos(ImVec2(globalKeysX, keysY));
+            if(ofxOceanodeTimelineFxTrackUi::drawEffectsButton(track)) anyClipInteractionClaimedThisFrame = true;
+            ImGui::SameLine(0.0f, kKeyNavGap);
+            if(ofxOceanodeTimelineFxTrackUi::drawTargetsButton(timeline, scope(timeline), track, muteTargetsLabel))
+                anyClipInteractionClaimedThisFrame = true;
+            ImGui::PopStyleColor();
+        }
         if(track.isMarkerTrack) {
             // ---- First row, after the name: a Marker Track's marker buttons ----
             int step = 0;
@@ -5637,7 +5652,7 @@ void ofxOceanodeTimelineController::draw() {
             if(playbackToggle("trackMute" + track.id, "M", track.muted, "Mute track"))
                 timeline.setTrackMuted(scope(timeline), track.id, !track.muted);
             // (A Mute Track has no S: it only silences, and stays on through solos.)
-            if(!track.isMuteTrack) {
+            if(!track.isMuteTrack && !track.isFxTrack) {
                 ImGui::SameLine();
                 // Shows the solo playback uses, which a Toggle lane may be driving.
                 const bool soloed = track.solo; // (a Toggle lane driving it is the engine's playback state)
@@ -5914,7 +5929,16 @@ void ofxOceanodeTimelineController::draw() {
                     ImGui::SetTooltip("Choose a macro folder: it is added to this track's sources and gets a clip\n"
                                       "after the last one, overlapping it (the overlap is the transition).");
             } else if(ImGui::MenuItem(track.isWaveTrack ? "Add new wave clip" : "New clip")) {
-                if(track.isMuteTrack) {
+                if(track.isFxTrack) {
+                    // Two bars with their Toggle lane, a block on the last two beats (no lane type to pick).
+                    const auto clipId = timeline.createClip(scope(timeline), track.id, "FX", snapBeat(std::max(0.0, pendingWaveClipBeat)),
+                                                            2.0 * timeline.getBeatsPerBar());
+                    if(!clipId.empty()) {
+                        timeline.fillFxPattern(scope(timeline), track.id, clipId, 2, 2.0);
+                        selectedClips.clear();
+                        selectedClips.insert({track.id, clipId});
+                    }
+                } else if(track.isMuteTrack) {
                     // A bar with its Toggle lane, to draw the gaps in (no lane type to pick).
                     const auto clipId = timeline.createClip(scope(timeline), track.id, "Mute", snapBeat(std::max(0.0, pendingWaveClipBeat)),
                                                             timeline.getBeatsPerBar());
@@ -9914,6 +9938,16 @@ void ofxOceanodeTimelineController::draw() {
         };
         drawHandle(thumbMin.x, overStart || scrollbarDrag == ScrollbarDrag::Start);
         drawHandle(thumbMax.x - kHandleWidth, overEnd || scrollbarDrag == ScrollbarDrag::End);
+        // FX Tracks' Effects windows (each its own window; the selected clip's draws in it).
+        {
+            std::vector<std::string> fxIds;   // (ids first: the windows edit the tracks)
+            for(const auto& fxTrack : scope(timeline).tracks) if(fxTrack.isFxTrack) fxIds.push_back(fxTrack.id);
+            for(const auto& fxId : fxIds) {
+                std::string fxClip;
+                for(const auto& [trackId, clipId] : selectedClips) if(trackId == fxId) { fxClip = clipId; break; }
+                ofxOceanodeTimelineFxTrackUi::drawWindow(timeline, scope(timeline), fxId, container.get(), fxClip);
+            }
+        }
         // The track graph, in the strip reserved under the scrollbar.
         if(channelPanelReserve > 0.0f) {
             ImGui::SetCursorScreenPos(ImVec2(viewportMin.x, trackMax.y));

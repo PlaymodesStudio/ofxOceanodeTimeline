@@ -248,6 +248,46 @@ Targets view; its clips are edited in the clip editor like any Toggle lane.
 Mute Tracks in macro timelines placed by clips are not resolved (only a
 timeline's own engine copy binds them). `tests/mute_track_regression.py`.
 
+## FX Track
+
+`ofxOceanodeTimelineTrack::isFxTrack` (`ofxOceanodeTimelineFxTracks.inl`, UI in
+`Controls/ofxOceanodeTimelineFxTrackUi.h`): effects played in blocks on the tracks
+it targets, each block drawing which effect it plays. Nothing is patched by hand.
+
+- **Sound path** (made by the audio provider: `createFxReturn`, `addFxEffect`,
+  `removeFxEffect`, `setFxRoutes`, `setFxStripRole`). The strips the track targets
+  (its rule: `fxAll` / `fxTracks`, as a Mute Track's; channel tracks playing to the
+  master and group buses) write into the mixer's FX output `fxSlot` instead of the
+  master. That output feeds the track's return node (`fxReturn`, a one-block
+  bridge: SC FeedbackNode, so the effects can play back into the mixer that feeds
+  it), which feeds a dry strip and every effect's node, each into a strip of its
+  own. Parallel, not serial: the effects need no dry/wet control, and one plays at
+  a time. Targets play one server block (64 samples) later than untargeted tracks.
+- **Crossfades** are the strips' mute gates (the Mute Track's, timestamped): outside
+  blocks the dry strip is open and the effects' closed; a block closes the dry strip
+  and opens its effect's, gliding `fxGlideMs`, the fade ending on the edges.
+- **Blocks** are a clip's one Toggle lane (made with the clip; `fillFxPattern`
+  writes "the last N beats of every M bars"). Each block draws: `clip.fxChance` that
+  it plays an effect, then one by `clip.fxWeights` (missing: 1). The draw hashes the
+  track, clip, block start, repeat and play context (seed 0: salt, generation and
+  pass; `fxSeed` > 0: the seed and the pass), so the frame path and the scheduler's
+  probes of the next pass agree.
+- **Values**: each effect lists parameters its blocks set (`block`, ramping to `end`
+  when `ramp`) and that rest elsewhere (`rest`): a repeater's Go, a filter sweep.
+  Ramps step every 1/64 beat, each step a change beat (`fxRampBeats`), so they are
+  scheduled too.
+- **Played copy** (`bindFxTracks`, from `syncPlayer`, like `bindMuteTracks`): the
+  copy of the track binds the strips' gates (latency: its own minus the glide); a
+  second track (`~fxv:<id>`, `fxRole` 2) binds the values on the grid. Both are
+  evaluated by `fxTrackValues` in `collectActiveValues`, not by their lanes (the
+  lanes only give the scheduler the block edges). Stopped, muted or soloed out:
+  dry, values at rest. Routes a track no longer sets go back to the master.
+- **Nodes** are made in the root update (`serviceFxTracks`): a new track's return,
+  an added effect (one undo step with the edit). A return or an effect whose node is
+  missing (a file written by hand, a duplicated track) is made again from its
+  `model`, once per session, outside history.
+- Not here: deleting the track leaves its nodes and strips (unrouted, silent).
+
 ## Arrangement and scope presentation
 
 Track folders are tracks with `isFolder` (no bindings or clips); a track's
