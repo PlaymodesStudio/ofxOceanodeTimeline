@@ -1,0 +1,425 @@
+//
+//  ofxOceanodeTimelineAssistantController.h
+//  ofxOceanodeTimeline
+//
+//  The Composer panel (docs/assistant.md): the timeline's composition
+//  assistant, phase 1 (read and explain; it changes nothing). A window of its
+//  own, docked as a chat column to the right of the timeline the first time
+//  it opens, listed in the Window menu as "Composer". Chat with Claude about the song on the timeline: the current
+//  selection (tracks, clips, the bars they cover) goes with each request, the
+//  reply streams in, Stop ends it, and every request shows what it cost.
+//
+//  The conversation's prefix (instructions, knowledge files, taste profile)
+//  is read when a conversation starts and stays fixed for it: an edit to the
+//  taste profile applies from the next conversation.
+//
+//  Key: anthropic_api_key.txt in the app's data folder (never logged, never
+//  saved elsewhere). Header only; added by ofxOceanodeTimeline::setup.
+//
+
+#pragma once
+
+#include "ofxOceanodeBaseController.h"
+#include "ofxOceanodeAnthropic.h"
+#include "ofxOceanodeContainer.h"
+#include "ofxOceanodeTimelineAssistantAgent.h"
+#include "ofxOceanodeTimelineAssistantTools.h"
+#include "ofxOceanodeTimelineAssistantEdits.h"
+#include "ofxOceanodeTimelineAssistantPrompt.h"
+#include "imgui.h"
+#include "imgui_internal.h"
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
+class ofxOceanodeTimelineAssistantController : public ofxOceanodeBaseController {
+public:
+    explicit ofxOceanodeTimelineAssistantController(std::shared_ptr<ofxOceanodeContainer> owner)
+    : ofxOceanodeBaseController("Composer"), container(std::move(owner)) {}
+
+    // The addon's assistant/ folder (knowledge files, the default taste
+    // profile, the instructions), found from this header as the SC addon finds its own.
+    static std::string addonFolder() { return ofxOceanodeTimelineAssistant::addonAssistantFolder(); }
+    static std::string tasteProfilePath() { return ofToDataPath("assistant/taste_profile.md", true); }
+
+    void update() override {
+        if(container == nullptr) return;
+        edits.tick();
+        agent.update([this](const std::string& name, const nlohmann::json& input, bool& isError) {
+            // The timeline the request began on (the user may focus another window meanwhile).
+            auto context = liveContext();
+            if(requestRefValid && context.manager != nullptr && context.manager->findTimeline(requestRef) != nullptr) context.ref = requestRef;
+            if(!ofxOceanodeTimelineAssistant::isEditTool(name)) return ofxOceanodeTimelineAssistant::runTool(name, input, context, isError);
+            auto text = ofxOceanodeTimelineAssistant::runEditTool(name, input, context, edits, isError);
+            if(!isError) agent.markChanged();
+            return text;
+        });
+    }
+
+    // A window of its own: a chat column docked to the right of the timeline
+    // the first time it opens (ImGui keeps wherever it is moved after that).
+    bool drawsOwnWindows() const override { return true; }
+    void drawWindowMenuItems() override { ImGui::Checkbox("Composer", &visible); }
+    void drawBeforeWindows() override {
+        if(!visible || container == nullptr) return;
+        if(!placeBesideTimeline()) return;
+        if(ImGui::Begin(kTitle, &visible, ImGuiWindowFlags_NoFocusOnAppearing)) draw();
+        ImGui::End();
+    }
+
+    void draw() override {
+        if(container == nullptr) return;
+        if(!library.isReady() && !libraryStarted) startLibrary();
+        if(ImGui::BeginTabBar("##composerTabs")) {
+            if(ImGui::BeginTabItem("Chat")) { drawChat(); ImGui::EndTabItem(); }
+            if(ImGui::BeginTabItem("Taste")) { drawTaste(); ImGui::EndTabItem(); }
+            if(ImGui::BeginTabItem("Knowledge")) { drawKnowledge(); ImGui::EndTabItem(); }
+            ImGui::EndTabBar();
+        }
+    }
+
+private:
+    static constexpr const char* kTitle = "Composer###timelineComposer";
+    bool visible = true;
+    bool placed = false;
+    int waitedFrames = 0;
+    // First use only (no saved layout for it): split the timeline window's
+    // dock node and put the Composer in a column on its right; a floating
+    // timeline gets the Composer beside it. Waits for a timeline window.
+    // False: not shown yet (waiting a moment for the timeline window to place it beside).
+    bool placeBesideTimeline() {
+        if(placed) return true;
+        if(ImGui::FindWindowSettingsByID(ImHashStr(kTitle)) != nullptr || ImGui::FindWindowByName(kTitle) != nullptr) { placed = true; return true; }
+        ImGuiWindow* timelineWindow = nullptr;
+        for(ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            if(window->WasActive && std::strstr(window->Name, "###timelineWindow") != nullptr) { timelineWindow = window; break; }
+        if(timelineWindow == nullptr) {
+            if(++waitedFrames < 180) return false;   // no timeline window within ~3 s: a floating window
+            placed = true;
+            ImGui::SetNextWindowSize(ImVec2(400, 640), ImGuiCond_FirstUseEver);
+            return true;
+        }
+        placed = true;
+        if(timelineWindow->DockNode != nullptr) {
+            ImGuiID timelineSide = 0;
+            const ImGuiID column = ImGui::DockBuilderSplitNode(timelineWindow->DockNode->ID, ImGuiDir_Right, 0.28f, nullptr, &timelineSide);
+            ImGui::DockBuilderDockWindow(kTitle, column);
+            ImGui::DockBuilderFinish(timelineWindow->DockNode->ID);
+        } else {
+            ImGui::SetNextWindowPos(ImVec2(timelineWindow->Pos.x + timelineWindow->Size.x, timelineWindow->Pos.y), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(ImVec2(400, std::max(400.0f, timelineWindow->Size.y)), ImGuiCond_FirstUseEver);
+        }
+        return true;
+    }
+    using Agent = ofxOceanodeTimelineAssistant::Agent;
+    std::shared_ptr<ofxOceanodeContainer> container;
+    Agent agent;
+    ofxOceanodeTimelineAssistant::LibraryIndex library;
+    bool libraryStarted = false;
+    ofxOceanodeTimelineAssistant::EditSession edits;
+    ofxOceanodeTimelineRef requestRef;
+    bool requestRefValid = false;
+    std::vector<std::string> knowledgeFiles;
+    std::string loadError;
+    char input[4096] = {};
+    char barsOverride[32] = {};
+    bool useSelection = true;
+    int effortChoice = 0;   // 0 auto, 1 high, 2 medium
+    bool scrollToBottom = false;
+    bool conversationStarted = false;   // its prefix is set (a stopped first request keeps it)
+    size_t shownItems = 0;
+    std::string tasteText;
+    bool tasteLoaded = false, tasteDirty = false;
+    std::vector<char> tasteBuffer;
+
+    // ---- Context ----
+
+    ofxOceanodeTimelineManager* manager() const {
+        try { return &container->getTimelineManager(); } catch(...) { return nullptr; }
+    }
+    ofxOceanodeTimelineAssistant::LiveContext liveContext() {
+        ofxOceanodeTimelineAssistant::LiveContext context;
+        context.manager = manager();
+        context.root = container.get();
+        context.library = &library;
+        context.knowledgeFiles = knowledgeFiles;
+        const auto& selection = ofxOceanodeTimelineAssistant::publishedSelection();
+        if(selection.valid && context.manager != nullptr && context.manager->findTimeline(selection.ref) != nullptr) {
+            context.ref = selection.ref;
+            context.selection = selection;
+        } else if(context.manager != nullptr) {
+            const auto refs = context.manager->timelinesOfCanvas("");
+            if(!refs.empty()) context.ref = refs.front();
+        }
+        return context;
+    }
+
+    // The request's scope for edits: the selected tracks, and the beats of
+    // the selected clips or the typed bars; nothing selected: the whole song.
+    ofxOceanodeTimelineAssistant::EditScope requestScope(const ofxOceanodeTimelineAssistant::LiveContext& context) {
+        using namespace ofxOceanodeTimelineAssistant;
+        EditScope scope;
+        const auto* sequence = context.sequence();
+        if(sequence == nullptr) return scope;
+        const auto info = context.songInfo();
+        double from = 0.0, to = 0.0;
+        const std::string typed = barsOverride;
+        if(!typed.empty() && parseBars(typed, info, songEnd(*sequence, info), from, to)) { scope.hasRange = true; scope.from = from; scope.to = to; }
+        if(!useSelection || !context.selection.valid) return scope;
+        scope.trackIds = context.selection.trackIds;
+        double clipFrom = 1e18, clipTo = -1e18;
+        for(const auto& [trackId, clipId] : context.selection.clips) {
+            scope.trackIds.insert(trackId);
+            if(const auto* clip = sequence->findClip(trackId, clipId)) {
+                clipFrom = std::min(clipFrom, clip->startBeat);
+                clipTo = std::max(clipTo, clip->startBeat + clip->durationBeats);
+            }
+        }
+        if(!scope.hasRange && clipTo > clipFrom) { scope.hasRange = true; scope.from = clipFrom; scope.to = clipTo; }
+        return scope;
+    }
+    void undoRequest() {
+        auto* timelines = manager();
+        auto* sequence = timelines != nullptr && requestRefValid ? timelines->findTimeline(requestRef) : nullptr;
+        if(sequence == nullptr) return;
+        if(!edits.unchangedSinceLastWrite(*timelines, *sequence)) {
+            // The user's own edit is the latest step now: theirs to undo.
+            loadError = "You edited the timeline after the assistant: use Cmd+Z in the timeline to step back.";
+            edits.stepRecorded = false;
+            return;
+        }
+        loadError.clear();
+        if(timelines->undoTimelineEdit(*sequence)) {
+            timelines->invalidateSchedule();
+            ++ofxOceanodeTimelineAssistant::contentSerial();
+            edits.stepRecorded = false;
+        }
+    }
+    void quickSend(const char* text) {
+        std::snprintf(input, sizeof(input), "%s", text);
+        send();
+    }
+
+    std::string selectionText(const ofxOceanodeTimelineAssistant::LiveContext& context) {
+        return ofxOceanodeTimelineAssistant::selectionDescription(context, useSelection, barsOverride);
+    }
+
+    // ---- The conversation ----
+
+    static std::string readFile(const std::string& path) { return ofxOceanodeTimelineAssistant::readTextFile(path); }
+    void ensureTasteProfile() { ofxOceanodeTimelineAssistant::ensureTasteProfile(tasteProfilePath()); }
+    std::vector<std::string> collectKnowledge() { return ofxOceanodeTimelineAssistant::knowledgeFiles(); }
+    std::string buildSystem() {
+        ensureTasteProfile();
+        knowledgeFiles = collectKnowledge();
+        return ofxOceanodeTimelineAssistant::systemPrompt(knowledgeFiles, tasteProfilePath(), true);
+    }
+    bool startConversation() {
+        Agent::Config config;
+        config.apiKey = ofxOceanodeAnthropic::readKey(ofToDataPath("anthropic_api_key.txt", true));
+        if(config.apiKey.empty()) {
+            loadError = "No API key: put it in " + ofToDataPath("anthropic_api_key.txt", true) + " (the key alone).";
+            return false;
+        }
+        loadError.clear();
+        config.system = buildSystem();
+        config.tools = ofxOceanodeTimelineAssistant::toolDefinitions();
+        for(const auto& tool : ofxOceanodeTimelineAssistant::editToolDefinitions()) config.tools.push_back(tool);
+        config.maxRounds = 24;
+        agent.reset(config);
+        // An edit's first line is what the chat shows of it.
+        agent.toolSummary = [](const std::string& name, const std::string& result) {
+            if(!ofxOceanodeTimelineAssistant::isEditTool(name)) return std::string();
+            return result.substr(0, std::min<size_t>(result.find('\n'), 220));
+        };
+        shownItems = 0;
+        conversationStarted = true;
+        return true;
+    }
+    // Medium for a short question; high for the rest (composition, "why", suggestions).
+    std::string effortFor(const std::string& text) const {
+        if(effortChoice == 1) return "high";
+        if(effortChoice == 2) return "medium";
+        const auto lower = ofxOceanodeTimelineAssistant::lowerCopy(text);
+        const bool question = text.find('?') != std::string::npos;
+        const bool deep = lower.find("why") != std::string::npos || lower.find("suggest") != std::string::npos ||
+                          lower.find("how") != std::string::npos || lower.find("improve") != std::string::npos ||
+                          lower.find("idea") != std::string::npos;
+        return question && !deep && text.size() < 120 ? "medium" : "high";
+    }
+    void send() {
+        std::string text = ofxOceanodeRequesty::trim(input);
+        if(text.empty() || agent.busy()) return;
+        if(!conversationStarted && !startConversation()) return;
+        // The song's state goes with the first request the conversation keeps.
+        const bool first = !agent.hasConversation();
+        auto context = liveContext();
+        // What this request may change: the selection it goes with.
+        requestRef = context.ref;
+        requestRefValid = context.sequence() != nullptr;
+        edits.beginRequest(context.manager, context.sequence(), requestScope(context));
+        const auto& transport = container->getTransportState();
+        const auto block = ofxOceanodeTimelineAssistant::contextBlock(context, selectionText(context), transport.beatPosition,
+                                                                       transport.isPlaying, first);
+        agent.send(text, block + text, effortFor(text));
+        input[0] = '\0';
+        scrollToBottom = true;
+    }
+    void startLibrary() {
+        libraryStarted = true;
+        std::vector<ofxOceanodeTimelineAssistant::LibraryIndex::Root> roots;
+        if(auto* provider = ofxOceanodeTimelineAssistantProviders::provider())
+            for(const auto& root : provider->sampleRoots()) roots.push_back({root.path, root.label, root.rank});
+        library.scan(roots);
+    }
+
+    // ---- Drawing ----
+
+    void drawChat() {
+        using namespace ofxOceanodeTimelineAssistant;
+        const auto request = agent.requestCost();
+        const auto session = agent.sessionCost();
+        ImGui::TextDisabled(edits.enabled ? "Claude Opus 5.5 · reads and edits the timeline (one undo step per request)"
+                                          : "Claude Opus 5.5 · reads the timeline, changes nothing");
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 210);
+        ImGui::Text("request %s  session %s", dollarsText(request.dollars).c_str(), dollarsText(session.dollars).c_str());
+        if(ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            ImGui::Text("This request: %d calls, input %s, cache read %s, cache write %s, output %s", request.rounds,
+                        tokensText(request.input).c_str(), tokensText(request.cacheRead).c_str(),
+                        tokensText(request.cacheWrite).c_str(), tokensText(request.output).c_str());
+            ImGui::Text("Opus 5.5: $4 in, $20 out, $0.20 cache read, $5 cache write per million tokens.");
+            ImGui::EndTooltip();
+        }
+        // The conversation.
+        const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + 96.0f;
+        if(ImGui::BeginChild("##composerChat", ImVec2(0, -footer), true)) {
+            const auto items = agent.chat();
+            for(const auto& item : items) drawItem(item);
+            const auto live = agent.liveText();
+            const auto progress = agent.liveProgress();
+            if(!progress.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.6f, 0.7f, 1.0f));
+                ImGui::TextWrapped("%s", progress.c_str());
+                ImGui::PopStyleColor();
+            }
+            if(!live.empty()) ImGui::TextWrapped("%s", live.c_str());
+            if(agent.busy()) {
+                static const char* spinner = "|/-\\";
+                ImGui::TextDisabled("%c", spinner[(ImGui::GetFrameCount() / 8) % 4]);
+            }
+            if(items.size() != shownItems || agent.busy()) {
+                if(items.size() != shownItems || ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 40.0f) scrollToBottom = true;
+                shownItems = items.size();
+            }
+            if(scrollToBottom) { ImGui::SetScrollHereY(1.0f); scrollToBottom = false; }
+        }
+        ImGui::EndChild();
+        // Context.
+        auto context = liveContext();
+        ImGui::TextDisabled("Context: %s", selectionText(context).c_str());
+        ImGui::Checkbox("Use selection", &useSelection);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(70);
+        ImGui::InputTextWithHint("Bars##composerBars", "e.g. 5-8", barsOverride, sizeof(barsOverride));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90);
+        const char* efforts[] = {"Auto", "High", "Medium"};
+        ImGui::Combo("Effort##composerEffort", &effortChoice, efforts, 3);
+        ImGui::SameLine();
+        ImGui::Checkbox("Allow edits", &edits.enabled);
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Off: the assistant only reads and suggests; its edit tools refuse.");
+        // Input.
+        const bool busy = agent.busy();
+        ImGui::InputTextMultiline("##composerInput", input, sizeof(input), ImVec2(-1, 56), ImGuiInputTextFlags_WordWrap);
+        const bool shortcut = ImGui::IsItemFocused() && (ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl) &&
+                              ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+        ImGui::BeginDisabled(busy || input[0] == '\0');
+        if(ImGui::Button("Send") || (shortcut && !busy)) send();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!busy);
+        if(ImGui::Button("Stop")) agent.stop();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(busy || !agent.hasConversation());
+        if(ImGui::Button("Go")) quickSend("Go ahead.");
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Approve the plan it just proposed.");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(busy || !edits.stepRecorded);
+        if(ImGui::Button("Undo request")) undoRequest();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Takes back what the last request changed (also Cmd+Z in the timeline).");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(busy);
+        if(ImGui::Button("New conversation")) { agent.reset({}); shownItems = 0; conversationStarted = false; }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextDisabled("Cmd+Enter sends");
+        if(!loadError.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", loadError.c_str());
+    }
+
+    void drawItem(const ofxOceanodeTimelineAssistant::ChatItem& item) {
+        using Kind = ofxOceanodeTimelineAssistant::ChatItem::Kind;
+        switch(item.kind) {
+            case Kind::User:
+                ImGui::Spacing();
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.8f, 1.0f, 1.0f));
+                ImGui::TextWrapped("> %s", item.text.c_str());
+                ImGui::PopStyleColor();
+                break;
+            case Kind::Assistant: ImGui::TextWrapped("%s", item.text.c_str()); break;
+            case Kind::Progress:
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.6f, 0.7f, 1.0f));
+                ImGui::TextWrapped("%s", item.text.c_str());
+                ImGui::PopStyleColor();
+                break;
+            case Kind::Tool: ImGui::TextDisabled("  %s", item.text.c_str()); break;
+            case Kind::Error: ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", item.text.c_str()); break;
+            case Kind::Info: ImGui::TextDisabled("%s", item.text.c_str()); break;
+        }
+    }
+
+    void drawTaste() {
+        if(!tasteLoaded) {
+            ensureTasteProfile();
+            tasteText = readFile(tasteProfilePath());
+            tasteBuffer.assign(tasteText.begin(), tasteText.end());
+            tasteBuffer.resize(tasteText.size() + 16384, '\0');
+            tasteLoaded = true;
+            tasteDirty = false;
+        }
+        ImGui::TextWrapped("What you have told the assistant about your taste. It reads this at the start of every conversation; "
+                           "it overrides recipes where they disagree. Saved in %s.", tasteProfilePath().c_str());
+        if(ImGui::InputTextMultiline("##composerTaste", tasteBuffer.data(), tasteBuffer.size(), ImVec2(-1, -ImGui::GetFrameHeightWithSpacing() * 1.5f)))
+            tasteDirty = true;
+        ImGui::BeginDisabled(!tasteDirty);
+        if(ImGui::Button("Save")) {
+            std::ofstream file(tasteProfilePath());
+            file << std::string(tasteBuffer.data());
+            tasteDirty = false;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if(ImGui::Button("Reload")) tasteLoaded = false;
+        ImGui::SameLine();
+        ImGui::TextDisabled("Applies from the next conversation.");
+    }
+
+    void drawKnowledge() {
+        if(knowledgeFiles.empty()) knowledgeFiles = collectKnowledge();
+        ImGui::TextWrapped("Files read at the start of a conversation (with the instructions in %s/prompt.md). "
+                           "They are defaults and engine facts; the model's own musical knowledge leads.", addonFolder().c_str());
+        for(const auto& file : knowledgeFiles) {
+            std::error_code error;
+            const auto size = std::filesystem::file_size(file, error);
+            ImGui::BulletText("%s  (%s)", std::filesystem::path(file).filename().string().c_str(),
+                              error ? "missing" : (std::to_string(size / 1024 + 1) + " KB").c_str());
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", file.c_str());
+        }
+        ImGui::Spacing();
+        ImGui::Text("Sample library: %s", library.isReady() ? (std::to_string(library.size()) + " files indexed").c_str() : "indexing...");
+        if(ImGui::Button("Reload list")) knowledgeFiles = collectKnowledge();
+    }
+};

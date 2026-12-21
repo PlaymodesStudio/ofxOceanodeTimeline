@@ -1,0 +1,157 @@
+# Composition assistant (phases 1 and 2: read, explain, edit the music)
+
+The **Composer** panel (Window menu > Composer) is a chat column docked to
+the right of the timeline the first time it opens (moved anywhere after that,
+ImGui keeps it there). It lets you talk about the song on the timeline with Claude Opus
+5.5. It reads and explains the song (phase 1) and edits its music (phase 2):
+notes, drum rows, swing, harmony and key, clips, loop, tempo and track mutes,
+live, one undo step per request. Sounds, effects and the mixer are still
+suggestions in text (phase 3). Design: the "Timeline AI composition assistant
+— design" doc (claude.ai).
+
+## Using it
+
+- Type a question and press Send (Cmd+Enter). The reply streams in; Stop
+  ends the request at once (what streamed stays on screen; the request is not
+  kept in the conversation). New conversation starts over.
+- Context: what you selected in the last focused Timeline window (tracks,
+  clips and the bars they cover) goes with each request; uncheck "Use
+  selection" for the whole song, or type bars ("5-8").
+- Edits: a small request is done at once; for a bigger one the assistant
+  proposes a short plan and waits: press **Go** (or answer). Every request
+  that changes something is **one undo step**: **Undo request** in the panel,
+  or Cmd+Z in the timeline. **Allow edits** off makes it read-only again.
+  A selection is also the request's scope: tools refuse to change tracks or
+  bars outside it. If you edit a part while it works, it stops instead of
+  writing over you. Nothing changes while the timeline's padlock is on.
+- Effort: Auto uses `medium` for short factual questions and `high` for the
+  rest ("why", "suggest", "how", "improve"); High and Medium force one.
+- Cost: the top line shows the last request's cost and the session's; hover
+  for the token breakdown. Each finished request also prints its cost.
+- Taste tab: your taste profile (`bin/data/assistant/taste_profile.md`, made
+  from `assistant/taste_profile_default.md` the first time). It is read when a
+  conversation starts; an edit applies from the next conversation.
+- Knowledge tab: the knowledge files loaded, and the sample index's size.
+- Key: `bin/data/anthropic_api_key.txt` (the key alone). It is passed to
+  curl in a private temporary config file, never logged or shown.
+
+## How it works
+
+| Part | File |
+| --- | --- |
+| Song state as text (pure: model in, text out) | `src/Assistant/ofxOceanodeTimelineAssistantState.h` |
+| Read tools: definitions and live execution | `src/Assistant/ofxOceanodeTimelineAssistantTools.h` |
+| Edit tools: definitions, validation, the undo step | `src/Assistant/ofxOceanodeTimelineAssistantEdits.h` |
+| Agent loop: stream, tool rounds, cost | `src/Assistant/ofxOceanodeTimelineAssistantAgent.h` |
+| System prompt and context block | `src/Assistant/ofxOceanodeTimelineAssistantPrompt.h` |
+| What an audio addon adds (notes, mixer, samples) | `src/Assistant/ofxOceanodeTimelineAssistantProvider.h` |
+| Sample index | `src/Assistant/ofxOceanodeTimelineAssistantLibrary.h` |
+| The selection the editor publishes | `src/Assistant/ofxOceanodeTimelineAssistantSelection.h` |
+| The panel | `src/Assistant/ofxOceanodeTimelineAssistantController.h` |
+| Streaming Messages API transport (core) | `ofxOceanode/src/ofxOceanodeAnthropic.h` |
+| SC provider; Mixer Pro as text | `ofxOceanodeSuperCollider/src/integration/scTimelineAssistant.h`, `scAssistantMixer.h` |
+
+Everything is header-only, included from translation units the app already
+compiles (`ofxOceanodeTimelineAddon.cpp`, `ofxOceanodeSuperCollider.cpp`):
+the app's Xcode project needs no change. The timeline builds without the SC
+addon: SC knowledge, the mixer text and the sample roots come through the
+provider interface, which `scTimelineAssistant::install()` registers.
+
+- **Agent loop.** In the app process. A worker thread streams one request
+  (curl, server-sent events) and assembles the reply; the panel's `update()`
+  runs the tools on the main thread against the live model and starts the
+  next round, up to 16 tool rounds per request. Request settings: model
+  `claude-opus-5-5`, adaptive thinking with `display: "updates"` (the model's
+  short notes between tool calls show in the chat), `output_config.effort`,
+  `max_tokens` 64000, server-side refusal fallback (`fallbacks: "default"`),
+  strict tool schemas with eager input streaming (inputs are parsed strictly
+  and a bad one is returned to the model as `INVALID_JSON`). `stop_reason`
+  is checked before any tool runs (refusal, output limit).
+- **Prompt caching.** The prefix is frozen for a conversation: tools, then the
+  system prompt (`assistant/prompt.md`, the knowledge files, the taste
+  profile) with a cache breakpoint at its end; the history is append-only,
+  every block echoed back unchanged (thinking blocks with their signatures),
+  and a top-level `cache_control` caches the conversation up to its last
+  block. A request that ends without an answer is removed whole, so the
+  history never holds half a turn.
+- **State.** `get_state("song")` is a compact summary: tempo, harmony with
+  numerals, each track with its instrument, chain and strip, clips, Drum Grid
+  rows as steps grouped by identical bars, note patterns with their repeat
+  period, the Mute and FX tracks, then the mixer. The first request of a
+  conversation carries it, so most questions need no tool call.
+  `get_state("bars 5-8")`, `get_track` and `get_node` drill down.
+
+## Edit tools (phase 2)
+
+`set_notes`, `set_drum_row`, `set_swing`, `set_harmony`, `set_key`,
+`add_clip`, `set_clip`, `remove_clip`, `set_loop`, `set_tempo`,
+`set_track_muted`, `undo_last_change`. Notes and hits are written in the
+notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
+
+- **Validated whole.** A call is parsed and checked before anything changes;
+  a refusal says why and changes nothing. Writes address a clip's content, so
+  stretched, reversed or offset clips are refused; in a clip whose content
+  repeats, the first pass is written and every repeat plays it.
+- **Echo.** Each result shows what now plays there, as `get_track` prints it.
+- **One undo step per request.** The editor closes any open history edit on
+  every idle frame, so an edit cannot stay open across tool rounds. Instead
+  the first change of a request records a step (`beginTimelineEdit` /
+  `endTimelineEdit`) and later ones fold into it (`foldTimelineEdit`). The
+  step joins the Timeline window's undo order (`recordedSteps`, taken in the
+  editor's `draw`), so Cmd+Z reaches it; editors drop note selections when
+  content was replaced (`contentSerial`). `set_tempo` on the transport is a
+  step of its own in the global history.
+- **Your edits win.** Each part (a track, the harmony, the play settings) is
+  hashed when a request begins and after each of the assistant's writes; a
+  part that changed in between is refused. A user edit elsewhere makes the
+  next change a new step, so undo never takes the user's work.
+- **Scope.** The selection sent with the request bounds what may change.
+- **A rewritten note keeps what it had:** handle values (a per-note cutoff),
+  mutation and, when no velocity is given, its velocity; a new note takes
+  its neighbour's handle values.
+- **Drum rows.** A row is unrolled over the clip's content, the bars are
+  replaced, and it is folded back to the shortest pattern that plays the same.
+- **Stopped requests.** If tools already changed something, the rounds that
+  ran stay in the conversation (the model must know what it changed).
+
+Not built yet: "work on a copy" (saving a preset copy from code; today the
+undo step is the safety net), a flash on changed tracks, A/B.
+
+## Knowledge files
+
+- `assistant/prompt.md`: the instructions (phase-1 scope; the model's own
+  musical knowledge leads, recipes and notes are defaults).
+- `assistant/timeline/`: how the timeline works (tracks, clips, lanes, Drum
+  Grid, harmony following, Mute and FX tracks).
+- `assistant/recipes/`: style recipes, written as tendencies.
+- `ofxOceanodeSuperCollider/assistant/nodes/`: node notes (SampleBox,
+  AnalogBox with its matrix layout and the filter-made pitch glide,
+  SuperSaw, TB303, PolyComb with Follow input, Filter4Pole, WaspBox, Mixer
+  Pro with Adapt Wrap); `assistant/library/`: where sounds are.
+
+## Tests
+
+- `tests/assistant_edits_regression.py`: every edit tool on preset 68, bad
+  calls, one undo step per request, user edits in between, scope.
+- `tests/assistant_state_regression.py`: preset 68's timeline through the real
+  model: the song state's size and content, bars 5-8, one track, lookups.
+  Skipped when the preset is not in the app's data folder.
+- `ofxOceanodeSuperCollider/tools/assistant/mixer_state_test.py`: preset 68's
+  Mixer Pro as text.
+- `ofxOceanodeSuperCollider/tools/assistant/live_run.py`: a manual run of one
+  real conversation without the app (calls the API; a few tens of cents).
+
+## Size of the state (phase-1 gate: a whole song in about 5k tokens)
+
+Measured on preset 68 (2026-12-21) with the API's token counter: the first
+message of a conversation (context, the whole song's state and the mixer,
+6979 characters) is **3947 tokens**; the system prompt (instructions, 12
+knowledge files, taste profile) is 6918 tokens, cached. Building the state
+takes about 2 ms (unoptimized test build), so it is made on demand, not kept up to date
+while playing. The tests hold the timeline part under 6500 characters and the
+mixer under 2500 (about 1.77 characters a token).
+
+A live run (tools/assistant/live_run.py, two questions) cost $0.10 for "what is
+playing in bars 5-8?" (medium, one tool call) and $0.23 for "why is the low end
+muddy, and three ways to make the snare clearer" (high, 11 tool calls); the
+second read 141k tokens from the cache.

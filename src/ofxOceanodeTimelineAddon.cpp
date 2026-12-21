@@ -3,6 +3,7 @@
 #include "ofxOceanode.h"
 #include "ofxOceanodeShared.h"
 #include "ofxOceanodeTimelineController.h"
+#include "Assistant/ofxOceanodeTimelineAssistantController.h"
 #include "lfoTrack.h"
 #include "timelineTransport.h"
 #include "timelineHarmony.h"
@@ -528,4 +529,6 @@ void ofxOceanodeTimeline::setup(ofxOceanode& oceanode) {
     oceanode.registerModel<timelineTransport>("Timeline");
     oceanode.registerModel<timelineHarmony>("Timeline");
     oceanode.addController(std::make_shared<ofxOceanodeTimelineController>(container));
+    // The composition assistant (Window > Composer): reads and edits the timeline.
+    oceanode.addController(std::make_shared<ofxOceanodeTimelineAssistantController>(container));
 }

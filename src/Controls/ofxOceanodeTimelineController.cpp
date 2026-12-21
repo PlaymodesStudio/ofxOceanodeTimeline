@@ -1,4 +1,5 @@
 #include "ofxOceanodeTimelineController.h"
+#include "../Assistant/ofxOceanodeTimelineAssistantSelection.h"
 #include "Editors/ofxOceanodeTimelineEditorUi.h"
 #include "Editors/ofxOceanodeTimelinePresentation.h"
 #include "Editors/ofxOceanodeTimelineLaneEditorUi.h"
@@ -1870,6 +1871,21 @@ void ofxOceanodeTimelineController::drawSynthNavigation(ofxOceanodeTimelineManag
 }
 
 void ofxOceanodeTimelineController::drawBeforeWindows() {
+    {
+        // Content the composition assistant replaced (notes, rows, clips):
+        // before anything of this frame reads it (the floating piano roll and
+        // drum grid are drawn from here), this editor forgets the indices and
+        // gestures it held into it, as after an undo.
+        static std::map<const ofxOceanodeTimelineController*, uint64_t> contentSeen;   // per window
+        auto& seen = contentSeen[this];
+        if(seen != ofxOceanodeTimelineAssistant::contentSerial()) {
+            seen = ofxOceanodeTimelineAssistant::contentSerial();
+            innerDrag = {};
+            laneEditors = {};
+            clipDragMode = ClipDragMode::None;
+            groupDragSnapshot.clear();
+        }
+    }
     // Like MixerPro, wait for a newly opened synth to draw, then bring its tab forward.
     if(pendingSynthWindowFocusFrames > 0) {
         if(ImGui::FindWindowByName(pendingSynthWindowFocus.c_str())) {
@@ -1939,6 +1955,27 @@ void ofxOceanodeTimelineController::draw() {
     editorScreenSpans.clear();
     auto& timeline = container->getTimelineManager();
     lastTimelineDrawFrame = ImGui::GetFrameCount();
+    {
+        // The composition assistant's context: the selection of the Timeline
+        // window last focused (Assistant/ofxOceanodeTimelineAssistantSelection.h).
+        auto& published = ofxOceanodeTimelineAssistant::publishedSelection();
+        const auto ref = ofxOceanodeTimelineManager::normalizedRef(scopeRef());
+        if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || !published.valid || published.ref == ref) {
+            published.ref = ref;
+            published.valid = timeline.findTimeline(ref) != nullptr;
+            published.trackIds = selectedTracks;
+            published.clips = selectedClips;
+        }
+        // What the assistant changed: its undo steps join this window's undo
+        // order (Cmd+Z reaches them), and editors forget indices into content it replaced.
+        auto& steps = ofxOceanodeTimelineAssistant::recordedSteps();
+        for(auto it = steps.begin(); it != steps.end();) {
+            if(*it != nullptr && *it != shownSequence) { ++it; continue; }
+            undoOrder.push_back(const_cast<ofxOceanodeTimelineSequence*>(*it));
+            redoOrder.clear();
+            it = steps.erase(it);
+        }
+    }
     // The edit lock (the toolbar's padlock): clips, curves, tracks and
     // markers are read-only; transport, loop, scrolling and zoom are not.
     const bool editLocked = timeline.isEditLocked();
