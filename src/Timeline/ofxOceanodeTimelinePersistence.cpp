@@ -1012,6 +1012,7 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
         if(h.degreeShift != 0) harmony["shift"] = h.degreeShift;
         if(h.inversion != 0) harmony["inversion"] = h.inversion;
         if(h.negative) harmony["negative"] = true;
+        if(h.glide >= 0.0f) harmony["glide"] = h.glide;
         for(const auto& key : h.keys) harmony["keys"].push_back({{"beat", key.beat}, {"tonic", key.tonic}, {"mode", key.mode}});
         for(const auto& chord : h.chords)
         {
@@ -1204,6 +1205,7 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
         harmony.degreeShift = std::clamp(h.value("shift", 0), -7, 7);
         harmony.inversion = std::clamp(h.value("inversion", 0), 0, 3);
         harmony.negative = h.value("negative", false);
+        harmony.glide = h.contains("glide") && h["glide"].is_number() ? std::clamp(h["glide"].get<float>(), 0.0f, 16.0f) : -1.0f;
         if(h.contains("followers") && h["followers"].is_array())
             for(const auto& f : h["followers"]) if(f.is_string()) harmony.followers.push_back(f.get<std::string>());
         if(h.contains("keys") && h["keys"].is_array())

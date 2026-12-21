@@ -3472,6 +3472,16 @@ void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
         ofxOceanodeTimelineHarmonyTheory::scaleAt(harmony, beat, harmony.follow, root, degrees);
         std::string text = std::to_string(root) + ":";
         for(float d : degrees) text += std::to_string(static_cast<int>(d)) + ",";
+        // The chord-change glide, in seconds at the timeline's tempo (sent
+        // again when the tempo moves it; off: the follower keeps its own).
+        float glideSeconds = -1.0f;
+        if(sequence->harmony.glide >= 0.0f) {
+            auto transport = transportFor(ref);
+            const float bpm = std::max(1.0f, transport != nullptr ? transport->getState().bpm
+                                       : container->getRootTransport() != nullptr ? container->getRootTransport()->getState().bpm : 120.0f);
+            glideSeconds = ofClamp(sequence->harmony.glide * 60.0f / bpm, 0.0f, 10.0f);
+            text += "|g" + std::to_string(static_cast<int>(std::lround(glideSeconds * 1000.0f)));
+        }
         for(const auto& follower : harmony.followers) {
             // Only when what it should take changes: a hand edit in between stays.
             const std::string sentKey = timeSourceId(ref) + "|" + follower;
@@ -3487,6 +3497,10 @@ void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
             if(found == nodes.end() || found->second == nullptr) continue;
             auto& model = found->second->getNodeModel();
             auto& group = model.getParameterGroup();
+            // (The glide first: the change that follows slides by it.)
+            if(glideSeconds >= 0.0f && group.contains("Shift Glide") &&
+               std::abs(model.getParameter<float>("Shift Glide").get() - glideSeconds) > 1e-4f)
+                model.getParameter<float>("Shift Glide").set(glideSeconds);
             if(group.contains("Scale Root")) model.getParameter<int>("Scale Root").set(root);
             if(group.contains("Scale")) model.getParameter<std::vector<float>>("Scale").set(degrees);
             // (Following: its scale applies.)

@@ -2066,8 +2066,12 @@ struct ofxOceanodeTimelineHarmony {
     // too), Inversion (which chord tone is the bass, chords with no slash).
     int transpose = 0, degreeShift = 0, inversion = 0;
     bool negative = false;
+    // The chord-change glide: beats a change of chord or key takes to reach
+    // the notes its Global Pitch followers hold (set as their Shift Glide, in
+    // seconds at the timeline's tempo). < 0: off, they keep their own.
+    float glide = -1.0f;
     bool transformed() const { return transpose != 0 || degreeShift != 0 || inversion != 0 || negative; }
-    bool empty() const { return !shown && keys.empty() && chords.empty() && followers.empty() && !transformed(); }
+    bool empty() const { return !shown && keys.empty() && chords.empty() && followers.empty() && !transformed() && glide < 0.0f; }
 };
 
 class ofxOceanodeTimelineSequence {

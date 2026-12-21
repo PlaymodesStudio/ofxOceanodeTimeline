@@ -2605,6 +2605,20 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         if(ImGui::IsItemHovered())
             ImGui::SetTooltip("Negative harmony (as Global Pitch's): each chord mirrored around its key's axis,\n"
                               "between the tonic's minor and major third. In C: C becomes Cm, G7 becomes Dm7b5, F becomes Gm.");
+        // The chord-change glide (beats; off: the followers keep their own).
+        ImGui::SameLine(0.0f, 4.0f * scale);
+        ImGui::SetNextItemWidth(52.0f * scale);
+        float glide = std::max(0.0f, harmony.glide);
+        const bool glideOn = harmony.glide >= 0.0f;
+        if(!glideOn) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
+        if(ImGui::DragFloat("##harmonyGlide", &glide, 0.01f, 0.0f, 16.0f, glideOn ? "Gl %.2g" : "Gl off", ImGuiSliderFlags_AlwaysClamp) &&
+           (glide != harmony.glide)) { edit(); harmony.glide = glide; }
+        if(!glideOn) ImGui::PopStyleVar();
+        if(ImGui::IsItemClicked(ImGuiMouseButton_Right) && glideOn) { edit(); harmony.glide = -1.0f; }
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("Glide: beats a chord or key change takes to slide the notes its Global Pitch followers hold\n"
+                              "(set as their Shift Glide, in seconds at this timeline's tempo).\n"
+                              "Drag, or double-click to type; right-click: off (the followers keep their own glide).");
     }
     ImGui::PopClipRect();
     // The harmony as it sounds (what the blocks name and the keyboards show):

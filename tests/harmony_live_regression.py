@@ -24,7 +24,9 @@ public:
     ofParameter<int> root;
     ofParameter<std::vector<float>> scale;
     ofParameter<bool> bypass;
+    ofParameter<float> shiftGlide;
     void setup() override {
+        addParameter(shiftGlide.set("Shift Glide", 0.25f, 0.0f, 10.0f));
         addParameterDropdown(root, "Scale Root", 0, {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"});
         addParameter(scale.set("Scale", {0, 2, 4, 5, 7, 9, 11}, {0}, {11}));
         addParameter(bypass.set("Scale Bypass", true));
@@ -157,6 +159,25 @@ int main(int, char**) {
         model.applyHarmonyFollowers();
         check(gp.root.get() == 2 && gp.scale.get() == std::vector<float>({0, 3, 7}), "Shifted +1: it takes Dm");
         sequence->harmony.degreeShift = 0;
+        // The chord-change glide: their Shift Glide, in seconds at the tempo.
+        model.applyHarmonyFollowers();
+        check(std::abs(gp.shiftGlide.get() - 0.25f) < 1e-4f, "Glide off: the follower keeps its own");
+        owner->getTransport()->setBpm(120.0f);
+        sequence->harmony.glide = 1.0f;
+        model.applyHarmonyFollowers();
+        check(std::abs(gp.shiftGlide.get() - 0.5f) < 1e-3f, "Glide 1 beat at 120 BPM: 0.5 s (" + ofToString(gp.shiftGlide.get()) + ")");
+        owner->getTransport()->setBpm(60.0f);
+        model.update();
+        model.applyHarmonyFollowers();
+        check(std::abs(gp.shiftGlide.get() - 1.0f) < 1e-3f, "The tempo halved: 1 s (" + ofToString(gp.shiftGlide.get()) + ")");
+        sequence->harmony.glide = 40.0f;
+        model.applyHarmonyFollowers();
+        check(gp.shiftGlide.get() <= 10.0f, "Never past Global Pitch's range");
+        sequence->harmony.glide = -1.0f;
+        gp.shiftGlide = 0.3f;
+        model.applyHarmonyFollowers();
+        check(std::abs(gp.shiftGlide.get() - 0.3f) < 1e-4f, "Off again: a hand value stays");
+        owner->getTransport()->setBpm(120.0f);
         sequence->harmony.followers.clear();
     }
     // A Follow lane: its notes move with a knob, and back.
@@ -213,6 +234,7 @@ int main(int, char**) {
     sequence->harmony.degreeShift = 2;
     sequence->harmony.inversion = 1;
     sequence->harmony.negative = true;
+    sequence->harmony.glide = 0.5f;
     model.endTimelineEdit(*sequence);
     model.getViewState().harmonyUnfolded = true;
     const auto saved = model.toJson();
@@ -220,7 +242,7 @@ int main(int, char**) {
     model.fromJson(saved);
     sequence = model.timelineFor(model.timelinesOfCanvas("").front());
     const auto& l = sequence->harmony;
-    check(l.transpose == -5 && l.degreeShift == 2 && l.inversion == 1 && l.negative && model.getViewState().harmonyUnfolded, "Knobs and fold saved and loaded");
+    check(l.transpose == -5 && l.degreeShift == 2 && l.inversion == 1 && l.negative && l.glide == 0.5f && model.getViewState().harmonyUnfolded, "Knobs and fold saved and loaded");
     model.beginTimelineEdit(*sequence);
     sequence->harmony.transpose = 4;
     model.endTimelineEdit(*sequence);

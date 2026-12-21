@@ -499,3 +499,9 @@ one-octave keyboard of the notes it sounds (the bass brighter).
   scale-snapping follower nor a lane following as bass (it takes the root).
 - The knobs are saved with the harmony (only when set) and undone with the
   timeline. Test: `tests/harmony_live_regression.py`.
+- **Gl** (Glide, 2026-12-21): the chord-change glide, in beats. Set, it becomes
+  every Global Pitch follower's Shift Glide (the glide of a Scale or root
+  change), in seconds at the timeline's tempo, sent again when the tempo moves
+  it (clamped to Global Pitch's 10 s). Off (right-click; the default), the
+  followers keep their own glide, and a value set by hand stays. Follow lanes
+  don't glide: their notes are re-pitched, which needs Retrigger/Glide (not built).
