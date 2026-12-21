@@ -184,6 +184,14 @@ public:
                                  float /*value*/) { return false; }
     virtual ofxOceanodeAbstractParameter* stripControlParameter(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/,
                                                                 const std::string& /*control*/) { return nullptr; }
+    // Mute tracks (ofxOceanodeTimelineMuteTracks.inl): a strip's mute gate, a
+    // number parameter (0 open .. 1 silent) the timeline drives like any
+    // other: made on demand and kept while its strip lives, never saved,
+    // gliding by setStripMuteGlide (ms) in the audio. Best given a backend
+    // that takes timestamped values (ofxOceanodeScheduling), so the gaps land
+    // on the grid. nullptr: this mixer has none.
+    virtual ofxOceanodeAbstractParameter* stripMuteGate(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/) { return nullptr; }
+    virtual bool setStripMuteGlide(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, float /*milliseconds*/) { return false; }
     virtual bool setMixerStripLook(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, const std::string& /*name*/,
                                    const ofColor& /*color*/) { return false; }
     // Its level, as channelLevel (negative: none).

@@ -127,6 +127,24 @@ public:
     // out. Returns the pasted keyframes' indexes.
     std::vector<int> pasteGlobalKeyframes(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
                                           const std::string& clipId, double timelineBeat);
+    // ---- Mute Track (see ofxOceanodeTimelineTrack::isMuteTrack) ----
+    // A new one, targeting every channel track. Any number per timeline.
+    std::string createMuteTrack(ofxOceanodeTimelineSequence& sequence, const std::string& requestedName = "Mute");
+    // Whether `mute` silences `candidate` (both of `sequence`): its rule.
+    static bool muteTrackTargets(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& mute,
+                                 const ofxOceanodeTimelineTrack& candidate);
+    // The tracks a Mute Track can target: channel tracks, returns and groups
+    // (the master has no gate), and plain folders (for the channels in them).
+    static bool muteTrackTargetable(const ofxOceanodeTimelineTrack& candidate);
+    // Its rule, edited (true when it changed): `candidate` in or out of it,
+    // keeping every other track where it is; all channel tracks or only the
+    // listed ones (the list is rewritten so no target changes); the glide.
+    bool setMuteTrackTarget(ofxOceanodeTimelineSequence& sequence, const std::string& muteId, const std::string& candidateId, bool on);
+    bool setMuteTrackAll(ofxOceanodeTimelineSequence& sequence, const std::string& muteId, bool all);
+    bool setMuteTrackGlide(ofxOceanodeTimelineSequence& sequence, const std::string& muteId, float milliseconds);
+    // The Mute Track's mixer strips found in the patch now (for its header):
+    // targets with a strip, and how many targets found none.
+    int muteTrackStripCount(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& mute, int* missing = nullptr) const;
     // ---- Marker Track (see ofxOceanodeTimelineTrack::isMarkerTrack) ----
     // One per timeline: returns the existing one's id when there is one.
     std::string createMarkerTrack(ofxOceanodeTimelineSequence& sequence, const std::string& requestedName = "Markers");
@@ -1974,6 +1992,20 @@ private:
     // on demand, to answer a playback question or pass a live change on.
     void syncPlayerList();
     void syncPlayer(Player& player);
+    // Mute Tracks (ofxOceanodeTimelineMuteTracks.inl). A target's strip gate:
+    // its path as `sequence` keeps paths, and where its glide goes.
+    struct MuteTarget { std::string path; ofxOceanodeNodeModel* mixer = nullptr; int kind = 0, index = -1; };
+    std::vector<MuteTarget> muteTargetsOf(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& mute) const;
+    // Their strips only (no path, nothing made): what the hash and the editor read.
+    std::vector<MuteTarget> muteStripsOf(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& mute) const;
+    // syncPlayer's part: a hash of every Mute Track's targets now (0: none),
+    // so the copy follows strips found again; then the copy given bindings
+    // to them. The strips take the glides, and a gate no Mute Track drives
+    // any more stays bound, resting open (it would hold its last value).
+    uint64_t muteTracksSignature(const ofxOceanodeTimelineSequence& sequence) const;
+    void bindMuteTracks(ofxOceanodeTimelineSequence& copy, const ofxOceanodeTimelineSequence& source);
+    // Every gate path each timeline's Mute Tracks have driven (as it keeps paths).
+    std::map<const ofxOceanodeTimelineSequence*, std::set<std::string>> muteGatesDriven;
     // The engine playing a timeline, current with it (its player made if
     // the timeline has none yet); nullptr on an engine, or for no timeline.
     ofxOceanodeTimelineManager* syncedEngine(const TimelineRef& ref);

@@ -199,6 +199,55 @@ It saves `"markerPort"` and installs the port in `loadBeforeConnections`,
 before the timeline loads, as it does the routers. A change of the value
 seeks the timeline (`trackMarkerBeat`, `seekTimeline`).
 
+## Mute Track
+
+A Mute Track (`isMuteTrack`, `createMuteTrack`, "+ Track > Mute track"; any
+number per timeline) silences other tracks' mixer strips while one of its
+blocks is on. Each clip holds one Toggle lane (a one-row Multi Gate, made by
+`createClip`). Its rule says what it targets, by track id: `muteAll` (every
+channel track, those added later too, except the ones in `muteTracks`) or
+only the tracks in `muteTracks`; returns and groups only when listed (their
+tails ring through the gaps otherwise), the master never (it has no gate); a
+plain folder listed stands for the channel tracks in it. `muteGlideMs` is the
+fade each way. `muteTrackTargets` applies the rule, `setMuteTrackTarget`,
+`setMuteTrackAll` (rewrites the list so the targets stay) and
+`setMuteTrackGlide` edit it.
+
+The saved track has no bindings (`addBinding` refuses it; a file's are
+dropped on load). The engine's played copy gets them
+(`ofxOceanodeTimelineMuteTracks.inl`, `bindMuteTracks` from `syncPlayer`, before
+`makeAbsolute`): one binding per target strip's mute gate, the audio-graph
+provider's `stripMuteGate` (Mixer Pro: a hidden, never saved parameter whose
+strip synth glides `\mgate` by `\mglide`), in Max mode, so several Mute
+Tracks on one strip add up as OR, and the lanes' `bindingIds` are those
+bindings. From there it is ordinary automation: the gate parameter has a
+scheduling target, so each block's edges go out timestamped with the notes,
+and corrections, loop wraps and latency work as for any lane. The copy's
+latency is the track's own minus the glide: a fade out ends on the block's
+start (a hit there is already silent), a fade in ends on its end (the next
+hit's attack is whole). Blocks back to back have no retrigger gap
+(`laneRetriggerGapBeats`). Its bindings are in `zeroWhenInactiveBindingsCache`
+whether the track is audible or not: the gates rest open outside its clips,
+while stopped and while it is muted.
+
+The copy follows the patch: `muteTracksSignature` (strips found from the
+tracks, their gate paths and mixers) joins `sourceSequenceSignature` in
+`syncPlayer`'s rebuild test, so a strip moved or a mixer loaded again rebinds
+without any edit, and the rule's edits stay out of the saved bindings and
+their undo. The strips take the longest glide among the Mute Tracks on them
+(`setStripMuteGlide`). A gate a timeline's Mute Tracks drove and no longer
+drive (untargeted, or the track deleted) stays bound in the copy to a track
+with no clips (`~muteRest`, `muteGatesDriven`), resting open: dropped, the
+scheduler's correction would land on the value in effect, closed mid-block.
+
+The controller draws the rule as a button on the pad (`-> All`, `-> All but
+1`...) with a popup of the targetable tracks and the glide, and every
+targetable track's menu has "Mute tracks" with a tick per Mute Track
+(`Controls/ofxOceanodeTimelineMuteTrackUi.h`). The track is single-row in the
+Targets view; its clips are edited in the clip editor like any Toggle lane.
+Mute Tracks in macro timelines placed by clips are not resolved (only a
+timeline's own engine copy binds them). `tests/mute_track_regression.py`.
+
 ## Arrangement and scope presentation
 
 Track folders are tracks with `isFolder` (no bindings or clips); a track's

@@ -1922,7 +1922,7 @@ std::string ofxOceanodeTimelineManager::addBinding(ofxOceanodeTimelineSequence& 
                                                    ofxOceanodeTimelineAutomationMode mode) {
     auto* track = getTrack(sequence, trackId);
     if(track == nullptr || track->isWaveTrack || track->isGlobalTrack || track->isFolder || track->isMacroTrack() ||
-       track->isMorphTrack || track->isMarkerTrack || container == nullptr || !isStepLaneCompatible(parameter)) return std::string();
+       track->isMorphTrack || track->isMarkerTrack || track->isMuteTrack || container == nullptr || !isStepLaneCompatible(parameter)) return std::string();
 
     // A gated macro's Active belongs to its macro track.
     if(isGatedMacroActive(parameter)) return std::string();
@@ -2938,6 +2938,16 @@ std::string ofxOceanodeTimelineManager::createClip(ofxOceanodeTimelineSequence& 
     ++sequence.nextClipNumber;
     track->clips.push_back(std::move(clip));
     invalidateEvaluationIndexes();
+    // A Mute Track's clip comes with its one Toggle lane (its gates).
+    if(track->isMuteTrack) {
+        const auto id = track->clips.back().id;
+        const auto laneId = createLane(sequence, trackId, id, "Mute", ofxOceanodeTimelineLaneType::MultiGate);
+        if(auto* lane = getLane(sequence, trackId, id, laneId)) {
+            lane->multiRowCount = 1;   // a Toggle: one row
+            lane->multiGateRows.resize(1);
+        }
+        return id;
+    }
     return track->clips.back().id;
 }
 
@@ -4993,6 +5003,8 @@ bool ofxOceanodeTimelineManager::isTrackSoloed(const ofxOceanodeTimelineTrack& t
 
 bool ofxOceanodeTimelineManager::isTrackAudible(const ofxOceanodeTimelineTrack& track) const {
     if(isTrackMutedWithFolders(track)) return false;
+    // A Mute Track is solo-safe: soloing a track keeps the gaps it cuts.
+    if(track.isMuteTrack) return true;
     // Solo is scoped to the track's own sequence (a macro timeline's solo
     // leaves the main timeline alone, and the other way round).
     // Without any solo (the usual case) skip the walk up each track's folders.
@@ -5126,8 +5138,9 @@ bool ofxOceanodeTimelineManager::setTrackLatencyOffset(ofxOceanodeTimelineSequen
 
 bool ofxOceanodeTimelineManager::setTrackSolo(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, bool solo) {
     auto* track = getTrack(sequence, trackId);
-    // (A Marker Track plays nothing: its solo would silence every other track.)
-    if(track == nullptr || track->isMarkerTrack) return false;
+    // (A Marker Track plays nothing: its solo would silence every other track.
+    // A Mute Track's neither: it only silences.)
+    if(track == nullptr || track->isMarkerTrack || track->isMuteTrack) return false;
     // Setting it by hand replaces what a Toggle lane drove, until a lane
     // drives it again (on the engine playing the timeline).
     bool wasDriven = false;

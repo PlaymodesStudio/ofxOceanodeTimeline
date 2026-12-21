@@ -660,6 +660,12 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         trackJson["channelSource"] = track.channelSource;
         trackJson["channelCanvas"] = track.channelCanvas;
     }
+    if(track.isMuteTrack) {
+        trackJson["isMuteTrack"] = true;
+        trackJson["muteAll"] = track.muteAll;
+        trackJson["muteTracks"] = track.muteTracks;
+        trackJson["muteGlideMs"] = track.muteGlideMs;
+    }
     if(track.isMarkerTrack) {
         trackJson["isMarkerTrack"] = true;
         trackJson["markers"] = ofJson::array();
@@ -1966,6 +1972,26 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 track.noteGroups.push_back(group);
             }
             normalizeNoteGroups(track);
+        }
+
+        // A Mute Track: its rule. Its bindings are its played copy's only
+        // (ofxOceanodeTimelineMuteTracks.inl): any in the file are dropped.
+        track.isMuteTrack = !track.isWaveTrack && !track.isGlobalTrack && !track.isFolder && track.macroCanvas.empty() &&
+                            !track.isMorphTrack && !track.isMarkerTrack && !track.isChannelTrack() && !track.isMixerTrack() &&
+                            trackJson.value("isMuteTrack", false);
+        if(track.isMuteTrack) {
+            track.solo = false;   // (it has no solo: see setTrackSolo)
+            track.muteAll = trackJson.value("muteAll", true);
+            track.muteGlideMs = ofClamp(trackJson.value("muteGlideMs", 10.0f), 0.0f, 100.0f);
+            track.muteTracks.clear();
+            if(trackJson.contains("muteTracks") && trackJson["muteTracks"].is_array())
+                for(const auto& id : trackJson["muteTracks"])
+                    if(id.is_string() && std::find(track.muteTracks.begin(), track.muteTracks.end(), id.get<std::string>()) == track.muteTracks.end())
+                        track.muteTracks.push_back(id.get<std::string>());
+            track.bindings.clear();
+            track.noteGroups.clear();
+            for(auto& clip : track.clips)
+                for(auto& lane : clip.lanes) { lane.bindingIds.clear(); lane.hiddenBindingIds.clear(); }
         }
 
         sequence.tracks.push_back(std::move(track));

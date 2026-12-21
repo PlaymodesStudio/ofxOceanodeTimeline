@@ -3786,3 +3786,6 @@ std::string ofxOceanodeTimelineManager::fillFromHarmony(ofxOceanodeTimelineSeque
     reharmonize(sequence);
     return clipId;
 }
+
+// Mute Tracks: beside the channel lookups they resolve their targets with.
+#include "Timeline/ofxOceanodeTimelineMuteTracks.inl"

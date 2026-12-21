@@ -596,6 +596,9 @@ def main(*, cases=CASES, extra_sources=(), extra_includes=()):
             '    return value;\n'
             '}\n'
             'bool ofxOceanodeTimelineManager::macrosActive(Player&) const { return true; }\n'
+            # Mute Tracks find their strips through channel tracks: none here.
+            'uint64_t ofxOceanodeTimelineManager::muteTracksSignature(const ofxOceanodeTimelineSequence&) const { return 0; }\n'
+            'void ofxOceanodeTimelineManager::bindMuteTracks(ofxOceanodeTimelineSequence&, const ofxOceanodeTimelineSequence&) {}\n'
             # A channel action's patch part (canvas edits, mixer strips): none here.
             'bool ofxOceanodeTimelineManager::stepLinkedPatch(const SequenceSnapshot&, bool) { return true; }\n'
             'ofxOceanodeContainer* ofxOceanodeTimelineManager::canvasContainer(const std::string& canvas) const '

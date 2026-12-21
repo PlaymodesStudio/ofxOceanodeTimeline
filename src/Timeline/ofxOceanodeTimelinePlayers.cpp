@@ -768,12 +768,14 @@ void ofxOceanodeTimelineManager::syncPlayer(Player& player) {
     // schedule stays: an edit through the setters invalidates it on the
     // engine too (invalidateSchedule), and the scheduler repairs a direct
     // change to the content as it always did.
-    const uint64_t signature = sourceSequenceSignature(*sequence);
+    // (Mute Tracks: and the strips their rules find now.)
+    const uint64_t signature = sourceSequenceSignature(*sequence) ^ (muteTracksSignature(*sequence) * 0x9E3779B97F4A7C15ULL);
     engine.waveAudioProvider = waveAudioProvider; // Wave tracks play on it too, keyed apart
     if(player.sourceSequence != sequence || player.sourceSignature != signature) {
         engine.releaseWaveClips(engine.playedSequence, sequence);
         engine.playedSequence = *sequence;
         engine.playedSequence.base = nullptr;
+        bindMuteTracks(engine.playedSequence, *sequence);
         makeAbsolute(engine.playedSequence, rootCanvas(player.ref.canvas) ? std::string() : player.ref.canvas);
         engine.invalidateEvaluationIndexes();
         // Another timeline altogether (a load): none of its solos are driven yet.

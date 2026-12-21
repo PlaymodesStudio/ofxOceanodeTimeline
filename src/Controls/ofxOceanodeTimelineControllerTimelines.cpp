@@ -880,6 +880,10 @@ void ofxOceanodeTimelineController::drawAddTrackMenu(ofxOceanodeTimelineManager&
                      "section they start. Numbered in time order from 0; a Timeline node pointing at\n"
                      "this timeline gets Go To Marker, which jumps to the marker of that number.");
     }
+    if(ImGui::MenuItem("Mute track")) made(timeline.createMuteTrack(host));
+    tip("Gates that silence other tracks: while one of its blocks is on, the mixer strips of the\n"
+        "tracks it targets (every channel track, or the ones ticked in its Targets) fade out,\n"
+        "on the grid with the notes; returns keep ringing. Several can target different tracks.");
     {
         // Keyframes of the whole patch of this timeline's canvas. One at most.
         const bool hasOne = ofxOceanodeTimelineManager::globalTrackOf(constHost) != nullptr;

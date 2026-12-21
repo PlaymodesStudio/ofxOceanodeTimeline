@@ -2,6 +2,7 @@
 #include "Editors/ofxOceanodeTimelineEditorUi.h"
 #include "Editors/ofxOceanodeTimelinePresentation.h"
 #include "Editors/ofxOceanodeTimelineLaneEditorUi.h"
+#include "ofxOceanodeTimelineMuteTrackUi.h"
 
 #include "ofxOceanodeContainer.h"
 #include "ofxOceanodeParameter.h"
@@ -5166,7 +5167,7 @@ void ofxOceanodeTimelineController::draw() {
         // regardless of its own collapsed flag.
         // (A Macro Morphing Track neither: it has no bindings.)
         const bool singleRowTrack = !targetsView || trackCollapsed || track.isWaveTrack || track.isGlobalTrack || track.isMacroTrack() ||
-                                    track.isMorphTrack || track.isMarkerTrack;
+                                    track.isMorphTrack || track.isMarkerTrack || track.isMuteTrack;
         // Its row's height in the Clips view: its own once its bottom edge
         // was dragged, the view's default one otherwise.
         // (A Marker Track's pad has its buttons on the first row: it can be
@@ -5245,7 +5246,7 @@ void ofxOceanodeTimelineController::draw() {
             editorState.lastClipForTrack[track.id] = editorClip->id;
             expandClipLanes(track, editorClip->id);
         };
-        const bool addLaneButton = editorClip != nullptr && !track.isWaveTrack;
+        const bool addLaneButton = editorClip != nullptr && !track.isWaveTrack && !track.isMuteTrack;   // (one Toggle lane)
         // ---- The pad's rows (see padRow) ----
         // First row, from the left: fold arrow, colour, name, settings and
         // +; against the right edge: M and S, with the latency correction
@@ -5272,10 +5273,13 @@ void ofxOceanodeTimelineController::draw() {
         // (A Marker Track's are always on the first row, against the right
         // edge, where it has no M or S.)
         constexpr float kKeyNavGap = 2.0f;
-        const bool keyButtons = track.isGlobalTrack || track.isMarkerTrack;
+        // A Mute Track's Targets button (what it silences) sits there too.
+        const std::string muteTargetsLabel = track.isMuteTrack
+            ? "-> " + ofxOceanodeTimelineMuteTrackUi::targetsLabel(scope(timeline), track) : std::string();
+        const bool keyButtons = track.isGlobalTrack || track.isMarkerTrack || track.isMuteTrack;
         const bool keysOnFirstRow = track.isMarkerTrack || !pad.hasSecondRow;
         const float keysY = keysOnFirstRow ? pad.y : pad.secondY;
-        const float globalKeysWidth = !keyButtons ? 0.0f
+        const float globalKeysWidth = !keyButtons ? 0.0f : track.isMuteTrack ? padButtonWidth(muteTargetsLabel.c_str())
             : padButtonWidth("<") + kKeyNavGap + padButtonWidth(track.isMarkerTrack ? "+" : "+ Key") + kKeyNavGap + padButtonWidth(">");
         const float globalKeysX = (track.isMarkerTrack || pad.hasSecondRow ? pad.right : firstRowRight) - globalKeysWidth;
         if(keyButtons && keysOnFirstRow) firstRowRight = globalKeysX - padSpacing;
@@ -5401,7 +5405,7 @@ void ofxOceanodeTimelineController::draw() {
         // nothing to fold, so it gets no arrow.
         const ImVec2 arrowAt(pad.arrowX, pad.y);
         if(track.isMacroTrack() || track.isMorphTrack) drawFoldArrow(dl, arrowAt, track.macroUnfolded);
-        else if(targetsView && !track.isWaveTrack && !track.isGlobalTrack && !track.isMorphTrack && !track.isMarkerTrack)
+        else if(targetsView && !track.isWaveTrack && !track.isGlobalTrack && !track.isMorphTrack && !track.isMarkerTrack && !track.isMuteTrack)
             drawFoldArrow(dl, arrowAt, !trackCollapsed);
         else if(editorArrow) drawFoldArrow(dl, arrowAt, editorOpenHere, editorArrowHovered ? IM_COL32(255, 255, 255, 255) : labelTextColor);
         if(editorArrowHovered && !ImGui::IsAnyItemActive())
@@ -5477,7 +5481,7 @@ void ofxOceanodeTimelineController::draw() {
             } else if((track.isMacroTrack() || track.isMorphTrack) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && overArrowSlot) {
                 if(auto* editTrack = timeline.getTrack(scope(timeline), track.id)) editTrack->macroUnfolded = !track.macroUnfolded;
             } else if(targetsView && !track.isWaveTrack && !track.isGlobalTrack && !track.isMorphTrack && !track.isMarkerTrack &&
-                      ImGui::IsMouseClicked(ImGuiMouseButton_Left) && overArrowSlot) {
+                      !track.isMuteTrack && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && overArrowSlot) {
                 if(auto* editTrack = timeline.getTrack(scope(timeline), track.id)) editTrack->collapsed = !trackCollapsed;
             } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
                 pendingTrackId = track.id;
@@ -5582,6 +5586,14 @@ void ofxOceanodeTimelineController::draw() {
                 if(found) seekShownTimeline(timeline, target);
             }
         }
+        if(track.isMuteTrack) {
+            // ---- A Mute Track's targets (the popup chooses them) ----
+            ImGui::PushStyleColor(ImGuiCol_Text, labelTextColor);
+            ImGui::SetCursorScreenPos(ImVec2(globalKeysX, keysY));
+            if(ofxOceanodeTimelineMuteTrackUi::drawTargetsButton(timeline, scope(timeline), track, muteTargetsLabel))
+                anyClipInteractionClaimedThisFrame = true;
+            ImGui::PopStyleColor();
+        }
         if(track.isMarkerTrack) {
             // ---- First row, after the name: a Marker Track's marker buttons ----
             int step = 0;
@@ -5624,11 +5636,14 @@ void ofxOceanodeTimelineController::draw() {
             ImGui::SetCursorScreenPos(ImVec2(pad.muteX, pad.y));
             if(playbackToggle("trackMute" + track.id, "M", track.muted, "Mute track"))
                 timeline.setTrackMuted(scope(timeline), track.id, !track.muted);
-            ImGui::SameLine();
-            // Shows the solo playback uses, which a Toggle lane may be driving.
-            const bool soloed = track.solo; // (a Toggle lane driving it is the engine's playback state)
-            if(playbackToggle("trackSolo" + track.id, "S", soloed, "Solo track (multiple solos allowed)"))
-                timeline.setTrackSolo(scope(timeline), track.id, !soloed);
+            // (A Mute Track has no S: it only silences, and stays on through solos.)
+            if(!track.isMuteTrack) {
+                ImGui::SameLine();
+                // Shows the solo playback uses, which a Toggle lane may be driving.
+                const bool soloed = track.solo; // (a Toggle lane driving it is the engine's playback state)
+                if(playbackToggle("trackSolo" + track.id, "S", soloed, "Solo track (multiple solos allowed)"))
+                    timeline.setTrackSolo(scope(timeline), track.id, !soloed);
+            }
         }
         // The volume knob: its strip's Level (drag up and down, Shift for fine,
         // double-click for 0 dB; right-click to automate it).
@@ -5873,6 +5888,8 @@ void ofxOceanodeTimelineController::draw() {
                             : "No clip is stretched: every source already plays beat for beat.");
                 }
             }
+            // Which Mute tracks silence it.
+            ofxOceanodeTimelineMuteTrackUi::drawMutedByMenu(timeline, scope(timeline), track);
             contextMenuSection("Create");
             if(track.isMarkerTrack) {
                 // Its markers: where the menu was opened (the playhead, from the pad).
@@ -5897,7 +5914,12 @@ void ofxOceanodeTimelineController::draw() {
                     ImGui::SetTooltip("Choose a macro folder: it is added to this track's sources and gets a clip\n"
                                       "after the last one, overlapping it (the overlap is the transition).");
             } else if(ImGui::MenuItem(track.isWaveTrack ? "Add new wave clip" : "New clip")) {
-                if(track.isMacroTrack()) {
+                if(track.isMuteTrack) {
+                    // A bar with its Toggle lane, to draw the gaps in (no lane type to pick).
+                    const auto clipId = timeline.createClip(scope(timeline), track.id, "Mute", snapBeat(std::max(0.0, pendingWaveClipBeat)),
+                                                            timeline.getBeatsPerBar());
+                    if(!clipId.empty()) { selectedClips.clear(); selectedClips.insert({track.id, clipId}); }
+                } else if(track.isMacroTrack()) {
                     // A macro clip: one pass of the macro's timeline.
                     const auto clipId = timeline.createMacroClip(scope(timeline), track.id, snapBeat(std::max(0.0, pendingWaveClipBeat)));
                     if(!clipId.empty()) { selectedClips.clear(); selectedClips.insert({track.id, clipId}); }

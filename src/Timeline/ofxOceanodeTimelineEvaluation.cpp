@@ -1211,6 +1211,11 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
     // for the current update instead of rediscovering them for the playhead and
     // again for every scheduler lookahead probe.
     for(const auto* sequence : sequences) for(const auto& track : sequence->tracks) {
+        // A Mute Track's gates rest open wherever no block of it plays: outside
+        // its clips, stopped, and while it is itself muted (a strip never stays
+        // silent because the track that silenced it went quiet).
+        if(track.isMuteTrack)
+            for(const auto& binding : track.bindings) zeroWhenInactiveBindingsCache.emplace(&binding);
         if(!isTrackAudible(track)) continue;
         const auto trackIt = trackEvaluationIndexes.find(&track);
         if(trackIt == trackEvaluationIndexes.end()) continue;
@@ -2898,6 +2903,9 @@ uint64_t ofxOceanodeTimelineManager::sequenceSignature(const ofxOceanodeTimeline
         // (A Marker Track plays nothing: only where its markers are, which Go To Marker reads.)
         hash.add(track.isMarkerTrack); hash.add(track.trackMarkers.size());
         for(const auto& marker : track.trackMarkers) hash.add(marker.beat);
+        // (A Mute Track's rule: what its played copy binds.)
+        hash.add(track.isMuteTrack); hash.add(track.muteAll); hash.add(track.muteGlideMs); hash.add(track.muteTracks.size());
+        for(const auto& id : track.muteTracks) hash.add(id);
         hash.add(track.waveVolume); hash.add(track.waveVolumeAutomationEnabled); hash.add(track.waveVolumeInterpolation);
         hash.add(track.waveFilterType); hash.add(track.waveFilterCutoff); hash.add(track.waveFilterResonance);
         hash.add(track.waveFilterCutoffAutomation); hash.add(track.waveFilterResonanceAutomation);

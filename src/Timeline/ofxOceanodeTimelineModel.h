@@ -1548,6 +1548,21 @@ struct ofxOceanodeTimelineTrack {
     // it publishes Go To Marker.
     bool isMarkerTrack = false;
     std::vector<ofxOceanodeTimelineTrackMarker> trackMarkers;
+    // Mute Track (createMuteTrack, ofxOceanodeTimelineMuteTracks.inl): its
+    // clips hold one Toggle lane (a one-row Multi Gate); while a block is on,
+    // the mixer strips of the tracks it targets are silenced, gliding
+    // muteGlideMs each way, the glide ending on the block's edges. Targets,
+    // by track id: muteAll, every channel track except those listed in
+    // muteTracks (and the returns, groups or master listed there); otherwise
+    // only those listed. A folder listed counts for the channel tracks in
+    // it. Saved without bindings: an engine's played copy gets one per
+    // target strip's mute gate (the audio-graph provider's stripMuteGate),
+    // so strips found again after a move or a new track follow the rule.
+    // Several may exist; on one strip they add up as OR (Max).
+    bool isMuteTrack = false;
+    bool muteAll = true;
+    std::vector<std::string> muteTracks;
+    float muteGlideMs = 10.0f;
     // Channel track (ofxOceanodeTimelineAudioGraph.h): the instrument node
     // this track was made with, by its escaped name, and the canvas id of the
     // container it lives in (absolute, as canvasIdOf gives it). Its effects
