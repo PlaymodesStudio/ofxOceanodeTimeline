@@ -286,6 +286,11 @@ int main(int, char**) {
         at(6.1); const float first = repeatNode->cutoff.get();
         at(7.9);
         check(repeatNode->cutoff.get() == first, "...held for the whole block");
+        // Set 1/32 beat before the block (a control read a block late is ready), Go only on it.
+        at(5.98);
+        check(repeatNode->cutoff.get() == first && !repeatNode->go.get(), "The drawn value set just before the block, Go not yet");
+        at(5.9);
+        check(repeatNode->cutoff.get() == 1000.0f, "Earlier: at rest");
         model.setFxTrackSeed(*sequence, fx, 0);
         at(5.0);
         check(repeatNode->cutoff.get() == 1000.0f, "Outside: at rest");
@@ -425,11 +430,14 @@ int main(int, char**) {
             check(std::abs(dueMs(*dryClose) - (edgeMs - 10.0)) < 3.0 && std::abs(dueMs(*filterOpen) - (edgeMs - 10.0)) < 3.0,
                   "Both the glide early: " + ofToString(dueMs(*dryClose)) + " / " + ofToString(dueMs(*filterOpen)) + " ms (edge " + ofToString(edgeMs) + ")");
         }
-        check(!cutoffs.empty() && std::abs(cutoffs.front().first - edgeMs) < 3.0 && std::abs(cutoffs.front().second - 200.0f) < 0.01f,
-              "The cutoff's block value on the edge: " + (cutoffs.empty() ? std::string("none") : ofToString(cutoffs.front().first) + " ms, " + ofToString(cutoffs.front().second)));
+        const double leadMs = secondsPerBeat * 1000.0 / 32.0;
+        check(!cutoffs.empty() && std::abs(cutoffs.front().first - (edgeMs - leadMs)) < 3.0 && std::abs(cutoffs.front().second - 200.0f) < 0.01f,
+              "The cutoff's block value 1/32 beat before the edge: " + (cutoffs.empty() ? std::string("none") : ofToString(cutoffs.front().first) + " ms, " + ofToString(cutoffs.front().second)) +
+              " (edge " + ofToString(edgeMs) + ")");
         const double stepMs = secondsPerBeat * 1000.0 / 64.0;
-        bool steps = cutoffs.size() >= 4;
-        for(size_t i = 1; i < cutoffs.size() && i < 8; ++i)
+        check(cutoffs.size() >= 2 && std::abs(cutoffs[1].first - (edgeMs + stepMs)) < 3.0, "The ramp's first step 1/64 beat into the block");
+        bool steps = cutoffs.size() >= 5;
+        for(size_t i = 2; i < cutoffs.size() && i < 8; ++i)
             steps = steps && std::abs(cutoffs[i].first - cutoffs[i - 1].first - stepMs) < 1.0 && cutoffs[i].second < cutoffs[i - 1].second;
         check(steps, "The ramp in 1/64 beat steps, falling (" + ofToString(cutoffs.size()) + " sent)");
         ofxOceanodeScheduling::unregisterOwner(&provider);

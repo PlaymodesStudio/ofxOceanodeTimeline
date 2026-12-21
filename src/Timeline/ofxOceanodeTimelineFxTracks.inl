@@ -56,6 +56,12 @@ double fxUniform(uint64_t key) { return static_cast<double>(fxMix(key) >> 11) * 
 
 // Ramps step this often (timeline beats), each step a scheduled change.
 constexpr double kFxRampStepBeats = 1.0 / 64.0;
+// An effect's values for a block are set this much before it starts (toggles,
+// a repeater's Go, on the beat): a control the effect reads a block late (an
+// OceanodeParameter.ar's A2K, BeatRepeat Pro's Repeat) is in place when the
+// block starts. Its strip is still closed then (the glide opens it later, up
+// to 14 ms early at 132 BPM).
+constexpr double kFxValueLeadBeats = 1.0 / 32.0;
 
 std::string fxNumberText(float value, const std::string& valueType) {
     if(valueType == typeid(bool).name()) return value >= 0.5f ? "1" : "0";
@@ -794,6 +800,20 @@ std::vector<std::pair<const ofxOceanodeTimelineParameterBinding*, std::string>> 
         const double stepped = std::floor(beat / kFxRampStepBeats + 1e-6) * kFxRampStepBeats;
         position = ofClamp((stepped - block.timelineStart) / block.timelineLength, 0.0, 1.0);
     }
+    // The next block, when it starts within the lead and is not this one.
+    FxBlockAt next;
+    int nextChoice = -1;
+    if(isPlaying && track.fxRole == 2 && fxBlockAt(track, context, beat + kFxValueLeadBeats, next) && next.timelineStart > beat + 1e-9)
+        nextChoice = fxChoose(track, next, context);
+    // A value as a block plays it at `at` (0..1 through it).
+    auto blockValue = [&](const ofxOceanodeTimelineFxValue& value, int valueIndex, const FxBlockAt& at, double where) {
+        if(!value.choices.empty()) {
+            // One of its choices, drawn per block (a repeat length).
+            const double u = fxUniform(fxBlockKey(track, at, context) ^ 0x2545f4914f6cdd1dULL * static_cast<uint64_t>(valueIndex + 1));
+            return value.choices[std::min(value.choices.size() - 1, static_cast<size_t>(u * value.choices.size()))];
+        }
+        return value.ramp ? value.block + (value.end - value.block) * static_cast<float>(where) : value.block;
+    };
     values.reserve(track.bindings.size());
     for(const auto& binding : track.bindings) {
         const auto kind = fxBindingKind(binding.id);
@@ -808,13 +828,9 @@ std::vector<std::pair<const ofxOceanodeTimelineParameterBinding*, std::string>> 
                 if(kind.value < 0 || kind.value >= static_cast<int>(effect.values.size())) break;
                 const auto& value = effect.values[kind.value];
                 float number = value.rest;
-                if(choice == kind.effect && !value.choices.empty()) {
-                    // One of its choices, drawn per block (a repeat length).
-                    const double u = fxUniform(fxBlockKey(track, block, context) ^ 0x2545f4914f6cdd1dULL * static_cast<uint64_t>(kind.value + 1));
-                    number = value.choices[std::min(value.choices.size() - 1, static_cast<size_t>(u * value.choices.size()))];
-                } else if(choice == kind.effect) {
-                    number = value.ramp ? value.block + (value.end - value.block) * static_cast<float>(position) : value.block;
-                }
+                if(choice == kind.effect) number = blockValue(value, kind.value, block, position);
+                else if(nextChoice == kind.effect && binding.valueType != typeid(bool).name())
+                    number = blockValue(value, kind.value, next, 0.0);   // set ahead (kFxValueLeadBeats)
                 values.emplace_back(&binding, fxNumberText(number, binding.valueType));
                 break;
             }
@@ -827,6 +843,24 @@ std::vector<std::pair<const ofxOceanodeTimelineParameterBinding*, std::string>> 
 void ofxOceanodeTimelineManager::fxRampBeats(const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelinePlayContext& context,
                                              double fromBeat, double toBeat, std::vector<double>& beats) const {
     if(track.fxRole != 2 || toBeat <= fromBeat) return;
+    // The lead before each block whose effect has values (kFxValueLeadBeats).
+    {
+        std::vector<double> starts;
+        const double from = fromBeat + kFxValueLeadBeats, to = toBeat + kFxValueLeadBeats;
+        int guard = 0;
+        for(double probe = std::floor(from / kFxRampStepBeats) * kFxRampStepBeats; probe <= to + 1e-9 && guard < 512;
+            probe += kFxRampStepBeats, ++guard) {
+            FxBlockAt block;
+            if(!fxBlockAt(track, context, probe + 1e-7, block)) continue;
+            const double lead = block.timelineStart - kFxValueLeadBeats;
+            if(lead < fromBeat - 1e-9 || lead > toBeat + 1e-9) continue;
+            if(std::any_of(starts.begin(), starts.end(), [&](double s) { return std::abs(s - lead) < 1e-7; })) continue;
+            const int choice = fxChoose(track, block, context);
+            if(choice < 0 || track.fxEffects[choice].values.empty()) continue;
+            starts.push_back(lead);
+        }
+        beats.insert(beats.end(), starts.begin(), starts.end());
+    }
     bool anyRamp = false;
     for(const auto& effect : track.fxEffects) for(const auto& value : effect.values) anyRamp = anyRamp || value.ramp;
     if(!anyRamp) return;
