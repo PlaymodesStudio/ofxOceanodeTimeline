@@ -6810,13 +6810,13 @@ void ofxOceanodeTimelineController::draw() {
                     editorState.lastClipForTrack[track.id] = clip.id;
                     expandClipLanes(track, clip.id);
                 };
-                // The piano roll a double-click here opens: this row's lane, or
-                // (a row that shows the whole clip) the clip's first piano roll.
+                // The piano roll or drum grid a double-click here opens: this
+                // row's lane, or (a row that shows the whole clip) the clip's first.
                 auto pianoRollLaneOf = [&]() -> const ofxOceanodeTimelineLane* {
                     if(rowScope != nullptr || track.isMorphTrack || track.isMacroTrack() || track.isWaveTrack) return nullptr;
-                    if(lane != nullptr) return lane->type == ofxOceanodeTimelineLaneType::PianoRoll ? lane : nullptr;
+                    if(lane != nullptr) return ofxOceanodeTimelineLaneUsesNoteRoles(lane->type) ? lane : nullptr;
                     for(const auto& candidate : clip.lanes)
-                        if(candidate.type == ofxOceanodeTimelineLaneType::PianoRoll) return &candidate;
+                        if(ofxOceanodeTimelineLaneUsesNoteRoles(candidate.type)) return &candidate;
                     return nullptr;
                 };
                 ofxOceanodeTimelineMorphOverlap morphOverlap;
@@ -6831,7 +6831,7 @@ void ofxOceanodeTimelineController::draw() {
                     // Into the macro's own timeline (next frame: never mid-iteration).
                     requestPlacedScope(timeline, track);
                 } else if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !track.isGlobalTrack && pianoRollLaneOf() != nullptr) {
-                    // A piano roll clip: its roll in a big floating window.
+                    // A piano roll or drum grid clip: its editor in a big floating window.
                     // The track stays as it is (its arrow unfolds the inline editor).
                     openPianoRollWindow(track.id, clip.id, pianoRollLaneOf()->id);
                     selectedClips = {memberKey};
@@ -10808,7 +10808,8 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
     auto* track = timeline.getTrack(scope(timeline), pianoWindowTrackId);
     auto* clip = track == nullptr ? nullptr : timeline.getClip(scope(timeline), track->id, pianoWindowClipId);
     auto* lane = clip == nullptr ? nullptr : timeline.getLane(scope(timeline), track->id, clip->id, pianoWindowLaneId);
-    if(lane == nullptr || lane->type != ofxOceanodeTimelineLaneType::PianoRoll) { close(); return; }
+    if(lane == nullptr || !ofxOceanodeTimelineLaneUsesNoteRoles(lane->type)) { close(); return; }
+    const bool drumGrid = lane->type == ofxOceanodeTimelineLaneType::DrumGrid;
 
     // Big, in the middle, the first time; then where and as large as it was left.
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -10816,7 +10817,7 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
     ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
                             ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
     if(pianoWindowFocus) { ImGui::SetNextWindowFocus(); pianoWindowFocus = false; }
-    const std::string title = "Piano roll - " + track->name + " / " + clip->name +
+    const std::string title = std::string(drumGrid ? "Drum grid - " : "Piano roll - ") + track->name + " / " + clip->name +
         (clip->lanes.size() > 1 ? " / " + lane->name : std::string()) + "###timelinePianoRoll" + ofToString(windowId);
     bool open = true;
     // Floating, always in front, as the morph windows are: an OS window of its
@@ -10875,7 +10876,8 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         ImGui::SameLine();
         if(ImGui::SmallButton("Fit##pianoWindow")) { pianoWindowZoom = 1.0f; pianoWindowScrollX = 0.0f; }
         ImGui::SameLine();
-        ImGui::TextDisabled("Space: loop the clip. Right-click a note: properties. Delete: remove the selection.");
+        ImGui::TextDisabled(drumGrid ? "Space: loop the clip. Right-click a hit: edit it. Delete: remove the selection."
+                                     : "Space: loop the clip. Right-click a note: properties. Delete: remove the selection.");
 
         const ImVec2 available = ImGui::GetContentRegionAvail();
         // The properties pane: its default width, or as dragged; the roll keeps at least 160 px.

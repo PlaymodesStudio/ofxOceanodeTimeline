@@ -837,8 +837,8 @@ private:
     std::string inspectedTargetPath;
     void drawTargetInspector(ofxOceanodeTimelineManager& timeline);
     void drawClipSettingsWindow(ofxOceanodeTimelineManager& timeline, double endBeat);
-    // A piano roll in a big floating window of its own (double-click on a
-    // piano roll clip): the roll, its strips and the lane's tabs, with its
+    // A piano roll (or drum grid) in a big floating window of its own
+    // (double-click on a piano roll or drum grid clip): the roll, its strips and the lane's tabs, with its
     // own zoom (1: the clip fits the window) and scroll. While it is open the
     // lane's inline editor only shows it: one place edits a lane at a time.
     void openPianoRollWindow(const std::string& trackId, const std::string& clipId, const std::string& laneId);
