@@ -752,7 +752,38 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
     const float chipX2 = chipX1 + ImGui::CalcTextSize(gridText.c_str()).x + 16.0f * scale;
     const bool chipVisible = chipX2 <= canvas.max.x - 2.0f;
     const float gridBottom = stripHeight > 0.0f ? stripTop - 6.0f * scale : bottom;
-    const float rowHeight = rowCount > 0 ? std::max(1.0f, (gridBottom - top) / rowCount) : 0.0f;
+    // Row height: 1 fits every row in the grid; zoomed in, the rows scroll.
+    // Cmd/Ctrl + wheel over the row headers zooms around the mouse, the wheel
+    // there scrolls (zoomed in); the timeline does not also take that wheel.
+    const float rowsSpan = std::max(1.0f, gridBottom - top);
+    const std::string rowViewKey = lane.id + (canvas.floatingWindow ? "#window" : "");
+    float& rowZoom = rowZooms.emplace(rowViewKey, 1.0f).first->second;
+    float& rowScroll = rowScrolls.emplace(rowViewKey, 0.0f).first->second;
+    if(!canvas.displayOnly && rowCount > 0 &&
+       ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+       !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+       hoverRect(ImVec2(zoneLeft - headerWidth() + 2.0f, top), ImVec2(zoneLeft - 3.0f, gridBottom))) {
+        const auto& io = ImGui::GetIO();
+        const bool zoomKey = io.KeyCtrl || io.KeySuper;
+        if(zoomKey || rowZoom > 1.0f) {
+            ofxOceanodeTimelineLaneEditorUi::claimPianoPitchWheel();
+            if(std::abs(io.MouseWheel) > 0.001f) {
+                if(zoomKey) {
+                    const float before = rowZoom;
+                    rowZoom = ofClamp(rowZoom * std::pow(1.15f, io.MouseWheel), 1.0f, 16.0f);
+                    const float at = mouse.y - top;
+                    rowScroll = (rowScroll + at) * (rowZoom / before) - at;
+                } else rowScroll -= io.MouseWheel * 30.0f * scale;
+            }
+        }
+    }
+    rowZoom = ofClamp(rowZoom, 1.0f, 16.0f);
+    const float rowHeight = rowCount > 0 ? std::max(1.0f, rowsSpan / rowCount * rowZoom) : 0.0f;
+    const float rowsMaxScroll = std::max(0.0f, rowHeight * rowCount - rowsSpan);
+    rowScroll = ofClamp(rowScroll, 0.0f, rowsMaxScroll);
+    const bool rowsScrolled = rowsMaxScroll > 0.5f;
+    const float rowsTop = top - rowScroll;   // where row 0 starts
+    auto rowShown = [&](int r) { return rowsTop + (r + 1) * rowHeight > top && rowsTop + r * rowHeight < gridBottom; };
     const double content = sourceDuration(clip);
     const int clipCycles = clip.repeatContent
         ? std::max(1, static_cast<int>(std::ceil(clip.durationBeats / cycleDuration(clip) - 1e-9))) : 1;
@@ -785,7 +816,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
     dl->PushClipRect(ImVec2(headerLeft, canvas.min.y), ImVec2(canvas.max.x, canvas.max.y), true);
     auto trackAlpha = [&](int alpha) { return IM_COL32(track.color.r, track.color.g, track.color.b, alpha); };
     // Seconds on screen: the view maps seconds linearly (through the tempo map).
-    const float pixelsPerSecond = context.timeline.getViewState().pixelsPerSecond;
+    const float pixelsPerSecond = context.timeline.getViewState().pixelsPerSecond * std::max(1e-3f, canvas.secondsScale);
     // Where a waveform (sub-)hit sounds, in pixels: its start, one pass's width,
     // and its end (one pass, or to its gate when it loops; cut by its gate
     // when gated, by the next hit when mono, by the content's end).
@@ -836,9 +867,13 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
         const float fieldWidth = lengthFieldWidth();
         const float variantButtonWidth = ImGui::CalcTextSize("88").x + 8.0f * scale;
         int openVariantPicker = -1;
+        // (Shown only: its controls too.)
+        if(canvas.displayOnly) ImGui::BeginDisabled();
+        if(rowsScrolled) ImGui::PushClipRect(ImVec2(headerLeft, top), ImVec2(headerRight, gridBottom), true);
         for(int r = 0; r < rowCount; ++r) {
+            if(!rowShown(r)) continue;
             auto& row = lane.drumRows[static_cast<size_t>(r)];
-            const float y1 = top + r * rowHeight, y2 = y1 + rowHeight;
+            const float y1 = rowsTop + r * rowHeight, y2 = y1 + rowHeight;
             const bool isFocused = r == focused;
             const bool audible = DrumGrid::rowAudible(lane, row);
             dl->AddRectFilled(ImVec2(headerLeft, y1 + 0.5f), ImVec2(headerRight, y2 - 0.5f),
@@ -932,6 +967,8 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
             ImGui::PopID();
             ImGui::PopID();
         }
+        if(rowsScrolled) ImGui::PopClipRect();
+        if(canvas.displayOnly) ImGui::EndDisabled();
         ImGui::PopStyleVar(2);
         // Opened at the canvas's ID level, where the popup is drawn.
         if(openVariantPicker >= 0) {
@@ -954,10 +991,13 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
     // left of the view (scrolled, or the clip starts earlier) must not spill
     // over the row headers.
     const float gridClipLeft = std::max(left, zoneLeft);
-    dl->PushClipRect(ImVec2(gridClipLeft, canvas.min.y), ImVec2(canvas.max.x, canvas.max.y), true);
+    // (Rows zoomed in: they stay inside the grid, clear of the strip under it.)
+    dl->PushClipRect(ImVec2(gridClipLeft, rowsScrolled ? top - 1.0f : canvas.min.y),
+                     ImVec2(canvas.max.x, rowsScrolled ? gridBottom : canvas.max.y), true);
     for(int r = 0; r < rowCount; ++r) {
+        if(!rowShown(r)) continue;
         const auto& row = lane.drumRows[static_cast<size_t>(r)];
-        const float y1 = top + r * rowHeight + 1.0f, y2 = top + (r + 1) * rowHeight - 1.0f;
+        const float y1 = rowsTop + r * rowHeight + 1.0f, y2 = rowsTop + (r + 1) * rowHeight - 1.0f;
         if(y2 <= y1) continue;
         const bool audible = DrumGrid::rowAudible(lane, row);
         const int64_t patterns = std::max<int64_t>(1, static_cast<int64_t>(std::ceil(content / row.length - 1e-9)));
@@ -1195,9 +1235,11 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
 
     // ---- interaction --------------------------------------------------------
     const bool anyPopup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    if(anyPopup) popupFramesClosed = 0;
-    else if(popupFramesClosed < 2) ++popupFramesClosed;
-    const bool inputAllowed = !anyPopup && popupFramesClosed >= 2 && rowCount > 0;
+    if(!canvas.displayOnly) {
+        if(anyPopup) popupFramesClosed = 0;
+        else if(popupFramesClosed < 2) ++popupFramesClosed;
+    }
+    const bool inputAllowed = !canvas.displayOnly && !anyPopup && popupFramesClosed >= 2 && rowCount > 0;
     const bool windowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     const bool overHeader = windowHovered && hoverRect(ImVec2(headerLeft, top), ImVec2(headerRight, gridBottom));
     const bool overGrid = (canvas.hovered || drag != Drag::None) && hoverRect(ImVec2(left, top), ImVec2(right, gridBottom));
@@ -1210,7 +1252,8 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                            hoverRect(ImVec2(left, barsTop), ImVec2(right, stripBottom));
     auto rowAtY = [&](float y) {
         if(rowHeight <= 0.0f) return -1;
-        const int r = static_cast<int>(std::floor((y - top) / rowHeight));
+        if(y < top || y >= gridBottom) return -1;
+        const int r = static_cast<int>(std::floor((y - rowsTop) / rowHeight));
         return r >= 0 && r < rowCount ? r : -1;
     };
     // Source beat under an x (of the clip repeat there), false outside the content.
@@ -1264,7 +1307,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
         return local + contentOffset(clip);
     };
 
-    if(!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    if(!canvas.displayOnly && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         if(drag == Drag::Pending && dragLaneId == lane.id && dragRow >= 0 && dragRow < rowCount) {
             // A click: remove the grabbed hit, or add one on the pressed cell.
             auto& row = lane.drumRows[static_cast<size_t>(dragRow)];
@@ -1289,7 +1332,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
             const int r = rowAtY(mouse.y);
             if(r >= 0) {
                 auto& row = lane.drumRows[static_cast<size_t>(r)];
-                const float y1 = top + r * rowHeight;
+                const float y1 = rowsTop + r * rowHeight;
                 const float box = std::min(rowHeight - 2.0f, 14.0f * scale);
                 const bool twoLines = rowHeight >= 2.0f * textHeight + 6.0f;
                 const float by = twoLines ? y1 + 2.0f + (textHeight - box) * 0.5f : y1 + (rowHeight - box) * 0.5f;
@@ -1298,7 +1341,8 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                 const bool overSolo = box >= 6.0f && hoverRect(ImVec2(sx, by), ImVec2(sx + box, by + box));
                 if(overMute) ImGui::SetTooltip("Mute %s", row.name.c_str());
                 else if(overSolo) ImGui::SetTooltip("Solo %s", row.name.c_str());
-                else ImGui::SetTooltip("%s  (slot %d, %s steps = %g beats)\nClick: edit its parameters below. Right-click: row menu",
+                else ImGui::SetTooltip("%s  (slot %d, %s steps = %g beats)\nClick: edit its parameters below. Right-click: row menu\n"
+                                       "Cmd/Ctrl + wheel: row height. Wheel: scroll the rows (zoomed in)",
                                        row.name.c_str(), row.slot, lengthLabel(row, grid).c_str(), row.length);
                 if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     focusLane();
@@ -1409,7 +1453,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
             if(edge != nullptr) {
                 const auto& step = lane.drumRows[static_cast<size_t>(edge->row)].steps[static_cast<size_t>(edge->step)];
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-                dl->AddLine(ImVec2(edge->xe, top + edge->row * rowHeight + 1.0f), ImVec2(edge->xe, top + (edge->row + 1) * rowHeight - 1.0f),
+                dl->AddLine(ImVec2(edge->xe, rowsTop + edge->row * rowHeight + 1.0f), ImVec2(edge->xe, rowsTop + (edge->row + 1) * rowHeight - 1.0f),
                             IM_COL32(255, 255, 255, 230), 2.0f);
                 if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     focusedRows[lane.id] = edge->row;
@@ -1665,7 +1709,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
             }
         }
     }
-    if(popupLaneId == lane.id) {
+    if(popupLaneId == lane.id && !canvas.displayOnly) {
         if(ImGui::BeginPopup(("##drumGridMenu" + lane.id).c_str())) {
             ImGui::TextDisabled("Grid of this lane");
             if(gridChoices(lane, context.timeline.getMasterGridBeats())) ImGui::CloseCurrentPopup();

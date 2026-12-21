@@ -10829,7 +10829,11 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
     static ImGuiWindowClass floating;
     floating.ViewportFlagsOverrideSet = ImGuiViewportFlags_TopMost | ImGuiViewportFlags_NoAutoMerge;
     ImGui::SetNextWindowClass(&floating);
-    if(ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+    const ImVec2 windowMouse = ImGui::GetIO().MousePos;
+    const bool overHeaders = drumGrid && windowMouse.x >= pianoWindowHeaderMin.x && windowMouse.x < pianoWindowHeaderMax.x &&
+                             windowMouse.y >= pianoWindowHeaderMin.y && windowMouse.y < pianoWindowHeaderMax.y;
+    if(ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                          (overHeaders ? ImGuiWindowFlags_NoMove : ImGuiWindowFlags_None))) {
         // Space plays the clip's range in a loop, from its start; again, it
         // pauses and the timeline's loop is back as it was. (Before the edit
         // lock's guard, which hides the keys: a locked timeline still plays.)
@@ -10966,7 +10970,18 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         const float zoneLeft = canvasMin.x + keyboardReserve;
         const float contentPixels = view.beatToPixels(clipEnd) - view.beatToPixels(clip->startBeat);
         const float maxScroll = std::max(0.0f, contentPixels - rollWidth);
-        ImGui::InvisibleButton("##pianoWindowCanvas", ImVec2(canvasMax.x - canvasMin.x, canvasMax.y - canvasMin.y));
+        // A drum grid's row headers are left out of the canvas's button, as in
+        // the inline editor: their M / S, length fields and menus are theirs.
+        if(drumGrid) {
+            pianoWindowHeaderMin = canvasMin;
+            pianoWindowHeaderMax = ImVec2(zoneLeft, canvasMax.y);
+            ImGui::Dummy(ImVec2(keyboardReserve, canvasMax.y - canvasMin.y));
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::InvisibleButton("##pianoWindowCanvas", ImVec2(std::max(1.0f, canvasMax.x - zoneLeft), canvasMax.y - canvasMin.y));
+        } else {
+            pianoWindowHeaderMin = pianoWindowHeaderMax = ImVec2(0.0f, 0.0f);
+            ImGui::InvisibleButton("##pianoWindowCanvas", ImVec2(canvasMax.x - canvasMin.x, canvasMax.y - canvasMin.y));
+        }
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         const bool canvasHovered = ImGui::IsItemHovered() && mouse.x >= zoneLeft;
         // (Over the keys, and with Alt over the notes, the wheel is the
@@ -10994,7 +11009,10 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         dl->AddRectFilled(canvasMin, canvasMax, mutedTrackColor(track->color, 0.13f, 0.26f));
         if(right > left) {
             dl->PushClipRect(canvasMin, ImVec2(canvasMax.x, canvasMax.y + 8.0f), true);
-            laneEditor.drawCanvas(context, {canvasMin, canvasMax, timelineMin, zoneLeft, left, right, canvasHovered, beatPosition});
+            ofxOceanodeTimelineLaneCanvas canvas{canvasMin, canvasMax, timelineMin, zoneLeft, left, right, canvasHovered, beatPosition};
+            canvas.secondsScale = static_cast<float>(ratio);
+            canvas.floatingWindow = true;
+            laneEditor.drawCanvas(context, canvas);
             if(context.requestedSeekBeat >= 0.0) seekShownTimeline(timeline, snapBeat(context.requestedSeekBeat));
             const float playheadX = timelineMin.x + view.beatToPixels(beatPosition);
             if(beatPosition >= 0.0 && playheadX >= left && playheadX <= right)
@@ -12221,8 +12239,12 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
     // drawPreview is reserved for the arrow-folded branch above.
     // (Under an in or out handle the canvas is not hovered, whatever it asks.)
     canvasHoverBlocked = overWindowHandle || overLaneResize;
-    laneEditor.drawCanvas(context, {editorMin, editorMax, timelineMin,
-                                   zoneLeft, left, right, editorCanvasHovered, beatPosition});
+    {
+        ofxOceanodeTimelineLaneCanvas canvas{editorMin, editorMax, timelineMin,
+                                             zoneLeft, left, right, editorCanvasHovered, beatPosition};
+        canvas.displayOnly = inPianoWindow;
+        laneEditor.drawCanvas(context, canvas);
+    }
     canvasHoverBlocked = false;
     // A click on a piano roll: the playhead there.
     if(context.requestedSeekBeat >= 0.0) seekShownTimeline(timeline, snapBeat(context.requestedSeekBeat));

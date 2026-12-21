@@ -857,6 +857,9 @@ private:
     std::string pianoWindowFocusedLaneId;   // what its editor reads as the lane in focus: its own
     ofxOceanodeTimelineManager::TimelineRef pianoWindowRef;
     float pianoWindowZoom = 1.0f, pianoWindowScrollX = 0.0f;
+    // A drum grid's row headers in it, as last drawn: a drag there is the
+    // headers' (their length fields), never the window's move.
+    ImVec2 pianoWindowHeaderMin, pianoWindowHeaderMax;
     // The piano roll window's properties pane, as dragged by the handle
     // between it and the roll (0: the default width).
     float pianoWindowPanelWidth = 0.0f;

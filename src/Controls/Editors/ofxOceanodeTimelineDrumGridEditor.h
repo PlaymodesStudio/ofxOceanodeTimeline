@@ -76,6 +76,9 @@ private:
     // Per lane (session state): the row the parameter strip edits, and its tab.
     std::map<std::string, int> focusedRows;
     std::map<std::string, StripMode> stripModes;
+    // Per lane and place (inline, floating window): the rows' height zoom
+    // (1: they fill the grid) and their scroll, in pixels.
+    std::map<std::string, float> rowZooms, rowScrolls;
 
     // Pending: pressed, not moved yet (release toggles). Paint / Erase: add
     // hits to empty cells / remove hits along the stroke. Velocity / Move:

@@ -1856,7 +1856,9 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
     const bool channel = track->isChannelTrack();
     // One control of a pad, in a column-wide cell. macroControl: a pin of the
     // track's macro (the Macro pad), renamed and removed from its menu.
-    auto control = [&](ofxOceanodeAbstractParameter& parameter, bool macroControl) {
+    // like: what the pin drives, whose list or range it takes when its own
+    // has none (a Dropdown router's pin: no labels, a 0..INT_MAX range).
+    auto control = [&](ofxOceanodeAbstractParameter& parameter, bool macroControl, ofxOceanodeAbstractParameter* like) {
         const std::string name = parameter.getName();
         const std::string type = parameter.valueType();
         const bool driven = bound.count(&parameter) > 0 || parameter.hasInConnection();
@@ -1874,9 +1876,10 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             ImGui::PushClipRect(ImGui::GetCursorScreenPos(), ImVec2(at.x + columnWidth, at.y + rowHeight), true);
             ImGui::TextDisabled("%s", name.c_str());
             ImGui::PopClipRect();
-        } else if(type == typeid(int).name() && !parameter.getDropdownOptions().empty()) {
+        } else if(type == typeid(int).name() &&
+                  (!parameter.getDropdownOptions().empty() || (like != nullptr && !like->getDropdownOptions().empty()))) {
             auto& p = parameter.cast<int>().getParameter();
-            const auto options = parameter.getDropdownOptions();
+            const auto options = !parameter.getDropdownOptions().empty() ? parameter.getDropdownOptions() : like->getDropdownOptions();
             const int current = ofClamp(p.get(), 0, static_cast<int>(options.size()) - 1);
             const ImVec2 at = ImGui::GetCursorScreenPos();
             ImGui::BeginDisabled(driven);
@@ -1908,6 +1911,13 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
                 value = static_cast<float>(p.get()); lo = static_cast<float>(p.getMin()); hi = static_cast<float>(p.getMax());
                 reset = static_cast<float>(o.getDefaultValue());
                 integer = true;
+                // An unbounded pin: the range of the int it drives.
+                if(like != nullptr && hi - lo > 100000.0f && like->valueType() == typeid(int).name()) {
+                    auto& target = like->cast<int>().getParameter();
+                    lo = static_cast<float>(target.getMin());
+                    hi = static_cast<float>(target.getMax());
+                    reset = std::clamp(reset, lo, hi);
+                }
                 apply = [&p](float v) { p.set(static_cast<int>(std::round(v))); };
             } else if(type == typeid(std::vector<float>).name()) {
                 auto& o = parameter.cast<std::vector<float>>();
@@ -1949,12 +1959,21 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             typeValue = !driven && ImGui::IsItemClicked() && (io.KeySuper || io.KeyCtrl);
             if(typeValue) ImGui::OpenPopup("##typeValue");
             if(ImGui::BeginPopup("##typeValue")) {
-                if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-                float typed = value;
+                // (InputFloat takes no EnterReturnsTrue (it asserts): the typed
+                // number is kept apart, then applied when the field is left
+                // with an edit, by Enter or a click outside.)
+                ImGuiStorage* storage = ImGui::GetStateStorage();
+                const ImGuiID typedKey = ImGui::GetID("##typedValue");
+                if(ImGui::IsWindowAppearing()) {
+                    storage->SetFloat(typedKey, value);
+                    ImGui::SetKeyboardFocusHere();
+                }
+                float typed = storage->GetFloat(typedKey, value);
                 ImGui::SetNextItemWidth(90.0f * scale);
-                if(ImGui::InputFloat("##typed", &typed, 0.0f, 0.0f, integer ? "%.0f" : "%.3f",
-                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    apply(ofClamp(typed, lo, hi));
+                if(ImGui::InputFloat("##typed", &typed, 0.0f, 0.0f, integer ? "%.0f" : "%.3f"))
+                    storage->SetFloat(typedKey, typed);
+                if(ImGui::IsItemDeactivatedAfterEdit()) {
+                    apply(ofClamp(integer ? std::round(typed) : typed, lo, hi));
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
@@ -2140,7 +2159,7 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             for(size_t i = 0; i < controls.size(); ++i) {
                 ImGui::SetCursorScreenPos(ImVec2(base.x + static_cast<float>(i / 2) * columnWidth,
                                                  base.y + static_cast<float>(i % 2) * rowHeight));
-                control(*controls[i], false);
+                control(*controls[i], false, nullptr);
             }
         }
         ImGui::EndChild();
@@ -2234,7 +2253,7 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             for(size_t i = 0; i < controls.size(); ++i) {
                 ImGui::SetCursorScreenPos(ImVec2(base.x + static_cast<float>(i / 2) * columnWidth,
                                                  base.y + static_cast<float>(i % 2) * rowHeight));
-                control(*controls[i].pin, true);
+                control(*controls[i].pin, true, controls[i].drives.empty() ? nullptr : controls[i].drives.front());
                 if(controls[i].drives.empty() && ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s drives nothing now (its node was removed or replaced).", controls[i].pin->getName().c_str());
             }

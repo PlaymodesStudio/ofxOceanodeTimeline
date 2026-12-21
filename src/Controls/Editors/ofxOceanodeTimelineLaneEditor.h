@@ -103,6 +103,13 @@ struct ofxOceanodeTimelineLaneCanvas {
     float zoneLeft, left, right;
     bool hovered;
     double beatPosition;
+    // Pixels per second relative to the timeline's view (a floating
+    // editor's own horizontal zoom), for what is drawn by its duration.
+    float secondsScale = 1.0f;
+    // Shown only, never edited (the lane is open in a floating editor).
+    bool displayOnly = false;
+    // Drawn in a floating editor window (its own view state, apart from the inline one).
+    bool floatingWindow = false;
 };
 
 // Read-only content and arrangement geometry for a clip's miniature preview.

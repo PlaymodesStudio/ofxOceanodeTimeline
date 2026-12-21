@@ -38,12 +38,22 @@ inline bool knob(const char* id, float& value, float lo, float hi, float resetTo
     bool changed = false;
     const float range = hi > lo ? hi - lo : 1.0f;
     if(!driven) {
+        // The drag runs on an unrounded value kept while the knob is held:
+        // an integer's steps are smaller than one frame's movement, and
+        // rounding each frame would snap it back every time.
+        ImGuiStorage* storage = ImGui::GetStateStorage();
+        const ImGuiID dragKey = ImGui::GetItemID();
+        if(ImGui::IsItemActivated()) storage->SetFloat(dragKey, value);
         if(active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
             const float dy = -ImGui::GetIO().MouseDelta.y;
             if(dy != 0.0f) {
-                const float pixels = ImGui::GetIO().KeyShift ? 900.0f : 160.0f;
-                float next = std::clamp(value + dy * range / pixels, lo, hi);
-                if(integer) next = std::round(next);
+                const bool fine = ImGui::GetIO().KeyShift;
+                float perPixel = range / (fine ? 900.0f : 160.0f);
+                // A few integer steps (a mode, an octave) still move every ~20 px.
+                if(integer) perPixel = std::max(perPixel, 1.0f / (fine ? 60.0f : 20.0f));
+                const float dragged = std::clamp(storage->GetFloat(dragKey, value) + dy * perPixel, lo, hi);
+                storage->SetFloat(dragKey, dragged);
+                const float next = integer ? std::round(dragged) : dragged;
                 if(next != value) { value = next; changed = true; }
             }
         }
