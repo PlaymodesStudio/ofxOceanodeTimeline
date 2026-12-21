@@ -759,12 +759,18 @@ double contentOffset(const ofxOceanodeTimelineClip& clip) {
     return offset < sourceDuration(clip) - 1e-9 ? offset : 0.0;
 }
 
+double playedOffset(const ofxOceanodeTimelineClip& clip) {
+    if(clip.playOffsetBeats == 0.0 || !std::isfinite(clip.playOffsetBeats)) return contentOffset(clip);
+    const double offset = positiveModulo(contentOffset(clip) - clip.playOffsetBeats, sourceDuration(clip));
+    return offset > 1e-9 && offset < sourceDuration(clip) - 1e-9 ? offset : 0.0;
+}
+
 double sourceToTimelineBeat(const ofxOceanodeTimelineClip& clip,
                             double sourceBeat, int64_t cycle) {
     const double content = sourceDuration(clip);
     // Where in the cycle that content beat plays: content before the offset
     // plays after the content's end.
-    if(const double offset = contentOffset(clip); offset > 0.0) {
+    if(const double offset = playedOffset(clip); offset > 0.0) {
         sourceBeat -= offset;
         if(sourceBeat < -kEpsilon) sourceBeat += content;
     }
@@ -779,7 +785,7 @@ double timelineToSourceBeat(const ofxOceanodeTimelineClip& clip,
     const double played = clip.repeatContent
         ? positiveModulo(localBeat, cycleDuration(clip)) / stretch(clip)
         : localBeat * sourceDuration(clip) / std::max(1.0 / 24.0, clip.durationBeats);
-    const double offset = contentOffset(clip);
+    const double offset = playedOffset(clip);
     if(offset <= 0.0) return played;
     const double rotated = played + offset;
     return rotated >= sourceDuration(clip) ? rotated - sourceDuration(clip) : rotated;
@@ -5003,8 +5009,8 @@ bool ofxOceanodeTimelineManager::isTrackSoloed(const ofxOceanodeTimelineTrack& t
 
 bool ofxOceanodeTimelineManager::isTrackAudible(const ofxOceanodeTimelineTrack& track) const {
     if(isTrackMutedWithFolders(track)) return false;
-    // A Mute Track is solo-safe: soloing a track keeps the gaps it cuts.
-    if(track.isMuteTrack) return true;
+    // (A Mute Track has no solo of its own: another track soloed silences
+    // it as any other, and the strips it gated open again.)
     // Solo is scoped to the track's own sequence (a macro timeline's solo
     // leaves the main timeline alone, and the other way round).
     // Without any solo (the usual case) skip the walk up each track's folders.
@@ -7177,6 +7183,7 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
 
 void ofxOceanodeTimelineManager::applyAutomation() {
     if(container == nullptr) return;
+    refreshPlayOffsets();
     if(!evaluationIndexesValid) rebuildEvaluationIndexes();
     const auto& activeValues = activeAutomationValues;
     for(const auto& path : orderedAutomationPaths()) {

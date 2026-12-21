@@ -179,8 +179,9 @@ int main(int, char**) {
     model.setMuteTrackTarget(*sequence, mute, kick, true); at(1.1);
     check(g(0) == 1.0f, "Ticked in again");
     model.setTrackSolo(*sequence, swells, true); at(1.1);
-    check(g(0) == 1.0f && g(1) == 1.0f, "Another track soloed: the Mute track keeps cutting");
-    model.setTrackSolo(*sequence, swells, false);
+    check(g(0) == 0.0f && g(1) == 0.0f, "Another track soloed: the Mute track is silenced, its strips open");
+    model.setTrackSolo(*sequence, swells, false); at(1.1);
+    check(g(0) == 1.0f && g(1) == 1.0f, "Solo off: it cuts again");
     check(!model.setTrackSolo(*sequence, mute, true), "A Mute track has no solo");
 
     // ---- Two Mute tracks on one strip: OR.
