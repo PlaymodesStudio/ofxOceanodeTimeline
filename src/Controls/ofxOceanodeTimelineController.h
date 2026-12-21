@@ -1110,8 +1110,26 @@ private:
     // tempo lane while the timeline has one: its keys and chords.
     void drawHarmonyRow(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineEditorView& view, float contentWidth,
                         double playheadBeat, bool playing);
-    struct HarmonyDrag { int index = -1; int mode = 0; double grabBeat = 0.0, beat = 0.0, length = 0.0; } harmonyDrag;
-    struct ofxOceanodeTimelineHarmonyGenerateSettings { int style = 0, bars = 4; float color = 0.3f, extensions = 0.4f, tension = 0.4f; int seed = 1; };
+    // A chord dragged (mode 0 move, 1 left edge, 2 right edge); with group,
+    // the whole selection: `members` its chords' indices in `base` (all the
+    // chords when the drag began), `originals` their places then (sorted by
+    // beat). Each drag frame writes the group's final place over `base`, so
+    // the release changes nothing (it may come after the gesture closed).
+    struct HarmonyDrag {
+        int index = -1; int mode = 0; double grabBeat = 0.0, beat = 0.0, length = 0.0;
+        bool group = false, moved = false;
+        std::vector<int> members;
+        std::vector<ofxOceanodeTimelineHarmonyChord> originals, base;
+    } harmonyDrag;
+    // The selected chords, by their start beats (chords never overlap, so a
+    // start names one; indices change whenever chords are written), on
+    // harmonySelectionOf's Harmony track. Selection is not an edit: no undo.
+    std::vector<double> harmonySelection;
+    const void* harmonySelectionOf = nullptr;
+    bool harmonyMarqueePending = false, harmonyMarqueeActive = false, harmonyMarqueeAdditive = false;
+    float harmonyMarqueeStartX = 0.0f;
+    // Gen: `bars` chords (steps) of `stepIndex` (an entry of the step lengths in drawHarmonyRow; 2 = one bar) each.
+    struct ofxOceanodeTimelineHarmonyGenerateSettings { int style = 0, bars = 4; float color = 0.3f, extensions = 0.4f, tension = 0.4f; int seed = 1; int stepIndex = 2; };
     char harmonyText[256] = "";
     double harmonyTypeBeat = 0.0, harmonyKeyBeat = 0.0, harmonyKeyBlockBeat = -1.0;
     int harmonyMenuIndex = -1;

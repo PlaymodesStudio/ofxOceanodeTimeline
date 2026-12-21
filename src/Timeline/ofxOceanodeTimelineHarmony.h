@@ -358,6 +358,61 @@ inline void putChord(Data& h, const ChordData& chord) {
     h.chords = std::move(kept);
 }
 
+// A group of chords (a multi-selection) dragged together. `originals` are
+// their places when the drag began, sorted by beat and not overlapping.
+
+// Moved by `delta` beats (already on the grid), the first never before 0:
+// one shift for all, so their spacing holds.
+inline std::vector<ChordData> movedChords(const std::vector<ChordData>& originals, double delta) {
+    if(originals.empty()) return {};
+    double first = originals.front().beat;
+    for(const auto& c : originals) first = std::min(first, c.beat);
+    delta = std::max(delta, -first);
+    auto out = originals;
+    for(auto& c : out) c.beat += delta;
+    return out;
+}
+
+// Stretched so one outer edge lands on `edge` (already on the grid) while
+// the other stays: every beat and length scaled by one factor around it
+// (proportional, so chords between the edges may fall between grid lines).
+// fromEnd: the left edge was dragged (the group's end stays). Each chord
+// keeps at least `minimum` beats (or its own length, when shorter) and the
+// group starts no earlier than 0.
+inline std::vector<ChordData> stretchedChords(const std::vector<ChordData>& originals, bool fromEnd, double edge, double minimum) {
+    if(originals.empty()) return {};
+    double start = originals.front().beat, end = originals.front().beat + originals.front().length;
+    for(const auto& c : originals) { start = std::min(start, c.beat); end = std::max(end, c.beat + c.length); }
+    const double span = end - start;
+    if(span <= 1e-9) return originals;
+    double factor = fromEnd ? (end - edge) / span : (edge - start) / span;
+    // The shortest keeps its minimum; the start stays at or after 0.
+    double floor = 0.0;
+    for(const auto& c : originals) floor = std::max(floor, std::min(c.length, minimum) / std::max(1e-9, c.length));
+    factor = std::max(factor, floor);
+    if(fromEnd) factor = std::min(factor, end / span);
+    const double anchor = fromEnd ? end : start;
+    auto out = originals;
+    for(auto& c : out) {
+        c.beat = std::max(0.0, anchor + (c.beat - anchor) * factor);
+        c.length *= factor;
+    }
+    return out;
+}
+
+// Puts a dragged group in its new place: all of them taken out first (by
+// index, so they don't trim one another on the way), then each written over
+// what it covers of the rest.
+inline void placeChords(Data& h, std::vector<int> indices, const std::vector<ChordData>& placed) {
+    std::sort(indices.begin(), indices.end());
+    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+    for(auto it = indices.rbegin(); it != indices.rend(); ++it)
+        if(*it >= 0 && *it < static_cast<int>(h.chords.size())) h.chords.erase(h.chords.begin() + *it);
+    auto sorted = placed;
+    std::sort(sorted.begin(), sorted.end(), [](const auto& x, const auto& y) { return x.beat < y.beat; });
+    for(const auto& c : sorted) putChord(h, c);
+}
+
 // A key from `beat` on (the one already there replaced).
 inline void putKey(Data& h, double beat, int tonic, int mode) {
     h.keys.erase(std::remove_if(h.keys.begin(), h.keys.end(), [&](const auto& k) { return std::abs(k.beat - beat) < 1e-6; }), h.keys.end());

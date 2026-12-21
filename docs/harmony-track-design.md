@@ -375,9 +375,10 @@ the last sounding value, so older builds still open the file.
 - **Progressions** (in the Type popup): twelve common ones as numerals in
   the key there (pop, axis, fifties, ii-V-I, turnaround, royal road, canon,
   Andalusian, minor plagal, Dorian vamp, Mixolydian, 12-bar blues).
-- **Generate** ("Gen" on the harmony row): HarmonyBox's styles, bars,
-  color, extensions, tension and seed ("Another": the next seed), written
-  from the playhead's bar in the key there. The generator stays in
+- **Generate** ("Gen" on the harmony row): HarmonyBox's styles, steps
+  (how many chords), step (each chord's length: 1 beat, 1/2, 1, 2, 4 or 8
+  bars; 1 bar by default), color, extensions, tension and seed ("Another":
+  the next seed), written from the playhead's bar in the key there. The generator stays in
   ofxOceanodeSuperCollider: it fills a hook the timeline offers
   (`ofxOceanodeTimelineHarmonyTheory::generator()`); without it, Gen says so.
 - **Chords from notes** (a roll's note menu): a chord wherever what the
@@ -454,3 +455,21 @@ the region, its steps above the root in `iv`; saved only when set).
 - **Limit:** a repeating clip follows the harmony of its first pass (Follow,
   Snap and the brush place notes in the clip's content, which every repeat
   plays).
+
+## Chord selection (2026-12-21)
+
+- Shift/Cmd+click a chord adds it to the selection or takes it out; a drag
+  over empty chord space selects the chords it spans (Shift/Cmd adds); a
+  plain click on empty space, or elsewhere in the timeline, drops it. The
+  selection lives in the controller (by start beats), not in the timeline:
+  selecting is no undo step.
+- Dragging a selected chord moves the whole selection by one grid-snapped
+  shift (spacing kept, the first never before 0). Dragging the selection's
+  outer edges (the first's left, the last's right) stretches it around the
+  other edge: the dragged edge on the grid, beats and lengths scaled by one
+  factor (proportional: inner boundaries may fall between grid lines), each
+  chord keeping its minimum. An inner edge resizes that chord alone.
+  On release the group is taken out and written back over what it covers
+  (`theory::placeChords`), still selected. One undo step (the click's
+  gesture). A click without moving on a selected chord selects it alone and
+  plays it.

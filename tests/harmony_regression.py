@@ -392,8 +392,47 @@ int main(int, char**) {
               theory::scaleSteps(scaleSequence->harmony.chords[0]).size() == 7, "Scales saved and loaded");
     }
 
+    // ---- A selection of chords dragged together (moved, stretched, placed).
+    {
+        harmonybox::Chord c;
+        harmonybox::parseChord("C", c);
+        theory::Data g;
+        for(int i = 0; i < 6; ++i) theory::putChord(g, theory::fromChord(c, 4.0 * i, 4.0));   // six bars
+        std::vector<theory::ChordData> picked = {g.chords[1], g.chords[2]};   // bars 2-3
+        auto moved = theory::movedChords(picked, 8.0);
+        check(moved[0].beat == 12.0 && moved[1].beat == 16.0 && moved[1].length == 4.0, "A group moves with one shift");
+        moved = theory::movedChords(picked, -20.0);
+        check(moved[0].beat == 0.0 && moved[1].beat == 4.0, "A group moved left stops with its first at 0, its spacing kept");
+        auto wide = theory::stretchedChords(picked, false, 20.0, 0.25);   // right edge 12 -> 20: x2 around 4
+        check(wide[0].beat == 4.0 && wide[0].length == 8.0 && wide[1].beat == 12.0 && wide[1].length == 8.0,
+              "Stretched from the right edge: x2 around the start");
+        auto narrow = theory::stretchedChords(picked, true, 8.0, 0.25);   // left edge 4 -> 8: x1/2 around 12
+        check(narrow[0].beat == 8.0 && narrow[0].length == 2.0 && narrow[1].beat == 10.0 && narrow[1].length == 2.0,
+              "Stretched from the left edge: x1/2 around the end");
+        auto tiny = theory::stretchedChords(picked, false, 4.0, 1.0);   // collapsed: each keeps its minimum
+        check(tiny[0].length >= 1.0 && tiny[1].length >= 1.0, "A group stretched to nothing keeps each chord's minimum");
+        auto early = theory::stretchedChords(picked, true, -50.0, 0.25);
+        check(early[0].beat >= 0.0, "Stretched from the left edge: never before 0");
+        auto odd = theory::stretchedChords(picked, false, 10.0, 0.25);   // x0.75: 4..7, 7..10
+        check(odd[0].beat == 4.0 && odd[0].beat + odd[0].length == odd[1].beat && odd[1].beat + odd[1].length == 10.0,
+              "Stretched by an odd factor: no gap between neighbours");
+        // Four one-bar chords to six bars: 1.5 bars each, proportional (not snapped to a coarse grid).
+        std::vector<theory::ChordData> four = {g.chords[0], g.chords[1], g.chords[2], g.chords[3]};
+        auto six = theory::stretchedChords(four, false, 24.0, 1.0);
+        bool even = true;
+        for(size_t i = 0; i < six.size(); ++i) even &= std::abs(six[i].beat - 6.0 * i) < 1e-9 && std::abs(six[i].length - 6.0) < 1e-9;
+        check(even, "Stretched four bars to six: each chord 1.5 bars");
+        // Placed: bars 2-3 moved a bar later, over bar 4 (its first, untouched by them, stays cut).
+        theory::placeChords(g, {1, 2}, theory::movedChords(picked, 4.0));
+        check(g.chords.size() == 5 && g.chords[0].beat == 0.0 && g.chords[1].beat == 8.0 && g.chords[2].beat == 12.0 &&
+              g.chords[3].beat == 16.0 && g.chords[4].beat == 20.0, "Placed: the group written over what it covers, the gap left empty");
+        bool overlap = false;
+        for(size_t i = 1; i < g.chords.size(); ++i) overlap |= g.chords[i - 1].beat + g.chords[i - 1].length > g.chords[i].beat + 1e-9;
+        check(!overlap, "Placed: nothing overlaps");
+    }
+
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Harmony passed: piano tools follow with no roll open (one step), scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
+    std::cout << "Harmony passed: chord groups (moved, stretched, placed), piano tools follow with no roll open (one step), scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
                  "save/load, undo, Global Pitch following.\n";
     return 0;
 }
