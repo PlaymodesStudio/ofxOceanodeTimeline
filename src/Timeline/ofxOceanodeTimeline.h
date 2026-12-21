@@ -2179,9 +2179,16 @@ private:
     void refreshPlaybackEnablement();
     // Beats in (fromBeat, toBeat] at which any discrete lane can change value:
     // clip edges, repeat cycles, step grid cells, step/region/note boundaries.
+    // Only lanes driving one of `paths` (default: the scheduled ones).
     void collectChangeBeats(const ofxOceanodeTimelinePlayContext& context,
                             double fromBeat, double toBeat, bool inclusiveStart,
-                            std::vector<double>& outBeats) const;
+                            std::vector<double>& outBeats,
+                            const std::unordered_set<std::string>* paths = nullptr) const;
+    // Frame-stepped playback: when inside this frame each discrete path took
+    // the value it is set to (frameStepBackdates; applyAutomation sets it in
+    // an ofxOceanodeScheduling::ScopedFrameBackdate). previousBeat: last
+    // frame's beat on continuous playback, NaN after a start, seek or wrap.
+    void computeFrameStepBackdates(const ofxOceanodeTransportState& transport, double previousBeat);
     // A sequence as it sounds on the main timeline: where (its time map) and
     // which copy (the instance key its rolls mix in).
     struct PlayedSequence {
@@ -2751,6 +2758,9 @@ private:
     // Selected before the frame's evaluation; the scheduled lanes' paths.
     std::vector<std::string> schedulablePathsThisFrame;
     std::unordered_set<std::string> fastRetriggerPaths;
+    // Seconds before this frame's instant that each discrete path took its
+    // value, while frame-stepped (offline renders); empty otherwise.
+    std::unordered_map<std::string, double> frameStepBackdates;
     bool hasScheduleCursor = false;
     // invalidateSchedule() was called: the next runScheduler() corrects what
     // was queued, once the transport position it must correct towards is known.

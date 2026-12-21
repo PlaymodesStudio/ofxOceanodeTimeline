@@ -7107,6 +7107,7 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
     releaseSilencedRests(transport);
     updateMacroGating(transport);
     if(!isEngine()) updateClipTransports(transport);
+    computeFrameStepBackdates(transport, previousCurveBeat);
 
     // Hand the discrete events of the coming window to any backend that can
     // execute them at an exact instant. Everything below still runs exactly
@@ -7205,6 +7206,12 @@ void ofxOceanodeTimelineManager::applyAutomation() {
             // (Nothing is set, nor notified, when the value is already there.)
             ofxOceanodeScheduling::ScopedBackendSuppression suppression(
                 scheduledBackendPaths.count(path) > 0);
+#ifdef OFXOCEANODE_HAS_SCHEDULING_BACKDATE
+            // Frame-stepped: stamped where inside the frame it changed
+            const auto backdateIt = frameStepBackdates.find(path);
+            ofxOceanodeScheduling::ScopedFrameBackdate backdate(
+                backdateIt == frameStepBackdates.end() ? 0.0 : backdateIt->second);
+#endif
             // A value lane's write may be reshaped (a MacroMixer morph blends
             // it in); a scheduled path's never is, or the parameter and the
             // backend, which already has the raw value, would disagree.

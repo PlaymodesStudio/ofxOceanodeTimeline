@@ -132,6 +132,62 @@ int main() {
         ofxOceanodeScheduling::unregisterOwner(&model);
     }
     {
+        // Frame-stepped (an offline render): a note between two frames is set
+        // on the frame after it, but inside a ScopedFrameBackdate saying how
+        // far back it began, so a score can stamp it on its own instant
+        // (swing). Pitch and Gate of one note carry the same instant.
+        ofxOceanodeContainer owner;
+        owner.transport->setDriverMode(TransportDriverMode::FrameStep);
+        TestTimeline model(&owner);
+        Instrument synth(owner, model, 4);
+        ofxOceanodeScheduling::unregisterOwner(&model);   // no backend: the frame path only
+        // 120 BPM: a frame (1/60 s) is 1/30 beat. 0.37 and 1.29 fall between frames.
+        model.getLane(synth.track, synth.clip, synth.lane)->pianoNotes =
+            {{0.0,0.2,60,0.8f,1}, {0.37,0.2,62,0.8f,1}, {1.29,0.2,64,0.8f,1}};
+        std::vector<std::pair<double, double>> gateOns, pitchSets;   // (frame seconds, backdate)
+        double frameSeconds = 0.0;
+        auto gl = synth.gv.newListener([&](float& v) {
+            if(v > 0.5f) gateOns.push_back({frameSeconds, ofxOceanodeScheduling::frameBackdateSeconds()});
+        });
+        auto pl = synth.pv.newListener([&](float&) {
+            pitchSets.push_back({frameSeconds, ofxOceanodeScheduling::frameBackdateSeconds()});
+        });
+        owner.transport->seekToBeat(0); owner.transport->play();
+        model.update();
+        for(int frame = 1; frame <= 60; ++frame) {
+            owner.transport->advanceFrameStep(1.0 / 60.0);
+            frameSeconds = frame / 60.0;
+            model.update();
+        }
+        const std::vector<double> expected = {0.0, 0.37 * 0.5, 1.29 * 0.5};
+        if(gateOns.size() != expected.size()) {
+            std::cerr << "Frame-stepped backdate: " << gateOns.size() << " gate-ons, expected 3\n"; ++failures;
+        } else {
+            for(size_t i = 0; i < expected.size(); ++i) {
+                const double at = gateOns[i].first - gateOns[i].second;
+                if(std::abs(at - expected[i]) > 1e-4 || gateOns[i].second > 1.0 / 60.0 + 1e-9) {
+                    std::cerr << "Frame-stepped backdate: note " << i << " stamped at " << at << " s (set on the frame at "
+                              << gateOns[i].first << " s), expected " << expected[i] << " s\n";
+                    ++failures;
+                }
+            }
+            // The pitch of each note goes out with the same instant as its gate
+            for(const auto& gate : gateOns) {
+                const bool matched = std::any_of(pitchSets.begin(), pitchSets.end(), [&](const auto& p) {
+                    return std::abs(p.first - gate.first) < 1e-9 && std::abs(p.second - gate.second) < 1e-9; });
+                if(!matched && gate.first > 0.0) {
+                    std::cerr << "Frame-stepped backdate: the pitch of the note set at " << gate.first
+                              << " s did not carry the gate's backdate\n";
+                    ++failures; break;
+                }
+            }
+        }
+        // Outside the timeline's sets nothing is back-dated
+        if(ofxOceanodeScheduling::frameBackdateSeconds() != 0.0) {
+            std::cerr << "Frame-stepped backdate left set outside applyAutomation\n"; ++failures;
+        }
+    }
+    {
         // A curve sharing Pitch keeps Pitch on the frame path; Gate must
         // then stay there too, or it would open with the previous pitch.
         ofxOceanodeContainer owner;
@@ -189,7 +245,7 @@ int main() {
     }
     if(failures > 0) return 1;
     std::cout << "PASS: seek/edit corrections carry the value due at their instant; frame-stepped playback "
-                 "keeps the frame path; piano roles schedule together; stale pitch lead cleared.\n";
+                 "keeps the frame path, back-dated to each note's instant; piano roles schedule together; stale pitch lead cleared.\n";
 }
 '''
 fixture.main(cases=cases)

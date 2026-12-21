@@ -547,3 +547,102 @@ void ofxOceanodeTimelineManager::runScheduler(const ofxOceanodeTransportState& t
         }
     }
 }
+
+// Frame-stepped playback (an offline render) runs no scheduler: every value
+// reaches its parameter on the first frame at or past it, up to a frame late,
+// so a swung or off-grid note lands on the frame grid. For each discrete path
+// this finds where inside the frame it took the value it is set to now (the
+// same change beats and probes as the scheduler), as seconds before the
+// frame's instant; applyAutomation sets the path inside a ScopedFrameBackdate
+// with it, and a backend writing a score stamps the send there.
+//
+// A piano lane's roles (pitch, velocity, gate) move together or not at all:
+// one of them on a curve keeps the frame's instant, so the whole group does,
+// or the gate would open before the pitch arrives.
+void ofxOceanodeTimelineManager::computeFrameStepBackdates(const ofxOceanodeTransportState& transport,
+                                                           double previousBeat) {
+    frameStepBackdates.clear();
+#ifdef OFXOCEANODE_HAS_SCHEDULING_BACKDATE
+    if(container == nullptr || !transport.isPlaying || transport.driverMode != TransportDriverMode::FrameStep) return;
+    auto secondsAt = [&](double beat) {
+        if(!scheduleUsesTempoMap) return beat * 60.0 / std::max(1.0f, transport.bpm);
+        return beatToSeconds(beat, transport.bpm);
+    };
+    const double nowBeat = transport.beatPosition;
+    // After a start, a seek or a wrap the frame began a step back (where the
+    // transport was put), and that beat itself belongs to this frame.
+    const bool continuous = std::isfinite(previousBeat) && previousBeat <= nowBeat;
+    double fromBeat = previousBeat;
+    if(!continuous) {
+        float frameRate = ofGetTargetFrameRate();
+        if(frameRate <= 0.0f) frameRate = 60.0f;
+        fromBeat = std::max(0.0, nowBeat - (1.0 / frameRate) * std::max(1.0f, transport.bpm) / 60.0);
+        if(transport.loopActive() && nowBeat >= transport.loopStartBeat)
+            fromBeat = std::max(fromBeat, transport.loopStartBeat);
+    }
+    if(nowBeat <= fromBeat + kEpsilon && continuous) return;
+
+    std::unordered_set<std::string> paths;
+    for(const auto& path : orderedAutomationPaths()) {
+        if(continuouslyEvaluatedPathsCache.count(path) > 0) continue;
+        if(pathDrivenElsewhere && pathDrivenElsewhere(path)) continue;
+        paths.insert(path);
+    }
+    for(const auto& group : pianoRoleGroupsCache) {
+        if(std::all_of(group.begin(), group.end(), [&](const std::string& path) { return paths.count(path) > 0; })) continue;
+        for(const auto& path : group) paths.erase(path);
+    }
+    if(paths.empty()) return;
+
+    std::vector<double> beats;
+    collectChangeBeats(playContext, fromBeat, nowBeat, !continuous, beats, &paths);
+    if(beats.empty()) return;
+    std::sort(beats.begin(), beats.end());
+    beats.erase(std::unique(beats.begin(), beats.end(), [](double a, double b) { return std::abs(a - b) < kEpsilon; }),
+                beats.end());
+
+    // What each path is set to on this frame
+    struct Path {
+        ofxOceanodeAbstractParameter* parameter = nullptr;
+        const std::vector<ofxOceanodeTimelineParameterBinding*>* bindings = nullptr;
+        std::string frameValue;
+        double since = std::numeric_limits<double>::quiet_NaN();   // holds frameValue from this beat on
+    };
+    std::map<std::string, Path> targets;
+    for(const auto& path : paths) {
+        const auto bindings = bindingsByPathCache.find(path);
+        if(bindings == bindingsByPathCache.end()) continue;
+        auto* parameter = findParameterCached(path);
+        if(parameter == nullptr) continue;
+        Path target;
+        target.parameter = parameter;
+        target.bindings = &bindings->second;
+        if(!computeParameterValue(bindings->second, activeAutomationValues, parameter, target.frameValue)) continue;
+        targets.emplace(path, std::move(target));
+    }
+    if(targets.empty()) return;
+    std::set<std::string> only;
+    for(const auto& entry : targets) only.insert(entry.first);
+
+    ActiveValueMap values;
+    for(const double beat : beats) {
+        // Just past the boundary, as the scheduler probes (lanes test start <= beat < end)
+        collectActiveValues(playContext, beat + 1e-7, true, true, values, nullptr, &only);
+        for(auto& [path, target] : targets) {
+            std::string value;
+            const bool has = computeParameterValue(*target.bindings, values, target.parameter, value);
+            if(has && value == target.frameValue) {
+                if(std::isnan(target.since)) target.since = beat;
+            } else {
+                target.since = std::numeric_limits<double>::quiet_NaN();
+            }
+        }
+    }
+    const double nowSeconds = secondsAt(nowBeat);
+    for(const auto& [path, target] : targets) {
+        if(std::isnan(target.since)) continue;
+        const double seconds = nowSeconds - secondsAt(target.since);
+        if(seconds > 1e-6) frameStepBackdates.emplace(path, seconds);
+    }
+#endif
+}

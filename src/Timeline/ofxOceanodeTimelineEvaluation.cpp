@@ -2985,7 +2985,9 @@ void ofxOceanodeTimelineManager::ensureEvaluationIndexes() {
 void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePlayContext& context,
                                                     double fromBeat, double toBeat,
                                                     bool inclusiveStart,
-                                                    std::vector<double>& outBeats) const {
+                                                    std::vector<double>& outBeats,
+                                                    const std::unordered_set<std::string>* paths) const {
+    const std::unordered_set<std::string>& wantedPaths = paths != nullptr ? *paths : fastRetriggerPaths;
     constexpr size_t kMaximumChangeBeats = 4096;
     if(toBeat < fromBeat) return;
     auto addTimelineBeat = [&](double beat) {
@@ -3002,7 +3004,7 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
         const auto trackIt = trackEvaluationIndexes.find(&track);
         if(trackIt == trackEvaluationIndexes.end()) return true; // be conservative
         const auto it = trackIt->second.bindingById.find(bindingId);
-        return it != trackIt->second.bindingById.end() && fastRetriggerPaths.count(it->second->parameterPath) > 0;
+        return it != trackIt->second.bindingById.end() && wantedPaths.count(it->second->parameterPath) > 0;
     };
     const auto laneScheduled = [&](const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineLane& lane) {
         if(ofxOceanodeTimelineLaneUsesNoteRoles(lane.type))
