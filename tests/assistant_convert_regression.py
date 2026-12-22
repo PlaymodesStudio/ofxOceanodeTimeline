@@ -128,7 +128,7 @@ int main(int, char**) {
     for(const auto& tool : assistant::convertToolDefinitions())
         check(tool.value("strict", false) && tool["input_schema"]["required"].size() == tool["input_schema"]["properties"].size() &&
               assistant::isConvertTool(tool["name"].get<std::string>()), "Strict tool: " + tool.value("name", std::string()));
-    check(assistant::convertToolDefinitions().size() == 6, "Six conversion tools");
+    check(assistant::convertToolDefinitions().size() == 7, "Seven conversion tools");
     // Every tool of a conversation: the API limits strict tools (only the edit tools are), and every name once.
     for(bool audio : {true, false}) {
         const auto all = assistant::allToolDefinitions(audio);
@@ -187,6 +187,33 @@ int main(int, char**) {
         check(has(run("set_lane_follow", {{"track", "Stabs"}, {"clip", ""}, {"follow", "chord"}}, true), "Harmony track is empty"), "An empty Harmony track: write it first");
         sequence->harmony = saved;
         edits.beginRequest(&model, sequence, {});
+    }
+
+    // ---- create_timeline: a project with none gets one, and the request goes on in it.
+    check(has(run("create_timeline", {{"name", ""}}), "already open") && model.allTimelines().size() == 1, "With a timeline open, nothing is made");
+    {
+        auto bareOwner = std::make_shared<ofxOceanodeContainer>(registry, types); bareOwner->setCanvasID("Canvas");
+        auto& bare = ofxOceanodeTimeline::attach(*bareOwner);
+        bare.setSchedulingEnabled(false);
+        check(bare.allTimelines().empty(), "A hand-patched project: no timeline");
+        assistant::LiveContext bareContext;
+        bareContext.manager = &bare; bareContext.root = bareOwner.get();
+        assistant::EditSession bareEdits;
+        assistant::SoundSession bareSound;
+        bareEdits.beginRequest(&bare, nullptr, {});
+        bool isError = false;
+        auto reply = assistant::runConvertTool("set_lane_follow", {{"track", "1"}, {"clip", ""}, {"follow", "off"}}, bareContext, bareEdits, bareSound, isError);
+        check(isError && has(reply, "create_timeline"), "Without a timeline a writing tool says how to get one: " + reply);
+        reply = assistant::runConvertTool("create_timeline", {{"name", "Song"}}, bareContext, bareEdits, bareSound, isError);
+        check(!isError && bare.allTimelines().size() == 1, "create_timeline makes it: " + reply);
+        if(!bare.allTimelines().empty()) {
+            bareContext.ref = bare.allTimelines().front();   // (as the panel finds it for the next tool)
+            auto* made = bare.findTimeline(bareContext.ref);
+            check(made != nullptr && bareEdits.stepSequence == made, "The request goes on in the new timeline");
+            reply = assistant::runConvertTool("create_timeline", {{"name", ""}}, bareContext, bareEdits, bareSound, isError);
+            check(!isError && has(reply, "already open") && bare.allTimelines().size() == 1, "Asked again: nothing more is made");
+        }
+        ofxOceanodeScheduling::unregisterOwner(&bare);
     }
 
     // ---- What needs the app.
@@ -249,7 +276,7 @@ int main(int, char**) {
     check(!has(run("survey_patch", {{"detail", "sources"}}), "switched off"), "Reading the patch is not an edit");
 
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Assistant convert passed: live survey, remove_cable and its undo, set_lane_follow (one step), generator tracks with a stand-in engine, refusals.\n";
+    std::cout << "Assistant convert passed: live survey, create_timeline, remove_cable and its undo, set_lane_follow (one step), generator tracks with a stand-in engine, refusals.\n";
     return 0;
 }
 '''

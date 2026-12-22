@@ -136,7 +136,8 @@ inline std::string selectionDescription(const LiveContext& context, bool useSele
 // song's state with a conversation's first request.
 inline std::string contextBlock(const LiveContext& context, const std::string& selection, double playhead, bool playing, bool withState) {
     const auto* sequence = context.sequence();
-    if(sequence == nullptr) return "<context>No timeline is open.</context>\n\n";
+    if(sequence == nullptr) return "<context>No timeline is open: the project has none yet. create_timeline makes it (needed before anything is written); "
+                                   "survey_patch reads the patch as it is.</context>\n\n";
     const auto info = context.songInfo();
     std::ostringstream out;
     out << "<context>\nTimeline \"" << (context.manager != nullptr ? context.manager->timelineName(context.ref) : std::string())

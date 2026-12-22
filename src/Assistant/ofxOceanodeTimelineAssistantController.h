@@ -53,6 +53,8 @@ public:
             // The timeline the request began on (the user may focus another window meanwhile).
             auto context = liveContext();
             if(requestRefValid && context.manager != nullptr && context.manager->findTimeline(requestRef) != nullptr) context.ref = requestRef;
+            // (A request that began with no timeline and made one goes on in it.)
+            else if(!requestRefValid && context.sequence() != nullptr) { requestRef = context.ref; requestRefValid = true; }
             using namespace ofxOceanodeTimelineAssistant;
             // (A tool that finishes a frame later hands the loop a poll.)
             const Defer defer = [this](Poll poll) { agent.defer(std::move(poll)); };
@@ -315,10 +317,14 @@ private:
         using namespace ofxOceanodeTimelineAssistant;
         const auto request = agent.requestCost();
         const auto session = agent.sessionCost();
-        ImGui::TextDisabled(edits.enabled ? "Claude Opus 5.5 · reads, edits, builds and measures (Undo request takes a request back)"
-                                          : "Claude Opus 5.5 · reads the timeline, changes nothing");
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 210);
-        ImGui::Text("request %s  session %s", dollarsText(request.dollars).c_str(), dollarsText(session.dollars).c_str());
+        // The cost at the right of the first line when both fit, else on a line of its own.
+        const std::string cost = "request " + dollarsText(request.dollars) + "  session " + dollarsText(session.dollars);
+        const float rightEdge = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        const float costWidth = ImGui::CalcTextSize(cost.c_str()).x;
+        ImGui::TextDisabled(edits.enabled ? "Claude Opus 5.5 · reads, edits, builds and measures" : "Claude Opus 5.5 · reads the timeline, changes nothing");
+        if(ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetStyle().ItemSpacing.x * 2.0f + costWidth <= rightEdge)
+            ImGui::SameLine(rightEdge - costWidth);
+        ImGui::TextUnformatted(cost.c_str());
         if(ImGui::IsItemHovered()) {
             ImGui::BeginTooltip();
             ImGui::Text("This request: %d calls, input %s, cache read %s, cache write %s, output %s", request.rounds,
@@ -331,7 +337,7 @@ private:
         const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + 96.0f;
         if(ImGui::BeginChild("##composerChat", ImVec2(0, -footer), true)) {
             const auto items = agent.chat();
-            for(const auto& item : items) drawItem(item);
+            for(size_t i = 0; i < items.size(); ++i) drawItem(items[i], i);
             const auto live = agent.liveText();
             const auto progress = agent.liveProgress();
             if(!progress.empty()) {
@@ -407,28 +413,65 @@ private:
         if(ImGui::Button("New conversation")) { agent.reset({}); shownItems = 0; conversationStarted = false; }
         ImGui::EndDisabled();
         ImGui::SameLine();
+        ImGui::BeginDisabled(!agent.hasConversation());
+        if(ImGui::Button("Copy all")) {
+            // The whole conversation as text, tool lines and errors included.
+            std::string all;
+            for(const auto& item : agent.chat()) {
+                using Kind = ofxOceanodeTimelineAssistant::ChatItem::Kind;
+                all += item.kind == Kind::User ? "> " : item.kind == Kind::Tool ? "  [tool] " : item.kind == Kind::Error ? "[error] " : "";
+                all += item.text + "\n" + (item.kind == Kind::User || item.kind == Kind::Assistant ? "\n" : "");
+            }
+            ImGui::SetClipboardText(all.c_str());
+        }
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Copies the whole conversation to the clipboard.\nAny message can also be selected with the mouse and copied (Cmd+C), or right-clicked.");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
         ImGui::TextDisabled("Cmd+Enter sends");
         if(!loadError.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", loadError.c_str());
     }
 
-    void drawItem(const ofxOceanodeTimelineAssistant::ChatItem& item) {
+    // A message as text that can be selected and copied: a read-only field
+    // with no frame, as tall as its wrapped text. Right-click copies it whole.
+    void selectableText(const std::string& text, size_t index, const ImVec4* color = nullptr) {
+        const float width = std::max(40.0f, ImGui::GetContentRegionAvail().x);
+        // (The field keeps room for a scrollbar when it wraps: measured as narrow, so it never needs one.)
+        const float height = ImGui::CalcTextSize(text.c_str(), nullptr, false, width - ImGui::GetStyle().ScrollbarSize).y + ImGui::GetTextLineHeight() * 0.35f;
+        ImGui::PushID(static_cast<int>(index));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        if(color != nullptr) ImGui::PushStyleColor(ImGuiCol_Text, *color);
+        // (Read-only: the field never writes to the text it is given.)
+        ImGui::InputTextMultiline("##message", const_cast<char*>(text.c_str()), text.size() + 1, ImVec2(width, height),
+                                  ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+        if(color != nullptr) ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+        if(ImGui::BeginPopupContextItem("##messageMenu")) {
+            if(ImGui::MenuItem("Copy this message")) ImGui::SetClipboardText(text.c_str());
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+
+    void drawItem(const ofxOceanodeTimelineAssistant::ChatItem& item, size_t index) {
         using Kind = ofxOceanodeTimelineAssistant::ChatItem::Kind;
+        static const ImVec4 userColor(0.55f, 0.8f, 1.0f, 1.0f), progressColor(0.6f, 0.6f, 0.7f, 1.0f), errorColor(1, 0.45f, 0.4f, 1);
         switch(item.kind) {
             case Kind::User:
                 ImGui::Spacing();
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.8f, 1.0f, 1.0f));
-                ImGui::TextWrapped("> %s", item.text.c_str());
-                ImGui::PopStyleColor();
+                selectableText("> " + item.text, index, &userColor);
                 break;
-            case Kind::Assistant: ImGui::TextWrapped("%s", item.text.c_str()); break;
-            case Kind::Progress:
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.6f, 0.7f, 1.0f));
-                ImGui::TextWrapped("%s", item.text.c_str());
-                ImGui::PopStyleColor();
-                break;
+            case Kind::Assistant: selectableText(item.text, index); break;
+            case Kind::Progress: selectableText(item.text, index, &progressColor); break;
             case Kind::Tool: ImGui::TextDisabled("  %s", item.text.c_str()); break;
-            case Kind::Error: ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", item.text.c_str()); break;
-            case Kind::Info: ImGui::TextDisabled("%s", item.text.c_str()); break;
+            case Kind::Error: selectableText(item.text, index, &errorColor); break;
+            case Kind::Info: {
+                const ImVec4 dim = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+                selectableText(item.text, index, &dim);
+                break;
+            }
         }
     }
 

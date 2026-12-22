@@ -417,7 +417,7 @@ inline std::string runEditTool(const std::string& name, const nlohmann::json& in
     if(context.manager == nullptr) return fail("No timeline.");
     if(ofxOceanodeTimelineManager::isEditLocked()) return fail("The timeline is locked (its padlock). Ask the user to unlock it.");
     auto* sequencePointer = context.manager->findTimeline(context.ref);
-    if(sequencePointer == nullptr) return fail("No timeline is open.");
+    if(sequencePointer == nullptr) return fail("No timeline is open. Make one with create_timeline, then go on.");
     EditRun run{context, session, *context.manager, *sequencePointer, context.songInfo()};
     auto& sequence = *sequencePointer;
     const auto& info = run.info;

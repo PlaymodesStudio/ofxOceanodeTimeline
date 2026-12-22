@@ -170,7 +170,7 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
     if(context.manager == nullptr) return fail("No timeline.");
     if(ofxOceanodeTimelineManager::isEditLocked()) return fail("The timeline is locked (its padlock). Ask the user to unlock it.");
     auto* sequence = context.manager->findTimeline(context.ref);
-    if(sequence == nullptr) return fail("No timeline is open.");
+    if(sequence == nullptr) return fail("No timeline is open. Make one with create_timeline, then go on.");
     if(!edits.scope.wholeSong() && (name == "add_instrument" || name == "adopt_as_track" || name == "add_return" || name == "set_mute_track" || name == "set_fx_track"))
         return fail("This adds to the whole song: outside this request's scope (the user has a selection). Tell the user and ask them to clear it.");
     auto* manager = context.manager;

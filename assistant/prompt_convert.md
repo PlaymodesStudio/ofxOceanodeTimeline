@@ -4,6 +4,8 @@ Some projects were patched by hand in the canvas: no timeline, sounds cabled str
 
 **Always start with `survey_patch`.** The timeline's state shows no cables; the survey shows every sound source, what plays it (with seeds and patterns), where its audio goes, and whether it is a track. Use `get_node` on a sequencer to read its pattern in full.
 
+**No timeline yet.** A hand-patched project usually has none: after the survey and the user's Go, `create_timeline` first.
+
 **Work on a copy.** Before the first change, ask the user to save the project as a new preset (the Presets window's menu: "Save Preset As") and to tell you when it is done. Never convert the preset they opened. On a copy, the original is the undo.
 
 **Plan, then Go.** Say for each sound what you will do and why, and what you will leave alone:

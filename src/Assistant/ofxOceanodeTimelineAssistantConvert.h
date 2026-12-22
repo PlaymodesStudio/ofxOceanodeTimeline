@@ -36,7 +36,7 @@
 namespace ofxOceanodeTimelineAssistant {
 
 inline bool isConvertTool(const std::string& name) {
-    return name == "survey_patch" || name == "add_generator_track" || name == "remove_cable" || name == "set_lane_follow" || name == "tidy_canvas" || name == "set_generator";
+    return name == "survey_patch" || name == "add_generator_track" || name == "remove_cable" || name == "set_lane_follow" || name == "tidy_canvas" || name == "set_generator" || name == "create_timeline";
 }
 
 inline nlohmann::json convertToolDefinitions() {
@@ -73,6 +73,10 @@ inline nlohmann::json convertToolDefinitions() {
         {{"track", described(text, "Track name, id or 1-based position")},
          {"clip", described(text, "Clip name or 1-based position; \"\" for every clip of the track")},
          {"follow", Json{{"type", "string"}, {"enum", {"off", "chord", "scale", "bass"}}}}}));
+    tools.push_back(tool("create_timeline",
+        "Make the project's timeline when it has none (a hand-patched project, or a new one) and open it. Every other tool that writes "
+        "needs a timeline: when the context says none is open, call this first. With one already open it changes nothing.",
+        {{"name", described(text, "The timeline's name; \"\" for \"Timeline 1\"")}}));
     tools.push_back(tool("set_generator",
         "Make a clip's notes or drum rows a live generated pattern, or freeze it. \"euclid\" (a Piano Roll clip; the roll's Euclid tab): one "
         "EuclideanBox track as notes, written again whenever a setting, the clip's length or the harmony under it changes. \"metro\" (a "
@@ -238,7 +242,21 @@ inline std::string runConvertTool(const std::string& name, const nlohmann::json&
     if(context.manager == nullptr) return fail("No timeline.");
     auto* manager = context.manager;
     auto* sequence = manager->findTimeline(context.ref);
-    if(sequence == nullptr) return fail("No timeline is open.");
+    if(name == "create_timeline") {
+        if(sequence != nullptr) return "A timeline is already open: nothing made. Go on with it.";
+        if(ofxOceanodeTimelineManager::isEditLocked()) return fail("The timeline is locked (its padlock). Ask the user to unlock it.");
+        // (On the root canvas, as "+ Timeline" makes one, and in a window of its own.)
+        const auto made = manager->addTimeline("", str("name").empty() ? manager->suggestTimelineName("") : str("name"));
+        auto* fresh = made.timeline.empty() ? nullptr : manager->findTimeline(made);
+        if(fresh == nullptr) return fail("The timeline could not be made.");
+        manager->setEditTarget(made);
+        manager->openTimelineWindow(made);
+        // The request goes on in it: what it looks like now is what later edits are checked against.
+        edits.beginRequest(manager, fresh, edits.scope);
+        ++edits.changes;
+        return "The project has a timeline now (empty, open in its own window). Tracks, clips and everything else go into it: go on.";
+    }
+    if(sequence == nullptr) return fail("No timeline is open. Make one with create_timeline, then go on.");
     if(ofxOceanodeTimelineManager::isEditLocked()) return fail("The timeline is locked (its padlock). Ask the user to unlock it.");
 
     if(name == "add_generator_track") {
