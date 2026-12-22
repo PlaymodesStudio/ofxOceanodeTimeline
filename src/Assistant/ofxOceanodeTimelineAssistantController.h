@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "ofxOceanodeClipboard.h"
 #include "ofxOceanodeBaseController.h"
 #include "ofxOceanodeAnthropic.h"
 #include "ofxOceanodeContainer.h"
@@ -140,6 +141,11 @@ private:
     ofxOceanodeTimelineAssistant::SoundSession sound;   // the request's sound changes, to put back
     ofxOceanodeTimelineAssistant::HearSession hear;     // renders, and what it proposed to remember
     static std::string learnedNotesPath() { return ofToDataPath("assistant/learned_notes.md", true); }
+    // Copying: the conversation as a snapshot to select from (as the Log window's).
+    bool selectingText = false, focusSelection = false;
+    std::vector<char> selectionBuffer;
+    std::string copyStatus;
+    int copyStatusFrame = 0;
     ofxOceanodeTimelineRef requestRef;
     bool requestRefValid = false;
     std::vector<std::string> knowledgeFiles;
@@ -335,7 +341,26 @@ private:
         }
         // The conversation.
         const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + 96.0f;
-        if(ImGui::BeginChild("##composerChat", ImVec2(0, -footer), true)) {
+        // As the Log window does it: Copy all, or Select text, which shows the
+        // conversation as one read-only field to select from and copy
+        // (Cmd+C); new messages wait until it is unticked.
+        if(ImGui::SmallButton("Copy all")) copyText(conversationText());
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Copies the whole conversation, tool lines and errors included.");
+        ImGui::SameLine();
+        if(ImGui::Checkbox("Select text", &selectingText) && selectingText) {
+            const std::string text = conversationText();
+            selectionBuffer.assign(text.begin(), text.end());
+            selectionBuffer.push_back('\0');
+            focusSelection = true;
+        }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Shows the conversation as text you can select with the mouse and copy (Cmd+C).\nUntick to go back to the live chat.");
+        if(!copyStatus.empty() && ImGui::GetFrameCount() - copyStatusFrame < 240) { ImGui::SameLine(); ImGui::TextDisabled("%s", copyStatus.c_str()); }
+        if(selectingText) {
+            if(focusSelection) { ImGui::SetKeyboardFocusHere(); focusSelection = false; }
+            ImGui::InputTextMultiline("##composerSelection", selectionBuffer.data(), selectionBuffer.size(), ImVec2(-1, -footer),
+                                      ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+        }
+        else if(ImGui::BeginChild("##composerChat", ImVec2(0, -footer), true)) {
             const auto items = agent.chat();
             for(size_t i = 0; i < items.size(); ++i) drawItem(items[i], i);
             const auto live = agent.liveText();
@@ -356,7 +381,7 @@ private:
             }
             if(scrollToBottom) { ImGui::SetScrollHereY(1.0f); scrollToBottom = false; }
         }
-        ImGui::EndChild();
+        if(!selectingText) ImGui::EndChild();
         // Context.
         auto context = liveContext();
         ImGui::TextDisabled("Context: %s", selectionText(context).c_str());
@@ -413,66 +438,51 @@ private:
         if(ImGui::Button("New conversation")) { agent.reset({}); shownItems = 0; conversationStarted = false; }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::BeginDisabled(!agent.hasConversation());
-        if(ImGui::Button("Copy all")) {
-            // The whole conversation as text, tool lines and errors included.
-            std::string all;
-            for(const auto& item : agent.chat()) {
-                using Kind = ofxOceanodeTimelineAssistant::ChatItem::Kind;
-                all += item.kind == Kind::User ? "> " : item.kind == Kind::Tool ? "  [tool] " : item.kind == Kind::Error ? "[error] " : "";
-                all += item.text + "\n" + (item.kind == Kind::User || item.kind == Kind::Assistant ? "\n" : "");
-            }
-            ImGui::SetClipboardText(all.c_str());
-        }
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Copies the whole conversation to the clipboard.\nAny message can also be selected with the mouse and copied (Cmd+C), or right-clicked.");
-        ImGui::EndDisabled();
-        ImGui::SameLine();
         ImGui::TextDisabled("Cmd+Enter sends");
         if(!loadError.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", loadError.c_str());
     }
 
-    // A message as text that can be selected and copied: a read-only field
-    // with no frame, as tall as its wrapped text. Right-click copies it whole.
-    void selectableText(const std::string& text, size_t index, const ImVec4* color = nullptr) {
-        const float width = std::max(40.0f, ImGui::GetContentRegionAvail().x);
-        // (The field keeps room for a scrollbar when it wraps: measured as narrow, so it never needs one.)
-        const float height = ImGui::CalcTextSize(text.c_str(), nullptr, false, width - ImGui::GetStyle().ScrollbarSize).y + ImGui::GetTextLineHeight() * 0.35f;
-        ImGui::PushID(static_cast<int>(index));
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        if(color != nullptr) ImGui::PushStyleColor(ImGuiCol_Text, *color);
-        // (Read-only: the field never writes to the text it is given.)
-        ImGui::InputTextMultiline("##message", const_cast<char*>(text.c_str()), text.size() + 1, ImVec2(width, height),
-                                  ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
-        if(color != nullptr) ImGui::PopStyleColor();
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor();
-        if(ImGui::BeginPopupContextItem("##messageMenu")) {
-            if(ImGui::MenuItem("Copy this message")) ImGui::SetClipboardText(text.c_str());
-            ImGui::EndPopup();
+    // The whole conversation as text: what Copy all copies and Select text shows.
+    std::string conversationText() const {
+        using Kind = ofxOceanodeTimelineAssistant::ChatItem::Kind;
+        std::string all;
+        for(const auto& item : agent.chat()) {
+            all += item.kind == Kind::User ? "> " : item.kind == Kind::Tool ? "  [tool] " : item.kind == Kind::Error ? "[error] " : "";
+            all += item.text + "\n" + (item.kind == Kind::User || item.kind == Kind::Assistant ? "\n" : "");
         }
-        ImGui::PopID();
+        return ofxOceanodeClipboard::validText(all);
+    }
+    void copyText(const std::string& text) {
+        copyStatus = ofxOceanodeClipboard::setText(text) ? "Copied to the clipboard" : "The clipboard refused the copy";
+        copyStatusFrame = ImGui::GetFrameCount();
     }
 
     void drawItem(const ofxOceanodeTimelineAssistant::ChatItem& item, size_t index) {
         using Kind = ofxOceanodeTimelineAssistant::ChatItem::Kind;
-        static const ImVec4 userColor(0.55f, 0.8f, 1.0f, 1.0f), progressColor(0.6f, 0.6f, 0.7f, 1.0f), errorColor(1, 0.45f, 0.4f, 1);
         switch(item.kind) {
             case Kind::User:
                 ImGui::Spacing();
-                selectableText("> " + item.text, index, &userColor);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.8f, 1.0f, 1.0f));
+                ImGui::TextWrapped("> %s", item.text.c_str());
+                ImGui::PopStyleColor();
                 break;
-            case Kind::Assistant: selectableText(item.text, index); break;
-            case Kind::Progress: selectableText(item.text, index, &progressColor); break;
+            case Kind::Assistant: ImGui::TextWrapped("%s", item.text.c_str()); break;
+            case Kind::Progress:
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.6f, 0.7f, 1.0f));
+                ImGui::TextWrapped("%s", item.text.c_str());
+                ImGui::PopStyleColor();
+                break;
             case Kind::Tool: ImGui::TextDisabled("  %s", item.text.c_str()); break;
-            case Kind::Error: selectableText(item.text, index, &errorColor); break;
-            case Kind::Info: {
-                const ImVec4 dim = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-                selectableText(item.text, index, &dim);
-                break;
-            }
+            case Kind::Error: ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", item.text.c_str()); break;
+            case Kind::Info: ImGui::TextDisabled("%s", item.text.c_str()); break;
         }
+        // Right-click a message: copy it.
+        ImGui::PushID(static_cast<int>(index));
+        if(ImGui::BeginPopupContextItem("##messageMenu")) {
+            if(ImGui::MenuItem("Copy this message")) copyText(ofxOceanodeClipboard::validText(item.text));
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
     }
 
     // What the assistant proposed to remember: accepted or dismissed here, never silently.
