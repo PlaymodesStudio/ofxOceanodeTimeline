@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "ofJson.h"
 #include <functional>
 #include <map>
 #include <string>
@@ -56,6 +57,12 @@ public:
     // A kit's pad count (0: not a kit), and a sample file onto one of its pads
     // (`previous`: what it played). False with `error`.
     virtual int kitPads(ofxOceanodeNodeModel& /*node*/) { return 0; }
+    // A node that plays a pattern of its own (a step sequencer Box): one of
+    // its tracks set from `request` (plain values: track, type, steps, beats,
+    // steps_per_beat, sample, name, mute, volume, swing). `result`: what is
+    // there now; `undo` puts it back. False with `error` (empty: not such a node).
+    virtual bool setStepPattern(ofxOceanodeNodeModel& /*node*/, const nlohmann::json& /*request*/, std::string& /*result*/,
+                                std::string& /*error*/, std::function<void()>& /*undo*/) { return false; }
     // How many pads the kit can have (loadSample onto a pad past its last adds the pads up to it).
     virtual int kitPadLimit(ofxOceanodeNodeModel& node) { return kitPads(node); }
     virtual bool loadSample(ofxOceanodeNodeModel& /*node*/, int /*pad*/, const std::string& /*path*/, std::string& /*previous*/,

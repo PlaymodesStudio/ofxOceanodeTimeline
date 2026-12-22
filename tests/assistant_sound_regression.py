@@ -66,6 +66,18 @@ public:
         return pad == 0 ? std::vector<std::string>{"Env2_Decay", "Saturation_On"} : std::vector<std::string>{"Level"};
     }
     int kitPads(ofxOceanodeNodeModel& node) override { return dynamic_cast<FakeSynth*>(&node) != nullptr ? 2 : 0; }
+    // A step sequencer of its own: the request as it arrives, and an undo.
+    nlohmann::json patternRequest;
+    int patternUndone = 0;
+    bool patternKnown = true;
+    bool setStepPattern(ofxOceanodeNodeModel&, const nlohmann::json& request, std::string& result, std::string& error, std::function<void()>& undo) override {
+        if(!patternKnown) return false;
+        if(request.value("steps", std::string()) == "bad") { error = "Unreadable step."; return false; }
+        patternRequest = request;
+        result = "Track 1 written.";
+        undo = [this]() { ++patternUndone; };
+        return true;
+    }
     bool loadSample(ofxOceanodeNodeModel& node, int pad, const std::string& path, std::string& previous, std::string&) override {
         auto& synth = static_cast<FakeSynth&>(node);
         previous = synth.sample[pad - 1];
@@ -118,7 +130,7 @@ int main(int, char**) {
         check(tool.value("strict", false) && tool["input_schema"]["required"].size() == tool["input_schema"]["properties"].size() &&
               assistant::isSoundTool(tool["name"].get<std::string>()), "Strict sound tool: " + tool.value("name", std::string()));
     }
-    check(assistant::soundToolDefinitions().size() == 4 && !assistant::isSoundTool("set_notes"), "Four sound tools");
+    check(assistant::soundToolDefinitions().size() == 5 && !assistant::isSoundTool("set_notes"), "Five sound tools");
 
     // ---- set_controls: node parameters and window controls, typed and ranged.
     auto text = run("set_controls", {{"node", label}, {"pad", 0}, {"values", "Detune=0.4; Type=HighPass; Drone=on; Pitch=36; Env2_Decay=0.2; Saturation On=off"}});
@@ -150,6 +162,20 @@ int main(int, char**) {
     text = run("load_sample", {{"node", label}, {"pad", 1}, {"file", "/no/such/file.wav"}}, true);
     check(has(text, "list_library"), "A file that is not in the library: pointed at the search");
 
+    // ---- set_step_pattern: a Box's own pattern, through the provider; numbers left out keep what is there.
+    text = run("set_step_pattern", {{"node", label}, {"track", "Kick"}, {"type", ""}, {"steps", "X... x..."}, {"beats", 2}, {"steps_per_beat", 4}, {"sample", ""}, {"mute", ""}});
+    check(has(text, "Track 1 written") && provider.patternRequest.value("track", std::string()) == "Kick" && provider.patternRequest.value("steps", std::string()) == "X... x..." &&
+          provider.patternRequest.value("beats", 0.0) == 2.0 && provider.patternRequest.value("volume", 0.0) == -1.0 && provider.patternRequest.value("swing", 0.0) == -1.0 &&
+          !provider.patternRequest.contains("sample"), "The request reaches the Box; volume and swing left out are kept (-1): " + provider.patternRequest.dump());
+    check(has(run("set_step_pattern", {{"node", label}, {"track", "Kick"}, {"type", ""}, {"steps", "bad"}, {"beats", 0}, {"steps_per_beat", 0}, {"sample", ""}, {"mute", ""}}, true), "Unreadable"),
+          "The Box's own refusal comes back");
+    check(has(run("set_step_pattern", {{"node", label}, {"track", "Kick"}, {"type", ""}, {"steps", "x"}, {"beats", 0}, {"steps_per_beat", 0}, {"sample", "/no/such/file.wav"}, {"mute", ""}}, true), "No file"),
+          "A sample that is not there is refused before the Box is touched");
+    provider.patternKnown = false;
+    check(has(run("set_step_pattern", {{"node", label}, {"track", "1"}, {"type", ""}, {"steps", "x"}, {"beats", 0}, {"steps_per_beat", 0}, {"sample", ""}, {"mute", ""}}, true), "no pattern of its own"),
+          "A node with no pattern of its own says so");
+    provider.patternKnown = true;
+
     // ---- The request's undo: everything back.
     {
         bool isError = false;
@@ -158,6 +184,7 @@ int main(int, char**) {
         check(std::abs(synth.detune.get() - 0.75f) < 1e-6 && synth.type.get() == 0 && !synth.drone.get() && synth.pitch.get() == std::vector<float>({42.0f, 51.0f}) &&
               std::abs(synth.envDecay.get() - 0.35f) < 1e-6 && synth.satOn.get() && std::abs(synth.padLevel[1].get() - 0.8f) < 1e-6 &&
               std::abs(synth.matrix[9 * 3 + 1]) < 1e-6, "Every value as it was before the request");
+        check(provider.patternUndone == 1, "The Box's pattern is put back with the request's undo");
         text = assistant::runUndoLastChange({{"reason", "again"}}, context, edits, sound, isError);
         check(isError, "Nothing left to undo");
     }

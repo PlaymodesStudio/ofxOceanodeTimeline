@@ -388,9 +388,9 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
             // A sound that plays itself (a step sequencer Box, an effect chain's end): the timeline cannot give it notes.
             for(const auto& [path, model] : selfPlayed)
                 if(lowerCopy(model->getParameterGroup().getName()) == lowerCopy(label) && (canvas.empty() || lowerCopy(path) == lowerCopy(canvas)))
-                    return fail("\"" + wanted + "\" takes no notes from the timeline: it plays itself (its pattern is made in its own window, which you cannot write). "
-                                "A track with clips cannot play it. add_generator_track gives it a track with no notes (mixed, muted and arranged from the timeline, "
-                                "its own sequencer still playing). For a part you write yourself, use an instrument that takes notes (add_instrument: a kit for drums).");
+                    return fail("\"" + wanted + "\" takes no notes from the timeline: it plays itself, so a track with clips cannot play it. "
+                                "add_generator_track gives it a track with no notes (mixed, muted and arranged from the timeline, its own sequencer still playing). "
+                                "A Rhythm Box's pattern you write directly with set_step_pattern (get_node shows its tracks); other self-playing Boxes keep their own.");
             return fail("\"" + wanted + "\" is not an instrument waiting to become a track. Call adopt_as_track with an empty node to list them.");
         }
         // Cables into its gate or pitch: something in the canvas plays it, and a

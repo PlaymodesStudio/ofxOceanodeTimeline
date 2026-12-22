@@ -143,6 +143,14 @@ notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
 - Other Boxes and plain SynthDef nodes take `set_controls` on the parameters
   the node shows; a Box without `scAssistantControls` lists only those.
 
+`set_step_pattern` writes a Box that plays a pattern of its own: the Rhythm
+Box (a step sequencer that takes no notes from the timeline). `get_node`
+shows its tracks and the current slot's patterns; the tool changes a track's
+pattern (X accent, x hit, o ghost, ? on a chance, . rest), length, sample,
+volume or mute, adds a track, and sets the Box's swing, in the request's
+undo. The Box does it itself (`scAssistantPattern`,
+`rhythmBox/scRhythmBoxAssistant.inl`), with the data its window edits.
+
 ## Graph tools (phase 3, second part)
 
 `add_instrument`, `add_effect`, `remove_effect`, `add_return`,

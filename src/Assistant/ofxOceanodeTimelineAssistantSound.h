@@ -40,8 +40,32 @@ struct SoundSession {
     }
 };
 
+// A sample file given as an absolute path or as list_library lists it: its
+// absolute path in `path`. False with `error`.
+inline bool resolveSampleFile(const LiveContext& context, std::string& path, std::string& error) {
+    std::error_code fsError;
+    if(!path.empty() && path.front() == '/' && std::filesystem::is_regular_file(path, fsError)) return true;
+    std::string absolute;
+    int matches = 0;
+    if(context.library != nullptr && context.library->isReady()) {
+        const auto slash = path.find_last_of('/');
+        size_t total = 0;
+        for(const auto& entry : context.library->search(slash == std::string::npos ? path : path.substr(slash + 1), 200, total)) {
+            const std::string listed = entry.label + "/" + entry.relative;
+            if(listed == path || entry.relative == path || (listed.size() > path.size() && listed.compare(listed.size() - path.size(), path.size(), path) == 0)) {
+                if(matches == 0) absolute = entry.absolute;
+                ++matches;
+            }
+        }
+    }
+    if(matches == 0) { error = "No file \"" + path + "\" in the sample library. Search with list_library(\"samples\", ...) and give a result as listed."; return false; }
+    if(matches > 1 && path.find('/') == std::string::npos) { error = "Several files are called \"" + path + "\": give it with its folders, as list_library lists it."; return false; }
+    path = absolute;
+    return true;
+}
+
 inline bool isSoundTool(const std::string& name) {
-    return name == "set_controls" || name == "set_mod_route" || name == "set_mixer" || name == "load_sample";
+    return name == "set_controls" || name == "set_mod_route" || name == "set_mixer" || name == "load_sample" || name == "set_step_pattern";
 }
 
 inline nlohmann::json soundToolDefinitions() {
@@ -84,6 +108,21 @@ inline nlohmann::json soundToolDefinitions() {
         "up to 16): then give the new pad a row with set_drum_row.",
         {{"node", node}, {"pad", described(Json{{"type", "integer"}}, "The pad number, 1..")},
          {"file", described(text, "A file as list_library lists it (\"SAMPLES/PERCUSSION/SPLICE/.../snare.wav\"), or an absolute path")}}));
+    tools.push_back(tool("set_step_pattern",
+        "Write a track of a Box that plays a pattern of its own (a Rhythm Box: a step sequencer, in time with the transport, no notes from the "
+        "timeline). get_node on the Box shows its tracks and patterns. Give a track's name or number to change it, or a type to add one. Fields "
+        "left empty (\"\", 0, -1) keep what is there.",
+        {{"node", node},
+         {"track", described(text, "The track's name or 1-based number; a new name (or \"\") with a type adds a track")},
+         {"type", described(text, "For a new track: sample, kick, snare, noise, click or sub (the last five are synthesized); \"\" otherwise")},
+         {"steps", described(text, "One character a step, spaces ignored: X accent, x hit, o ghost, ? a hit on a 50% chance, . rest. Shorter than the "
+                                   "track: it repeats. \"\" keeps the pattern")},
+         {"beats", described(Json{{"type", "integer"}}, "The track's length in beats; 0 keeps it")},
+         {"steps_per_beat", described(Json{{"type", "integer"}}, "Steps in a beat (4 = 16ths, 3 = triplets, 8 = 32nds); 0 keeps it. beats x steps_per_beat is 64 at most")},
+         {"sample", described(text, "For a sample track: a file as list_library lists it; \"\" keeps it")},
+         {"volume", described(Json{{"type", "number"}}, "The track's volume 0..1; -1 keeps it")},
+         {"mute", described(text, "\"on\", \"off\", or \"\" to keep it")},
+         {"swing", described(Json{{"type", "number"}}, "The whole Box's swing 0..0.5; -1 keeps it")}}));
     return tools;
 }
 
@@ -420,6 +459,33 @@ inline std::string runSoundTool(const std::string& name, const nlohmann::json& i
         return result;
     }
 
+    if(name == "set_step_pattern") {
+        if(assistant == nullptr) return fail("No audio addon in this build.");
+        std::string error, trackId;
+        NodeRef ref;
+        auto* node = resolveNode(context, str("node"), ref, trackId, error);
+        if(node == nullptr) return fail(error);
+        if(!(error = inScope(trackId, "\"" + str("node") + "\"")).empty()) return fail(error);
+        // (A number left out keeps what is there, as -1 does.)
+        auto kept = [&](const char* key) { return input.is_object() && input.contains(key) && input[key].is_number() ? input[key].get<double>() : -1.0; };
+        nlohmann::json request = {{"track", str("track")}, {"type", str("type")}, {"steps", str("steps")}, {"mute", str("mute")},
+                                  {"beats", numberOf("beats")}, {"steps_per_beat", numberOf("steps_per_beat")}, {"volume", kept("volume")},
+                                  {"swing", kept("swing")}};
+        // A sample: an absolute path, or one as list_library lists it.
+        if(!str("sample").empty()) {
+            std::string path = str("sample");
+            if(!resolveSampleFile(context, path, error)) return fail(error);
+            request["sample"] = path;
+        }
+        std::string result;
+        std::function<void()> undo;
+        if(!assistant->setStepPattern(*node, request, result, error, undo))
+            return fail(error.empty() ? "\"" + ref.label + "\" has no pattern of its own to write (a Rhythm Box does). For an instrument that takes notes, write its clip." : error);
+        if(undo) session.undo.push_back([undo, ref](const LiveContext& later) { if(findNode(later, ref) != nullptr) undo(); });
+        ++edits.changes;
+        return "\"" + ref.label + "\": " + result;
+    }
+
     if(name == "load_sample") {
         if(assistant == nullptr) return fail("No audio addon in this build.");
         std::string error, trackId;
@@ -435,25 +501,7 @@ inline std::string runSoundTool(const std::string& name, const nlohmann::json& i
         const int added = std::max(0, pad - pads);
         // The file: an absolute path, or one as list_library lists it.
         std::string path = str("file");
-        std::error_code fsError;
-        if(path.empty() || path.front() != '/' || !std::filesystem::is_regular_file(path, fsError)) {
-            std::string absolute;
-            int matches = 0;
-            if(context.library != nullptr && context.library->isReady()) {
-                const auto slash = path.find_last_of('/');
-                size_t total = 0;
-                for(const auto& entry : context.library->search(slash == std::string::npos ? path : path.substr(slash + 1), 200, total)) {
-                    const std::string listed = entry.label + "/" + entry.relative;
-                    if(listed == path || entry.relative == path || (listed.size() > path.size() && listed.compare(listed.size() - path.size(), path.size(), path) == 0)) {
-                        if(matches == 0) absolute = entry.absolute;
-                        ++matches;
-                    }
-                }
-            }
-            if(matches == 0) return fail("No file \"" + path + "\" in the sample library. Search with list_library(\"samples\", ...) and give a result as listed.");
-            if(matches > 1 && path.find('/') == std::string::npos) return fail("Several files are called \"" + path + "\": give it with its folders, as list_library lists it.");
-            path = absolute;
-        }
+        if(!resolveSampleFile(context, path, error)) return fail(error);
         std::string previous;
         if(!assistant->loadSample(*node, pad, path, previous, error)) return fail(error);
         session.undo.push_back([ref, pad, previous](const LiveContext& later) {
