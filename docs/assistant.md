@@ -1,12 +1,14 @@
-# Composition assistant (phases 1 and 2: read, explain, edit the music)
+# Composition assistant (read, explain, edit the music, change sounds and mix)
 
-The **Composer** panel (Window menu > Composer) is a chat column docked to
-the right of the timeline the first time it opens (moved anywhere after that,
+The **Composer** panel is closed until you open it (Window menu > Composer);
+it then docks as a chat column to the right of the timeline (moved anywhere after that,
 ImGui keeps it there). It lets you talk about the song on the timeline with Claude Opus
 5.5. It reads and explains the song (phase 1) and edits its music (phase 2):
 notes, drum rows, swing, harmony and key, clips, loop, tempo and track mutes,
-live, one undo step per request. Sounds, effects and the mixer are still
-suggestions in text (phase 3). Design: the "Timeline AI composition assistant
+live, one undo step per request. The first part of phase 3 lets it change
+sounds too: instrument and effect controls, a kit's pads and samples,
+modulation routes and mixer strips. Adding instruments, effects, returns and
+Mute or FX tracks is still text. Design: the "Timeline AI composition assistant
 — design" doc (claude.ai).
 
 ## Using it
@@ -114,7 +116,34 @@ notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
 - **Stopped requests.** If tools already changed something, the rounds that
   ran stay in the conversation (the model must know what it changed).
 
-Not built yet: "work on a copy" (saving a preset copy from code; today the
+## Sound tools (phase 3, first part)
+
+`set_controls`, `set_mod_route`, `set_mixer`, `load_sample`
+(`src/Assistant/ofxOceanodeTimelineAssistantSound.h`).
+
+- **The real parameters.** A node's own parameters are set by name. A Box's
+  window controls (most of its sound) come from the audio addon by their
+  saved key ("Env2_Decay"): in ofxOceanodeSuperCollider a Box implements
+  `scAssistantControls` (AnalogBox, SampleBox with its pads, PolyComb,
+  WaspBox so far) and hands out the parameter its window edits. Every value
+  is checked against the parameter's range first; a call applies whole or
+  not at all; a parameter a track automates or a cable feeds is refused.
+- **Mixer.** `set_mixer` edits one strip by named settings in musical units
+  (level in dB, sends by return name, ducking by track name, Adapt by mode):
+  a pure edit of the saved mixer block (`scAssistantMixerEdit.h`), applied
+  through Mixer Pro's own state path, which clamps to each parameter.
+- **Samples.** `load_sample` takes a file as `list_library` lists it and
+  loads it onto a SampleBox pad; the pad's settings and row stay.
+- **Undo.** Node values are in no history, so a request keeps its own: each
+  value before its first change, put back by **Undo request** and
+  `undo_last_change` together with the timeline step. Cmd+Z in the timeline
+  does not reach sound changes.
+- Other Boxes and plain SynthDef nodes take `set_controls` on the parameters
+  the node shows; a Box without `scAssistantControls` lists only those.
+
+Not built yet: adding instruments, effects, returns, Mute and FX tracks
+(they are made a frame later, which the agent loop does not wait for yet);
+"work on a copy" (saving a preset copy from code; today the
 undo step is the safety net), a flash on changed tracks, A/B.
 
 ## Knowledge files
@@ -131,6 +160,9 @@ undo step is the safety net), a flash on changed tracks, A/B.
 
 ## Tests
 
+- `tests/assistant_sound_regression.py`: the sound tools on real core nodes
+  with a stand-in provider (types, ranges, pads, routes, the request's undo).
+  What the SC Boxes and Mixer Pro do with the calls runs only in the app.
 - `tests/assistant_edits_regression.py`: every edit tool on preset 68, bad
   calls, one undo step per request, user edits in between, scope.
 - `tests/assistant_state_regression.py`: preset 68's timeline through the real

@@ -25,6 +25,7 @@
 #include "ofxOceanodeTimelineAssistantAgent.h"
 #include "ofxOceanodeTimelineAssistantTools.h"
 #include "ofxOceanodeTimelineAssistantEdits.h"
+#include "ofxOceanodeTimelineAssistantSound.h"
 #include "ofxOceanodeTimelineAssistantPrompt.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -49,8 +50,11 @@ public:
             // The timeline the request began on (the user may focus another window meanwhile).
             auto context = liveContext();
             if(requestRefValid && context.manager != nullptr && context.manager->findTimeline(requestRef) != nullptr) context.ref = requestRef;
-            if(!ofxOceanodeTimelineAssistant::isEditTool(name)) return ofxOceanodeTimelineAssistant::runTool(name, input, context, isError);
-            auto text = ofxOceanodeTimelineAssistant::runEditTool(name, input, context, edits, isError);
+            using namespace ofxOceanodeTimelineAssistant;
+            if(!isEditTool(name) && !isSoundTool(name)) return runTool(name, input, context, isError);
+            auto text = isSoundTool(name) ? runSoundTool(name, input, context, edits, sound, isError)
+                      : name == "undo_last_change" ? runUndoLastChange(input, context, edits, sound, isError)
+                      : runEditTool(name, input, context, edits, isError);
             if(!isError) agent.markChanged();
             return text;
         });
@@ -80,7 +84,7 @@ public:
 
 private:
     static constexpr const char* kTitle = "Composer###timelineComposer";
-    bool visible = true;
+    bool visible = false;   // opened from Window > Composer, never by itself at launch
     bool placed = false;
     int waitedFrames = 0;
     // First use only (no saved layout for it): split the timeline window's
@@ -89,12 +93,14 @@ private:
     // False: not shown yet (waiting a moment for the timeline window to place it beside).
     bool placeBesideTimeline() {
         if(placed) return true;
-        if(ImGui::FindWindowSettingsByID(ImHashStr(kTitle)) != nullptr || ImGui::FindWindowByName(kTitle) != nullptr) { placed = true; return true; }
+        // Already docked somewhere by the user (a saved layout): left there. A
+        // saved floating place is not kept: it goes beside the timeline.
+        if(const auto* saved = ImGui::FindWindowSettingsByID(ImHashStr(kTitle)); saved != nullptr && saved->DockId != 0) { placed = true; return true; }
         ImGuiWindow* timelineWindow = nullptr;
         for(ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
             if(window->WasActive && std::strstr(window->Name, "###timelineWindow") != nullptr) { timelineWindow = window; break; }
         if(timelineWindow == nullptr) {
-            if(++waitedFrames < 180) return false;   // no timeline window within ~3 s: a floating window
+            if(++waitedFrames < 30) return false;   // no timeline window open: a floating window
             placed = true;
             ImGui::SetNextWindowSize(ImVec2(400, 640), ImGuiCond_FirstUseEver);
             return true;
@@ -106,8 +112,8 @@ private:
             ImGui::DockBuilderDockWindow(kTitle, column);
             ImGui::DockBuilderFinish(timelineWindow->DockNode->ID);
         } else {
-            ImGui::SetNextWindowPos(ImVec2(timelineWindow->Pos.x + timelineWindow->Size.x, timelineWindow->Pos.y), ImGuiCond_FirstUseEver);
-            ImGui::SetNextWindowSize(ImVec2(400, std::max(400.0f, timelineWindow->Size.y)), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowPos(ImVec2(timelineWindow->Pos.x + timelineWindow->Size.x, timelineWindow->Pos.y), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(400, std::max(400.0f, timelineWindow->Size.y)), ImGuiCond_Always);
         }
         return true;
     }
@@ -117,6 +123,7 @@ private:
     ofxOceanodeTimelineAssistant::LibraryIndex library;
     bool libraryStarted = false;
     ofxOceanodeTimelineAssistant::EditSession edits;
+    ofxOceanodeTimelineAssistant::SoundSession sound;   // the request's sound changes, to put back
     ofxOceanodeTimelineRef requestRef;
     bool requestRefValid = false;
     std::vector<std::string> knowledgeFiles;
@@ -181,7 +188,9 @@ private:
     void undoRequest() {
         auto* timelines = manager();
         auto* sequence = timelines != nullptr && requestRefValid ? timelines->findTimeline(requestRef) : nullptr;
-        if(sequence == nullptr) return;
+        // The request's sound changes first (they are in no history but ours).
+        { auto context = liveContext(); if(requestRefValid) context.ref = requestRef; sound.undoAll(context); }
+        if(sequence == nullptr || !edits.stepRecorded) return;
         if(!edits.unchangedSinceLastWrite(*timelines, *sequence)) {
             // The user's own edit is the latest step now: theirs to undo.
             loadError = "You edited the timeline after the assistant: use Cmd+Z in the timeline to step back.";
@@ -212,7 +221,9 @@ private:
     std::string buildSystem() {
         ensureTasteProfile();
         knowledgeFiles = collectKnowledge();
-        return ofxOceanodeTimelineAssistant::systemPrompt(knowledgeFiles, tasteProfilePath(), true);
+        // (The sound tools need an audio addon's provider.)
+        return ofxOceanodeTimelineAssistant::systemPrompt(knowledgeFiles, tasteProfilePath(), true,
+                                                          ofxOceanodeTimelineAssistantProviders::provider() != nullptr);
     }
     bool startConversation() {
         Agent::Config config;
@@ -225,11 +236,13 @@ private:
         config.system = buildSystem();
         config.tools = ofxOceanodeTimelineAssistant::toolDefinitions();
         for(const auto& tool : ofxOceanodeTimelineAssistant::editToolDefinitions()) config.tools.push_back(tool);
+        if(ofxOceanodeTimelineAssistantProviders::provider() != nullptr)
+            for(const auto& tool : ofxOceanodeTimelineAssistant::soundToolDefinitions()) config.tools.push_back(tool);
         config.maxRounds = 24;
         agent.reset(config);
         // An edit's first line is what the chat shows of it.
         agent.toolSummary = [](const std::string& name, const std::string& result) {
-            if(!ofxOceanodeTimelineAssistant::isEditTool(name)) return std::string();
+            if(!ofxOceanodeTimelineAssistant::isEditTool(name) && !ofxOceanodeTimelineAssistant::isSoundTool(name)) return std::string();
             return result.substr(0, std::min<size_t>(result.find('\n'), 220));
         };
         shownItems = 0;
@@ -258,6 +271,7 @@ private:
         requestRef = context.ref;
         requestRefValid = context.sequence() != nullptr;
         edits.beginRequest(context.manager, context.sequence(), requestScope(context));
+        sound.beginRequest();
         const auto& transport = container->getTransportState();
         const auto block = ofxOceanodeTimelineAssistant::contextBlock(context, selectionText(context), transport.beatPosition,
                                                                        transport.isPlaying, first);
@@ -279,7 +293,7 @@ private:
         using namespace ofxOceanodeTimelineAssistant;
         const auto request = agent.requestCost();
         const auto session = agent.sessionCost();
-        ImGui::TextDisabled(edits.enabled ? "Claude Opus 5.5 · reads and edits the timeline (one undo step per request)"
+        ImGui::TextDisabled(edits.enabled ? "Claude Opus 5.5 · reads and edits the timeline, sounds and mix (Undo request takes a request back)"
                                           : "Claude Opus 5.5 · reads the timeline, changes nothing");
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 210);
         ImGui::Text("request %s  session %s", dollarsText(request.dollars).c_str(), dollarsText(session.dollars).c_str());
@@ -347,9 +361,10 @@ private:
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Approve the plan it just proposed.");
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::BeginDisabled(busy || !edits.stepRecorded);
+        ImGui::BeginDisabled(busy || (!edits.stepRecorded && sound.undo.empty()));
         if(ImGui::Button("Undo request")) undoRequest();
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Takes back what the last request changed (also Cmd+Z in the timeline).");
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Takes back what the last request changed: its timeline step (also Cmd+Z in the timeline)\nand its sound and mixer changes (only here).");
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(busy);

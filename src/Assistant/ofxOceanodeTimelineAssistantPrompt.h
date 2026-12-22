@@ -62,11 +62,13 @@ inline std::vector<std::string> knowledgeFiles() {
 
 // Instructions + knowledge files + taste profile: a conversation's frozen prefix.
 // `editing`: the edit tools are offered (their instructions, assistant/prompt_edit.md, follow the general ones).
-inline std::string systemPrompt(const std::vector<std::string>& files, const std::string& tasteProfilePath, bool editing = false) {
+// `sound`: the sound tools too (assistant/prompt_sound.md).
+inline std::string systemPrompt(const std::vector<std::string>& files, const std::string& tasteProfilePath, bool editing = false, bool sound = false) {
     std::string system = readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt.md").string());
     if(system.empty())
         system = "You are the composition assistant inside OceanAudio's timeline. Read the song with your tools and answer in musical terms.\n";
     if(editing) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_edit.md").string());
+    if(sound) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_sound.md").string());
     system += "\n# Knowledge files\nCurated notes about OceanAudio and this user: engine facts and defaults, not rules for the music.\n";
     for(const auto& file : files) {
         const auto text = readTextFile(file);
