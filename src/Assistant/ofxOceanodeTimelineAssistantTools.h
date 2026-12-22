@@ -197,7 +197,8 @@ inline std::string genericNode(ofxOceanodeNodeModel& node, const std::string& ca
         } else if(auto* p = parameterAs<std::vector<float>>(parameter)) {
             const auto& v = p->get();
             out << "  " << name << " = ";
-            if(v.size() <= 8) { out << "["; for(size_t i = 0; i < v.size(); ++i) out << (i ? ", " : "") << num(v[i], 3); out << "]"; }
+            // (In full up to 64 values: a step pattern or a note list is read from here.)
+            if(v.size() <= 64) { out << "["; for(size_t i = 0; i < v.size(); ++i) out << (i ? ", " : "") << num(v[i], 3); out << "]"; }
             else {
                 const auto [lo, hi] = std::minmax_element(v.begin(), v.end());
                 out << v.size() << " values, " << num(*lo, 3) << " .. " << num(*hi, 3);

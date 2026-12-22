@@ -1,4 +1,4 @@
-# Composition assistant (read, edit, build sound, hear and learn)
+# Composition assistant (read, edit, build sound, hear, learn, convert)
 
 The **Composer** panel is closed until you open it (Window menu > Composer);
 it then docks as a chat column to the right of the timeline (moved anywhere after that,
@@ -9,7 +9,8 @@ live, one undo step per request. Phase 3 lets it build sound: instrument and
 effect controls, a kit's pads and samples, modulation routes, mixer strips,
 new instruments, effects, returns, Mute and FX tracks. Phase 4 lets it hear
 (an offline render measured into numbers) and learn (taste lines and notes
-it proposes, which you accept or dismiss). Design: the "Timeline AI composition assistant
+it proposes, which you accept or dismiss). It can also survey a hand-patched
+project and turn its sounds into tracks, step by step (first part). Design: the "Timeline AI composition assistant
 — design" doc (claude.ai).
 
 ## Using it
@@ -165,8 +166,50 @@ notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
   stay the user's to set in the FX window.
 - `adopt_as_track` is the first step of converting a hand-patched project:
   with no node it lists the instruments that are not tracks yet; with one it
-  gives it a track and, when it reaches no mixer, its own strip. Reading a
-  canvas sequencer's notes into clips is not built (see the design doc).
+  gives it a track and, when it reaches no mixer, its own strip. It refuses
+  an instrument whose Gate or Pitch is cabled: that one is a generator track
+  (below), or its cables go first.
+
+## Converting a hand-patched project (first part)
+
+`survey_patch`, `add_generator_track`, `remove_cable`, `set_lane_follow`,
+`tidy_canvas` (`src/Assistant/ofxOceanodeTimelineAssistantConvert.h`,
+`...Survey.h`, instructions in `assistant/prompt_convert.md`). Primitives the
+model plans with, one step at a time and with your Go; there is no "convert"
+button.
+
+- **survey_patch** is the patch as text, which the timeline's state does not
+  show: every sound source, what is cabled into its gate and pitch (traced
+  through portals and macro pins back to the sequencer, phasor or random
+  source, with their seeds and patterns), where its audio goes (which mixer,
+  which strip), and whether it is a track already. On GENERATIVE_MUSIC 194
+  ("a box full of boxes") and 176 ("melodicmutations") it is about 4,000
+  characters.
+- **add_generator_track** gives a sound that something in the canvas plays a
+  track with no notes: its strip is mixed, muted (Mute tracks) and arranged
+  from the timeline while the generator keeps playing. A sound that reaches
+  no mixer gets a Mixer Pro strip of its own; one that plays into an older
+  mixer is refused with the steps to move it (read the old input, remove its
+  cable, call again, set the new strip).
+- **remove_cable** removes the cables into one input of a node, so a clip
+  can play what a generator played. Undo request puts them back (so does
+  Cmd+Z in the canvas).
+- **set_lane_follow** sets how a Piano Roll lane follows the Harmony track
+  (off, chord, scale, bass), in the request's undo step.
+- **tidy_canvas** runs the app's Auto Layout on the root canvas (not part
+  of the request's undo).
+
+The model keeps generators as generators by default and offers to transcribe
+a pattern only when it can read it (a step sequencer's steps): it reads the
+node, works out the timing from what clocks it, writes the clip with the
+edit tools and says what it assumed. It asks you to save the project as a
+new preset before the first change.
+
+Not built yet: capturing what a seeded or random generator plays into a
+clip; moving what an older mixer did besides summing (its effects, sends
+and master chain: the model moves the inputs one by one and reports the
+rest); wrapping a converted track into its own
+macro; saving the copy from code; Auto Layout inside macros.
 
 ## Hearing and learning (phase 4)
 
@@ -196,10 +239,13 @@ notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
   Both apply from the next conversation. Nothing is learned silently.
 
 Not built yet: "work on a copy" (saving a preset copy from code; today the
-undo step is the safety net), a flash on changed tracks, A/B.
+undo step is the safety net, and for a conversion the model asks you to save
+the project as a new preset first), a flash on changed tracks, A/B.
 
 ## Knowledge files
 
+- `assistant/prompt_convert.md`: how to convert a hand-patched project
+  (survey, copy, plan, what to keep as a generator).
 - `assistant/prompt.md`: the instructions (phase-1 scope; the model's own
   musical knowledge leads, recipes and notes are defaults).
 - `assistant/timeline/`: how the timeline works (tracks, clips, lanes, Drum
@@ -212,6 +258,12 @@ undo step is the safety net), a flash on changed tracks, A/B.
 
 ## Tests
 
+- `tests/assistant_survey_test.py`: the survey on real hand-patched presets
+  read from their files (194, 176, 68; no openFrameworks).
+- `tests/assistant_convert_regression.py`: the survey on live nodes,
+  remove_cable, set_lane_follow in one undo step, refusals.
+  add_generator_track and tidy_canvas need the audio addon and a canvas: only
+  in the app.
 - `tests/assistant_graph_hear_regression.py`: Mute and FX tracks made and
   updated in one step, render through its poll with a stand-in renderer,
   analyze, proposals. Adding instruments and effects needs the audio addon:

@@ -307,6 +307,18 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
         for(const auto& c : candidates)
             if(lowerCopy(c.node->getParameterGroup().getName()) == lowerCopy(label) && (canvas.empty() || lowerCopy(c.path) == lowerCopy(canvas))) chosen = &c;
         if(chosen == nullptr) return fail("\"" + wanted + "\" is not an instrument waiting to become a track. Call adopt_as_track with an empty node to list them.");
+        // Cables into its gate or pitch: something in the canvas plays it, and a
+        // track's notes would fight that (both write the same inputs).
+        {
+            ofxOceanodeTimelineInstrument instrument;
+            std::string fed;
+            if(chosen->node->getTimelineInstrument(instrument))
+                for(auto* input : {instrument.gate, instrument.pitch})
+                    if(input != nullptr && input->hasInConnection()) fed += (fed.empty() ? "" : " and ") + input->getName();
+            if(!fed.empty())
+                return fail("Something in the canvas is cabled into its " + fed + " and plays it: a track with notes would fight that. Either keep the generator "
+                            "(add_generator_track: a track with no notes), or write the notes into a clip and remove those cables first (remove_cable), then adopt.");
+        }
         std::set<std::string> before;
         for(const auto& track : sequence->tracks) before.insert(track.id);
         manager->requestAdoptChannel(ref, *chosen->node, !chosen->reaches);

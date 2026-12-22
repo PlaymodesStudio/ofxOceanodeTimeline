@@ -64,8 +64,9 @@ inline std::vector<std::string> knowledgeFiles() {
 // `editing`: the edit tools are offered (their instructions, assistant/prompt_edit.md, follow the general ones).
 // `sound`: the sound tools too (assistant/prompt_sound.md); `graph`: the
 // graph tools (prompt_graph.md); `hear`: render, analysis and proposals (prompt_hear.md).
+// `convert`: the tools for converting a hand-patched project (prompt_convert.md).
 inline std::string systemPrompt(const std::vector<std::string>& files, const std::string& tasteProfilePath, bool editing = false, bool sound = false,
-                                bool graph = false, bool hear = false) {
+                                bool graph = false, bool hear = false, bool convert = false) {
     std::string system = readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt.md").string());
     if(system.empty())
         system = "You are the composition assistant inside OceanAudio's timeline. Read the song with your tools and answer in musical terms.\n";
@@ -77,11 +78,15 @@ inline std::string systemPrompt(const std::vector<std::string>& files, const std
     system += std::string("- Adding instruments, effects, returns, Mute and FX tracks: ") + (graph ? "yes, with your graph tools.\n" : "no; describe them as steps for the user.\n");
     system += std::string("- Hearing: ") + (hear ? "a render tool measures what plays when the user has renders switched on; otherwise reason from the notes and the patch.\n"
                                                    : "no measurement; reason from the notes and the patch.\n");
+    system += std::string("- Converting a hand-patched project to tracks: ") + (convert ? std::string("yes: survey_patch first, then the steps under \"Converting a hand-patched project\".") +
+                                                                                                  (graph ? "\n" : " There is no audio engine here, so adopt_as_track and add_generator_track are not available: survey, plan, and do what the other tools can.\n")
+                                                                                      : std::string("no; describe the steps for the user.\n"));
     system += "Anything a tool does not cover is a suggestion in text, with exact values. Never claim a change no tool confirmed.\n";
     if(editing) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_edit.md").string());
     if(sound) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_sound.md").string());
     if(graph) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_graph.md").string());
     if(hear) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_hear.md").string());
+    if(convert) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_convert.md").string());
     system += "\n# Knowledge files\nCurated notes about OceanAudio and this user: engine facts and defaults, not rules for the music.\n";
     for(const auto& file : files) {
         const auto text = readTextFile(file);

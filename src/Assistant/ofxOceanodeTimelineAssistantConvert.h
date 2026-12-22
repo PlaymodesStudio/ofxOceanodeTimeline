@@ -1,0 +1,362 @@
+//
+//  ofxOceanodeTimelineAssistantConvert.h
+//  ofxOceanodeTimeline
+//
+//  The composition assistant's tools for converting a hand-patched project to
+//  the timeline's track conventions (docs/assistant.md): every sound a track
+//  with its own Mixer Pro strip, notes in clips where they can be, the
+//  Harmony track carrying the harmony. Primitives the model plans with, one
+//  step at a time, with the user's approval; not one "convert" button.
+//
+//  - survey_patch: the patch as ofxOceanodeTimelineAssistantSurvey.h reads it
+//    from the live nodes and cables.
+//  - add_generator_track: a track for a sound that something in the canvas
+//    plays (a sequencer Box, a random walk): mixed, muted and arranged from
+//    the timeline, with no notes of its own, so the generator keeps playing.
+//    (adopt_as_track gives a track whose clips play the instrument: for a
+//    sound nothing else plays, or once its notes are written.)
+//  - remove_cable: the cables into one input of a node, so the timeline can
+//    play what a generator played.
+//  - set_lane_follow: how a Piano Roll clip follows the Harmony track.
+//  - tidy_canvas: the app's own Auto Layout.
+//
+//  Header only.
+//
+
+#pragma once
+
+#include "ofxOceanodeTimelineAssistantGraph.h"
+#include "ofxOceanodeTimelineAssistantSurvey.h"
+#include "ofxOceanodeTimelineAssistantSound.h"
+#include "ofxOceanodeConnection.h"
+#include "ofxOceanodeCanvas.h"
+#include "ofxOceanodeShared.h"
+
+namespace ofxOceanodeTimelineAssistant {
+
+inline bool isConvertTool(const std::string& name) {
+    return name == "survey_patch" || name == "add_generator_track" || name == "remove_cable" || name == "set_lane_follow" || name == "tidy_canvas";
+}
+
+inline nlohmann::json convertToolDefinitions() {
+    using Json = nlohmann::json;
+    auto tool = [](const std::string& name, const std::string& description, Json properties) {
+        Json required = Json::array();
+        for(auto it = properties.begin(); it != properties.end(); ++it) required.push_back(it.key());
+        return Json{{"name", name}, {"description", description}, {"strict", true}, {"eager_input_streaming", true},
+                    {"input_schema", {{"type", "object"}, {"properties", properties}, {"required", required}, {"additionalProperties", false}}}};
+    };
+    auto described = [](Json type, const std::string& description) { type["description"] = description; return type; };
+    const Json text = {{"type", "string"}};
+    Json tools = Json::array();
+    tools.push_back(tool("survey_patch",
+        "Read the patch itself, not the timeline: every sound source, what plays it (the nodes behind its gate and pitch inputs, "
+        "with their seeds and patterns, through portals and macros), where its audio goes (effects, mixer, strip) and whether it "
+        "is a track. The first thing to call when asked to convert, tidy or understand a hand-patched project.",
+        {{"detail", described(Json{{"type", "string"}, {"enum", {"sources"}}}, "\"sources\"")}}));
+    tools.push_back(tool("add_generator_track",
+        "Give a sound that something in the canvas already plays (a sequencer Box, a random or mutating generator) a timeline "
+        "track of its own: its mixer strip follows the track (name, mute, solo, Mute and FX tracks), and the generator keeps "
+        "playing it. The track has no notes. A sound that reaches no mixer (or only the output) gets a Mixer Pro strip of its own; "
+        "one that plays into another kind of mixer is refused with the steps to move it.",
+        {{"node", described(text, "The sound source as survey_patch names it (\"SC_analogBox_2\", or \"Macro_2::SC_SinOs*_1\")")},
+         {"name", described(text, "The track's name (\"Guitar\"); \"\" to take the strip's name")}}));
+    tools.push_back(tool("remove_cable",
+        "Remove the cables into one input of a node (undoing the request puts them back). Used when the timeline "
+        "takes over what a generator played: after the notes are in a clip, the generator's cables into Gate and Pitch go.",
+        {{"node", described(text, "The node as survey_patch names it")},
+         {"input", described(text, "The input's name (\"Gate\", \"Pitch\")")}}));
+    tools.push_back(tool("set_lane_follow",
+        "How a Piano Roll clip follows the Harmony track: \"off\" (notes stay as written), \"chord\" (chord tones: pads, keys), "
+        "\"scale\" (the chord's scale: melodies), \"bass\" (root-relative: bass lines). A following lane's notes move when a chord changes.",
+        {{"track", described(text, "Track name, id or 1-based position")},
+         {"clip", described(text, "Clip name or 1-based position; \"\" for every clip of the track")},
+         {"follow", Json{{"type", "string"}, {"enum", {"off", "chord", "scale", "bass"}}}}}));
+    tools.push_back(tool("tidy_canvas",
+        "Lay the root canvas out with the app's Auto Layout, after nodes were added or moved (never place nodes by hand). Undoing the request does not move nodes back.",
+        {{"reason", described(text, "One line, shown to the user")}}));
+    return tools;
+}
+
+// ---- The live patch as a survey graph ----
+
+inline std::string parameterText(ofAbstractParameter& parameter) {
+    std::string text = parameter.toString();
+    return text.size() > 90 ? text.substr(0, 87) + "..." : text;
+}
+
+struct LiveGraph {
+    survey::Graph graph;
+    std::map<const ofxOceanodeNodeModel*, std::pair<std::string, std::string>> where;   // canvas key, name
+    std::map<std::string, ofxOceanodeNodeModel*> byKey;                                    // canvas + "::" + name
+};
+
+inline LiveGraph surveyLive(const LiveContext& context) {
+    LiveGraph live;
+    if(context.root == nullptr) return live;
+    live.graph.preset = ofxOceanodeShared::getCurrentPresetName();
+    std::function<void(ofxOceanodeContainer&, const std::string&)> walk = [&](ofxOceanodeContainer& container, const std::string& canvas) {
+        for(auto* node : container.getAllModules()) {
+            auto& model = node->getNodeModel();
+            survey::Node entry;
+            entry.canvas = canvas;
+            entry.name = model.getParameterGroup().getEscapedName();
+            ofxOceanodeTimelineInstrument instrument;
+            entry.instrument = model.getTimelineInstrument(instrument);
+            for(const auto& parameter : model.getParameterGroup()) {
+                const std::string name = parameter->getEscapedName();
+                for(const char* key : {"Name", "Seed", "MelSeed", "MutSeed", "CSV_Input", "Density", "Mutation", "Probabilistic", "Chance", "Scale", "Transpose"})
+                    if(name == key) {
+                        const auto text = parameterText(*parameter);
+                        if(!text.empty()) entry.info[key] = text;
+                    }
+            }
+            live.where[&model] = {canvas, entry.name};
+            live.byKey[canvas + "::" + entry.name] = &model;
+            live.graph.nodes.push_back(std::move(entry));
+            if(auto* macro = dynamic_cast<ofxOceanodeNodeMacro*>(&model))
+                if(auto inner = macro->getContainer())
+                    walk(*inner, canvas.empty() ? model.getParameterGroup().getEscapedName() : canvas + "/" + model.getParameterGroup().getEscapedName());
+        }
+    };
+    walk(*context.root, "");
+    // Cables: every parameter's outgoing connections, where both ends are nodes of one canvas.
+    for(const auto& [model, place] : live.where)
+        for(const auto& parameter : const_cast<ofxOceanodeNodeModel*>(model)->getParameterGroup()) {
+            auto* oceanode = dynamic_cast<ofxOceanodeAbstractParameter*>(parameter.get());
+            if(oceanode == nullptr) continue;
+            for(auto* connection : oceanode->getOutConnections()) {
+                auto* sinkModel = connection->getSinkParameter().getNodeModel();
+                const auto sink = live.where.find(sinkModel);
+                if(sink == live.where.end()) continue;
+                live.graph.cables.push_back({sink->second.first, place.second, parameter->getName(),
+                                             sink->second.second, connection->getSinkParameter().getName()});
+            }
+        }
+    // Tracks.
+    if(const auto* sequence = context.sequence(); sequence != nullptr && context.manager != nullptr) {
+        live.graph.timelineTracks = static_cast<int>(sequence->tracks.size());
+        auto* audio = ofxOceanodeTimelineAudioGraph::provider();
+        for(const auto& track : sequence->tracks) {
+            auto* node = context.manager->channelNode(track);
+            if(node == nullptr) continue;
+            for(auto* played : {node, audio != nullptr ? audio->soundSource(*node) : node}) {
+                const auto place = live.where.find(played);
+                if(place != live.where.end()) live.graph.tracks[place->second.first + "::" + place->second.second] = track.name;
+            }
+        }
+    }
+    return live;
+}
+
+// A node as the survey names it: "name", or "Macro_1/Macro_2::name".
+inline ofxOceanodeNodeModel* surveyNode(const LiveGraph& live, const std::string& query, std::string& error) {
+    std::string canvas, name = query;
+    const auto sep = query.find("::");
+    if(sep != std::string::npos) { canvas = query.substr(0, sep); name = query.substr(sep + 2); }
+    ofxOceanodeNodeModel* found = nullptr;
+    int matches = 0;
+    for(const auto& [key, model] : live.byKey) {
+        const auto at = key.find("::");
+        const std::string keyCanvas = key.substr(0, at), keyName = key.substr(at + 2);
+        if(lowerCopy(keyName) != lowerCopy(name)) continue;
+        if(sep != std::string::npos && lowerCopy(keyCanvas) != lowerCopy(canvas)) continue;
+        ++matches;
+        found = model;
+    }
+    if(matches == 1) return found;
+    error = matches == 0 ? "No node \"" + query + "\" in the patch (name it as survey_patch does)."
+                         : "Several nodes are called \"" + name + "\": name its canvas too (\"Macro_1::" + name + "\").";
+    return nullptr;
+}
+
+inline std::string runConvertTool(const std::string& name, const nlohmann::json& input, const LiveContext& context, EditSession& edits, SoundSession& sound, bool& isError) {
+    isError = false;
+    auto fail = [&](const std::string& why) { isError = true; return why; };
+    auto str = [&](const char* key) { return input.is_object() && input.contains(key) && input[key].is_string() ? input[key].get<std::string>() : std::string(); };
+
+    if(name == "survey_patch") {
+        if(context.root == nullptr) return fail("No patch.");
+        return survey::describe(surveyLive(context).graph);
+    }
+    if(!edits.enabled) return fail("Edits are switched off in the panel (\"Allow edits\"). Describe the change as text instead.");
+    if(context.manager == nullptr) return fail("No timeline.");
+    auto* manager = context.manager;
+    auto* sequence = manager->findTimeline(context.ref);
+    if(sequence == nullptr) return fail("No timeline is open.");
+    if(ofxOceanodeTimelineManager::isEditLocked()) return fail("The timeline is locked (its padlock). Ask the user to unlock it.");
+
+    if(name == "add_generator_track") {
+        if(!edits.scope.wholeSong()) return fail("This adds a track to the song: outside this request's scope (the user has a selection). Ask them to clear it.");
+        auto* audio = ofxOceanodeTimelineAudioGraph::provider();
+        if(audio == nullptr) return fail("No audio engine in this build.");
+        const auto live = surveyLive(context);
+        std::string error;
+        auto* node = surveyNode(live, str("node"), error);
+        if(node == nullptr) return fail(error);
+        const auto place = live.where.at(node);
+        if(live.graph.tracks.count(place.first + "::" + place.second))
+            return fail("\"" + place.second + "\" is already the track \"" + live.graph.tracks.at(place.first + "::" + place.second) + "\".");
+        auto* source = audio->soundSource(*node);
+        if(source == nullptr) source = node;
+        manager->forgetChannelMemo();
+        auto* mixer = manager->channelMixerOf(*source);
+        int strip = manager->channelStripOf(*source);
+        auto* host = source->getHostContainer();
+        if(host == nullptr) return fail("The node has no canvas.");
+        std::string trackName = str("name");
+        bool routed = false;
+        if(mixer == nullptr || strip < 0) {
+            // No Mixer Pro strip yet. Through another mixer: that cable goes first (or the sound would play twice).
+            // Free, or straight to the output: a strip of its own, as "Add to Timeline as Channel" makes one.
+            const auto path = survey::downstream(live.graph, place.first, place.second);
+            if(const auto input = path.rfind(" input \""); input != std::string::npos) {
+                const auto arrow = path.rfind(" -> ", input);
+                const std::string other = path.substr(arrow == std::string::npos ? 0 : arrow + 4, input - (arrow == std::string::npos ? 0 : arrow + 4));
+                const std::string port = path.substr(input + 8, path.rfind('"') - input - 8);
+                return fail("\"" + place.second + "\" plays into " + other + " (input \"" + port + "\"), which is not a Mixer Pro: a track needs a Mixer Pro strip. "
+                            "To move it: read that input's level and pan with get_node(\"" + other + "\"), remove_cable(\"" + other + "\", \"" + port +
+                            "\"), then call add_generator_track again: it gets a Mixer Pro strip of its own, which you then set with set_mixer to what the old input had. "
+                            "(Its audio goes: " + path + ".)");
+            }
+            if(!place.first.empty())
+                return fail("\"" + place.second + "\" is inside " + place.first + " and its audio reaches no mixer from there (" + path +
+                            "). Name the node in the canvas where the mixer should be instead: the macro itself, or the last effect after it.");
+            std::string routeError;
+            if(!audio->routeToMixer(*source, trackName.empty() ? source->getParameterGroup().getName() : trackName, ofColor(160), manager->getProjectChannels(), routeError))
+                return fail("\"" + place.second + "\" could not be given a Mixer Pro strip: " + (routeError.empty() ? std::string("no reason given.") : routeError));
+            manager->forgetChannelMemo();
+            mixer = manager->channelMixerOf(*source);
+            strip = manager->channelStripOf(*source);
+            if(mixer == nullptr || strip < 0) return fail("\"" + place.second + "\" was routed, but no Mixer Pro strip is found behind it. Call survey_patch to see what was made.");
+            if(trackName.empty()) trackName = source->getParameterGroup().getName();
+            routed = true;
+            ++edits.changes;
+        }
+        if(trackName.empty()) {
+            // The strip's own name, as the survey reads it from the mixer's input.
+            const auto path = survey::downstream(live.graph, place.first, place.second);
+            const auto open = path.rfind("input \""), close = path.rfind('"');
+            trackName = open != std::string::npos && close > open + 7 ? path.substr(open + 7, close - open - 7) : source->getParameterGroup().getName();
+        }
+        const std::string sourceName = source->getParameterGroup().getEscapedName(), canvasId = host->getCanvasID();
+        std::string trackId;
+        const SongInfo info = context.songInfo();
+        EditRun run{context, edits, *manager, *sequence, info};
+        run.apply([&]() {
+            trackId = manager->createTrack(*sequence, trackName);
+            auto* track = sequence->findTrack(trackId);
+            if(track == nullptr) return;
+            // A channel track with no notes: the canvas plays it, the timeline mixes and arranges it.
+            track->channelSource = sourceName;
+            track->channelCanvas = canvasId;
+            manager->syncChannelStrip(*track);
+        });
+        const auto* track = sequence->findTrack(trackId);
+        if(track == nullptr) return fail("The timeline did not make the track.");
+        return "Track \"" + track->name + "\" {" + track->id + "} now stands for " + place.second + " on mixer strip " + std::to_string(strip + 1) +
+               ". It has no notes: what plays it in the canvas keeps playing it. It can be muted, soloed and targeted by Mute and FX tracks." +
+               (routed ? " The strip is new (made for it, at the mixer's default level): undoing the request takes the track back but not the strip and its cable (Cmd+Z in the canvas does)." : "");
+    }
+
+    if(name == "remove_cable") {
+        const auto live = surveyLive(context);
+        std::string error;
+        auto* node = surveyNode(live, str("node"), error);
+        if(node == nullptr) return fail(error);
+        const auto wanted = lowerCopy(str("input"));
+        ofxOceanodeAbstractParameter* target = nullptr;
+        std::string inputs;
+        for(const auto& parameter : node->getParameterGroup()) {
+            auto* oceanode = dynamic_cast<ofxOceanodeAbstractParameter*>(parameter.get());
+            if(oceanode == nullptr) continue;
+            if(oceanode->hasInConnection()) inputs += " " + parameter->getName() + ";";
+            if(lowerCopy(parameter->getName()) == wanted || lowerCopy(parameter->getEscapedName()) == wanted) target = oceanode;
+        }
+        if(target == nullptr) return fail("\"" + str("node") + "\" has no input \"" + str("input") + "\"." + (inputs.empty() ? " None of its inputs has a cable." : " Its cabled inputs:" + inputs));
+        if(!target->hasInConnection()) return fail("Nothing is cabled into " + str("input") + "." + (inputs.empty() ? "" : " Its cabled inputs:" + inputs));
+        auto* host = node->getHostContainer();
+        if(host == nullptr) return fail("The node has no canvas.");
+        std::string removed;
+        // What the request's undo puts back: each cable by the names of its ends.
+        struct End { std::string node, parameter; };
+        std::vector<End> sources;
+        const std::string sinkKey = live.where.at(node).first + "::" + live.where.at(node).second, sinkParameter = target->getName();
+        const auto connections = target->getInConnections();   // a copy: deleting changes the list
+        host->beginCanvasEdit();
+        for(auto* connection : connections) {
+            auto& from = connection->getSourceParameter();
+            removed += (removed.empty() ? "" : ", ") + (from.getNodeModel() != nullptr ? from.getNodeModel()->getParameterGroup().getEscapedName() + "." : std::string()) + from.getName();
+            const auto place = live.where.find(from.getNodeModel());
+            if(place != live.where.end()) sources.push_back({place->second.first + "::" + place->second.second, from.getName()});
+            connection->deleteSelf();
+        }
+        host->endCanvasEdit();
+        if(!sources.empty()) sound.undo.push_back([sources, sinkKey, sinkParameter](const LiveContext& later) {
+            const auto now = surveyLive(later);
+            auto parameterOf = [&](const std::string& key, const std::string& name) -> ofxOceanodeAbstractParameter* {
+                const auto found = now.byKey.find(key);
+                if(found == now.byKey.end()) return nullptr;
+                for(const auto& parameter : found->second->getParameterGroup())
+                    if(parameter->getName() == name) return dynamic_cast<ofxOceanodeAbstractParameter*>(parameter.get());
+                return nullptr;
+            };
+            auto* sink = parameterOf(sinkKey, sinkParameter);
+            auto* host = sink != nullptr && sink->getNodeModel() != nullptr ? sink->getNodeModel()->getHostContainer() : nullptr;
+            if(host == nullptr) return;
+            host->beginCanvasEdit();
+            for(const auto& end : sources)
+                if(auto* source = parameterOf(end.node, end.parameter)) host->createConnection(*source, *sink);
+            host->endCanvasEdit();
+        });
+        ++edits.changes;
+        return "Removed the cable" + std::string(connections.size() == 1 ? "" : "s") + " into " + str("node") + "." + target->getName() + " (from " + removed +
+               "). Undoing this request puts " + (connections.size() == 1 ? "it" : "them") + " back, and so does Cmd+Z in the canvas.";
+    }
+
+    if(name == "set_lane_follow") {
+        const auto* found = findTrack(*sequence, str("track"));
+        if(found == nullptr) return fail("No track \"" + str("track") + "\".");
+        auto* track = sequence->findTrack(found->id);
+        const SongInfo info = context.songInfo();
+        EditRun run{context, edits, *manager, *sequence, info};
+        std::string error;
+        if(!(error = run.checkTrack(*track)).empty()) return fail(error);
+        if(!(error = run.checkUntouched(track->id, "track \"" + track->name + "\"")).empty()) return fail(error);
+        const auto follow = str("follow");
+        const int mode = follow == "off" ? 0 : 3, as = follow == "scale" ? 1 : follow == "bass" ? 2 : 0;
+        if(follow != "off" && follow != "chord" && follow != "scale" && follow != "bass") return fail("follow is off, chord, scale or bass.");
+        std::vector<ofxOceanodeTimelineLane*> lanes;
+        const auto clipQuery = str("clip");
+        for(auto& clip : track->clips) {
+            double index = 0.0;
+            const bool wanted = clipQuery.empty() || lowerCopy(clip.name) == lowerCopy(clipQuery) ||
+                                (parseNumber(clipQuery, index) && &clip == &track->clips[std::min(track->clips.size() - 1, static_cast<size_t>(std::max(1.0, index)) - 1)]);
+            if(!wanted) continue;
+            for(auto& lane : clip.lanes) if(lane.type == LaneType::PianoRoll) lanes.push_back(&lane);
+        }
+        if(lanes.empty()) return fail("No Piano Roll clip" + (clipQuery.empty() ? std::string() : " \"" + clipQuery + "\"") + " on \"" + track->name + "\".");
+        if(mode == 3 && sequence->harmony.chords.empty() && sequence->harmony.keys.empty())
+            return fail("The Harmony track is empty: write its key and chords first (set_key, set_harmony), then set the lanes to follow.");
+        run.apply([&]() {
+            for(auto* lane : lanes) {
+                // (Following again, or differently: the notes are placed anew, as they sound now.)
+                if(mode == 3 && (lane->pianoHarmony != 3 || lane->pianoFollowAs != as)) for(auto& note : lane->pianoNotes) note.harmonyRelative = false;
+                lane->pianoHarmony = mode;
+                lane->pianoFollowAs = as;
+            }
+        }, mode == 3);
+        return "\"" + track->name + "\": " + std::to_string(lanes.size()) + " Piano Roll lane" + (lanes.size() == 1 ? "" : "s") +
+               (mode == 3 ? " now follow the harmony (" + follow + "): their notes keep their place in it and move when a chord changes." : " no longer follow the harmony.");
+    }
+
+    if(name == "tidy_canvas") {
+        auto* canvas = ofxOceanodeShared::getRootCanvas();
+        if(canvas == nullptr) return fail("No canvas.");
+        canvas->requestAutoLayoutCanvas(false);
+        return "The root canvas is laid out again by the app's Auto Layout.";
+    }
+    return fail("Unknown tool " + name + ".");
+}
+
+}  // namespace ofxOceanodeTimelineAssistant

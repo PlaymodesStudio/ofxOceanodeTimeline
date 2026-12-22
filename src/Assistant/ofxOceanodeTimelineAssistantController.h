@@ -28,6 +28,7 @@
 #include "ofxOceanodeTimelineAssistantSound.h"
 #include "ofxOceanodeTimelineAssistantGraph.h"
 #include "ofxOceanodeTimelineAssistantHear.h"
+#include "ofxOceanodeTimelineAssistantConvert.h"
 #include "ofxOceanodeTimelineAssistantPrompt.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -56,6 +57,11 @@ public:
             // (A tool that finishes a frame later hands the loop a poll.)
             const Defer defer = [this](Poll poll) { agent.defer(std::move(poll)); };
             if(isHearTool(name)) return runHearTool(name, input, context, hear, defer, isError);
+            if(isConvertTool(name)) {
+                auto text = runConvertTool(name, input, context, edits, sound, isError);
+                if(!isError && name != "survey_patch") agent.markChanged();
+                return text;
+            }
             if(!isEditTool(name) && !isSoundTool(name) && !isGraphTool(name)) return runTool(name, input, context, isError);
             auto text = isGraphTool(name) ? runGraphTool(name, input, context, edits, sound, defer, isError)
                       : isSoundTool(name) ? runSoundTool(name, input, context, edits, sound, isError)
@@ -239,7 +245,7 @@ private:
         knowledgeFiles = collectKnowledge();
         // (The sound tools need an audio addon's provider.)
         const bool audio = ofxOceanodeTimelineAssistantProviders::provider() != nullptr;
-        return ofxOceanodeTimelineAssistant::systemPrompt(knowledgeFiles, tasteProfilePath(), true, audio, audio, true);
+        return ofxOceanodeTimelineAssistant::systemPrompt(knowledgeFiles, tasteProfilePath(), true, audio, audio, true, true);
     }
     bool startConversation() {
         Agent::Config config;
@@ -259,13 +265,15 @@ private:
         }
         for(const auto& tool : ofxOceanodeTimelineAssistant::hearToolDefinitions(ofxOceanodeTimelineAssistantProviders::provider() != nullptr))
             config.tools.push_back(tool);
+        for(const auto& tool : ofxOceanodeTimelineAssistant::convertToolDefinitions()) config.tools.push_back(tool);
         hear.folder = ofToDataPath("assistant/renders", true);
         config.maxRounds = 32;
         agent.reset(config);
         // An edit's first line is what the chat shows of it.
         agent.toolSummary = [](const std::string& name, const std::string& result) {
             if(!ofxOceanodeTimelineAssistant::isEditTool(name) && !ofxOceanodeTimelineAssistant::isSoundTool(name) &&
-               !ofxOceanodeTimelineAssistant::isGraphTool(name) && !ofxOceanodeTimelineAssistant::isHearTool(name)) return std::string();
+               !ofxOceanodeTimelineAssistant::isGraphTool(name) && !ofxOceanodeTimelineAssistant::isHearTool(name) &&
+               (!ofxOceanodeTimelineAssistant::isConvertTool(name) || name == "survey_patch")) return std::string();
             return result.substr(0, std::min<size_t>(result.find('\n'), 220));
         };
         shownItems = 0;
