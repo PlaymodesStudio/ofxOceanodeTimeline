@@ -173,7 +173,7 @@ notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
 ## Converting a hand-patched project (first part)
 
 `survey_patch`, `add_generator_track`, `remove_cable`, `set_lane_follow`,
-`tidy_canvas` (`src/Assistant/ofxOceanodeTimelineAssistantConvert.h`,
+`set_generator`, `tidy_canvas` (`src/Assistant/ofxOceanodeTimelineAssistantConvert.h`,
 `...Survey.h`, instructions in `assistant/prompt_convert.md`). Primitives the
 model plans with, one step at a time and with your Go; there is no "convert"
 button.
@@ -196,6 +196,14 @@ button.
   Cmd+Z in the canvas).
 - **set_lane_follow** sets how a Piano Roll lane follows the Harmony track
   (off, chord, scale, bass), in the request's undo step.
+- **set_generator** makes a Piano Roll clip's notes a live generated pattern,
+  or freezes it. "euclid" is the roll's Euclid tab (ofxOceanodeSuperCollider's
+  `ui/scPianoRollEuclidean.h`, on EuclideanBox's own engine): one Box track as
+  notes, written again when a setting, the clip's length or the harmony under
+  it changes. It is how a canvas EuclideanBox comes onto the timeline with the
+  same rules, and how the model writes a euclidean part. The timeline only
+  knows the generator by name: it writes the settings into the lane and the
+  tool writes the notes (one undo step). Without the audio addon it is refused.
 - **tidy_canvas** runs the app's Auto Layout on the root canvas (not part
   of the request's undo).
 
@@ -205,8 +213,16 @@ node, works out the timing from what clocks it, writes the clip with the
 edit tools and says what it assumed. It asks you to save the project as a
 new preset before the first change.
 
-Not built yet: capturing what a seeded or random generator plays into a
-clip; moving what an older mixer did besides summing (its effects, sends
+The user's direction (2026-12-22): canvas generators become lane tools with
+the same behaviour (not the same draws), live, seedable with seed 0 for new
+draws. Euclidean is the first; MetroBox and a random walk (Jazz Walk) are
+next. Two differences from the Boxes are by design: a pattern starts with its
+clip and restarts with each repeat, and with seed 0 the draws that change
+the number of notes (Hits, Steps) are made when the notes are written, not
+in every repeat.
+
+Not built yet: MetroBox and walk generators; capturing what a seeded or
+random generator plays into a clip; moving what an older mixer did besides summing (its effects, sends
 and master chain: the model moves the inputs one by one and reports the
 rest); wrapping a converted track into its own
 macro; saving the copy from code; Auto Layout inside macros.

@@ -260,7 +260,23 @@ inline std::string onsetText(const Onset& onset, double origin, bool withPitch =
 
 // ---- Lanes, compact ----
 
+// A note generator (a piano roll tool: Euclidean, Arpeggiator) writing the lane's notes, with its settings.
+inline std::string generatorName(const Lane& lane) {
+    if(!lane.pianoToolState.is_object()) return "";
+    for(const auto& [name, state] : lane.pianoToolState.items()) {
+        if(!state.is_object() || !state.value("on", false)) continue;
+        std::string text = "notes written by its " + name + " generator";
+        if(state.contains("settings") && state["settings"].is_object()) {
+            std::string dump = state["settings"].dump();
+            dump.erase(std::remove(dump.begin(), dump.end(), '"'), dump.end());
+            text += " " + (dump.size() > 700 ? dump.substr(0, 700) + "...}" : dump);
+        }
+        return text + " (change the pattern with set_generator, not set_notes)";
+    }
+    return "";
+}
 inline std::string followName(const Lane& lane) {
+    if(const auto generator = generatorName(lane); !generator.empty()) return generator;
     if(lane.pianoHarmony != 3) return "";
     switch(lane.pianoFollowAs) {
         case 0: return "follows harmony (chord tones)";

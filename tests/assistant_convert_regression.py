@@ -127,7 +127,7 @@ int main(int, char**) {
     for(const auto& tool : assistant::convertToolDefinitions())
         check(tool.value("strict", false) && tool["input_schema"]["required"].size() == tool["input_schema"]["properties"].size() &&
               assistant::isConvertTool(tool["name"].get<std::string>()), "Strict tool: " + tool.value("name", std::string()));
-    check(assistant::convertToolDefinitions().size() == 5, "Five conversion tools");
+    check(assistant::convertToolDefinitions().size() == 6, "Six conversion tools");
 
     // ---- The live patch surveyed.
     auto text = run("survey_patch", {{"detail", "sources"}});
