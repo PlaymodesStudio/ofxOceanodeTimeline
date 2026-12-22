@@ -543,6 +543,37 @@ int main() {
         TestTimeline future(&owner);
         future.fromJson(unknown);
         check(future.getTracks()[0].clips[0].lanes[0].type == DG::Step, "Unknown lane types load as Step");
+        // A generator (a Drum Grid tool) may give each repeat of the clip its own rows.
+        {
+            auto& genLane = kit.get(model);
+            for(auto& row : genLane.drumRows) { row.steps.clear(); row.solo = row.mute = false; row.length = 4.0; }
+            genLane.drumSwing = 0.0f;
+            genLane.drumRows[0].steps = {hit(0.0, 0.5, 1.0f)};
+            model.getClip(kit.track, kit.clip)->repeatContent = true;
+            model.setClipTiming(kit.track, kit.clip, 0.0, 8.0);
+            ofxOceanodeTimelineDrumTool tool;
+            tool.name = "RepeatTest";
+            tool.repeatRows = [](const ofxOceanodeTimelineLane& lane, int64_t repeat, uint64_t, double) -> const std::vector<ofxOceanodeTimelineDrumRow>* {
+                static std::vector<ofxOceanodeTimelineDrumRow> second;
+                if(!lane.pianoToolState.is_object() || !lane.pianoToolState.contains("RepeatTest") || repeat == 0) return nullptr;
+                second = lane.drumRows;
+                second[0].steps = {hit(2.0, 0.5, 1.0f)};
+                return &second;
+            };
+            ofxOceanodeTimelineRegisterDrumTool(tool);
+            check(kit.gates(model, 0.1)[0] > 0 && kit.gates(model, 4.1)[0] > 0 && kit.gates(model, 6.1)[0] == 0, "Written rows repeat as they are");
+            kit.get(model).pianoToolState = {{"RepeatTest", {{"on", true}}}};
+            { const auto saved = model.toJson(); model.fromJson(saved); }
+            check(kit.get(model).pianoToolState.is_object() && kit.get(model).pianoToolState.contains("RepeatTest"), "A Drum Grid's tool state is saved with the lane");
+            check(kit.gates(model, 0.1)[0] > 0 && kit.gates(model, 4.1)[0] == 0 && kit.gates(model, 6.1)[0] > 0,
+                  "The second repeat plays the generator's rows, the first the written ones");
+            kit.get(model).pianoToolState = ofJson();
+            { const auto saved = model.toJson(); model.fromJson(saved); }
+            check(kit.gates(model, 4.1)[0] > 0, "Without the generator the written rows repeat again");
+            auto& tools = ofxOceanodeTimelineDrumTools();
+            tools.erase(std::remove_if(tools.begin(), tools.end(), [](const auto& entry) { return entry.name == "RepeatTest"; }), tools.end());
+            model.setClipTiming(kit.track, kit.clip, 0.0, 4.0);
+        }
         // Splitting a clip keeps each row's phase.
         auto& splitLane = kit.get(model);
         for(auto& row : splitLane.drumRows) { row.steps.clear(); row.solo = row.mute = false; row.length = 4.0; }

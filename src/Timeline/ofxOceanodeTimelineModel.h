@@ -1894,8 +1894,11 @@ struct ofxOceanodeTimelinePianoTool {
     // Optional: choices the tool rolls again in every repeat of the clip (the
     // Arp's "each loop" boxes). rerolls: whether the lane has any (cheap: asked
     // as playback is laid out). repeatNotes: the lane's notes for one repeat
-    // (salt: that repeat and pass, never 0), as many as the lane has and in
-    // its order; false when they play as written. May run off the UI thread,
+    // (salt: that repeat and pass, never 0); false when they play as written.
+    // As many as the lane has, in its order: each takes its pitch, start,
+    // length and velocity from the tool and the rest from the written note
+    // at its place. Another number (hits drawn again): the tool's notes play
+    // whole, each with its own chance. May run off the UI thread,
     // on the playing engine's copy of the lane: it reads the lane only.
     std::function<bool(const ofxOceanodeTimelineLane&)> rerolls;
     std::function<bool(const ofxOceanodeTimelineLane&, uint64_t salt, std::vector<ofxOceanodeTimelinePianoNote>&)> repeatNotes;
@@ -1920,7 +1923,10 @@ inline bool ofxOceanodeTimelinePianoToolRepeatNotes(const ofxOceanodeTimelineLan
     for(const auto& tool : ofxOceanodeTimelinePianoTools()) {
         if(!tool.repeatNotes) continue;
         std::vector<ofxOceanodeTimelinePianoNote> rolled;
-        if(!tool.repeatNotes(lane, salt == 0 ? 1 : salt, rolled) || rolled.size() != lane.pianoNotes.size()) continue;
+        if(!tool.repeatNotes(lane, salt == 0 ? 1 : salt, rolled)) continue;
+        // Another number of notes (a generator drawing its hits again): this
+        // repeat's notes are the tool's own, whole.
+        if(rolled.size() != lane.pianoNotes.size()) { out = std::move(rolled); return true; }
         out = lane.pianoNotes;
         for(size_t n = 0; n < out.size(); ++n) {
             out[n].pitch = rolled[n].pitch;
@@ -1937,6 +1943,55 @@ inline void ofxOceanodeTimelineRegisterPianoTool(ofxOceanodeTimelinePianoTool to
     auto& tools = ofxOceanodeTimelinePianoTools();
     for(auto& existing : tools) if(existing.name == tool.name) { existing = std::move(tool); return; }
     tools.push_back(std::move(tool));
+}
+
+// A generator another addon gives the Drum Grid (ofxOceanodeSuperCollider's
+// MetroBox, on the MetroBox engine): the grid's properties get a tab that
+// draws it, as the piano roll's tools get theirs. The timeline knows nothing
+// about it: the tool writes ordinary hits into the lane's rows and keeps
+// what it needs in the lane's pianoToolState (the lane's tool state, whatever
+// its type), under its name.
+struct ofxOceanodeTimelineDrumToolContext {
+    ofxOceanodeTimelineLane& lane;      // the Drum Grid the tab works on
+    int row;                            // the row in focus (-1: none)
+    double contentBeats;                // the length of the clip's content
+};
+struct ofxOceanodeTimelineDrumTool {
+    std::string name;                   // its name, its key in the lane's tool state ("MetroBox")
+    std::string tab;                    // the tab's label ("Metro")
+    std::string description;
+    std::function<void(ofxOceanodeTimelineDrumToolContext&)> draw;   // the tab's contents (ImGui)
+    // Each time the grid draws a lane (and once a frame for every lane a tool
+    // is on): the tool keeps the rows in step with its settings and the
+    // clip's length. Must cost nothing when nothing changed.
+    std::function<void(ofxOceanodeTimelineDrumToolContext&)> refresh;
+    // Optional: whether refresh would write now (read only, cheap).
+    std::function<bool(ofxOceanodeTimelineDrumToolContext&)> stale;
+    // Optional: the rows of one repeat of the clip, when the pattern goes on
+    // changing from repeat to repeat (the grid shows the first). nullptr:
+    // the rows play as written. What it returns stays valid until the next
+    // call on the same thread. epoch: the clip start (a pass of the loop).
+    // May run off the UI thread, on the playing engine's copy of the lane.
+    std::function<const std::vector<ofxOceanodeTimelineDrumRow>*(const ofxOceanodeTimelineLane&, int64_t repeat, uint64_t epoch,
+                                                                 double contentBeats)> repeatRows;
+};
+inline std::vector<ofxOceanodeTimelineDrumTool>& ofxOceanodeTimelineDrumTools() {
+    static std::vector<ofxOceanodeTimelineDrumTool> tools;
+    return tools;
+}
+inline void ofxOceanodeTimelineRegisterDrumTool(ofxOceanodeTimelineDrumTool tool) {
+    auto& tools = ofxOceanodeTimelineDrumTools();
+    for(auto& existing : tools) if(existing.name == tool.name) { existing = std::move(tool); return; }
+    tools.push_back(std::move(tool));
+}
+// A Drum Grid's rows as they play in one repeat: a tool's, or the written ones.
+inline const std::vector<ofxOceanodeTimelineDrumRow>& ofxOceanodeTimelineDrumRowsPlayed(const ofxOceanodeTimelineLane& lane, int64_t repeat,
+                                                                                         uint64_t epoch, double contentBeats) {
+    if(lane.pianoToolState.is_object())
+        for(const auto& tool : ofxOceanodeTimelineDrumTools())
+            if(tool.repeatRows)
+                if(const auto* rows = tool.repeatRows(lane, repeat, epoch, contentBeats)) return *rows;
+    return lane.drumRows;
 }
 
 // Finds parameters by timeline path relative to the container a sequence

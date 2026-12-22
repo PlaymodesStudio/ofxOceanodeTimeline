@@ -23,6 +23,9 @@ public:
     // "Row" tab: the focused row's settings and which parameter the strip edits.
     const char* extraTabLabel() const override { return "Row"; }
     void drawExtraTab(ofxOceanodeTimelineLaneEditorContext& context) override;
+    // Generators other addons registered (ofxOceanodeTimelineDrumTools): a tab of their own.
+    const char* toolTabLabel() const override;
+    void drawToolTab(ofxOceanodeTimelineLaneEditorContext& context) override;
     // Width of the row-header column left of the timeline zone.
     static float headerWidth();
     // Width of a row header's length field (between its - and + buttons).

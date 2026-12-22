@@ -1571,17 +1571,26 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
     const double cycle = static_cast<double>(repeat);
     const double sourceLength = ofxOceanodeTimelineClipTime::sourceDuration(clip);
     // Rolls use the notes as written; voices follow the notes as they play.
-    auto soundingIn = [&](const ofxOceanodeTimelineLane& part) {
-        std::vector<uint8_t> sounding(part.pianoNotes.size());
+    // (`notes`: the part's written notes, or this repeat's own when a tool
+    // drew another number of them.)
+    auto soundingIn = [&](const ofxOceanodeTimelineLane& part, const std::vector<ofxOceanodeTimelinePianoNote>& notes) {
+        std::vector<uint8_t> sounding(notes.size());
         if(ofxOceanodeTimelineLaneChanceSilenced(part, context)) return sounding;
-        for(size_t n = 0; n < part.pianoNotes.size(); ++n)
-            sounding[n] = pianoProbabilityPasses(part.pianoNotes[n], cycle, part.probabilitySeed, mutationEpoch,
-                                                 ofxOceanodeTimelinePianoChanceAt(part, part.pianoNotes[n].startBeat)) ? 1 : 0;
+        for(size_t n = 0; n < notes.size(); ++n)
+            sounding[n] = pianoProbabilityPasses(notes[n], cycle, part.probabilitySeed, mutationEpoch,
+                                                 ofxOceanodeTimelinePianoChanceAt(part, notes[n].startBeat)) ? 1 : 0;
         return sounding;
     };
-    auto mutate = [&](const ofxOceanodeTimelineLane& part, bool& changed) {
+    // resize: whether this repeat may play another number of notes than
+    // written (a lane with voices of its own; a shared pool is indexed by
+    // the written notes, so there the written ones play).
+    auto mutate = [&](const ofxOceanodeTimelineLane& part, bool& changed, bool resize) {
         ofxOceanodeTimelineLane copy = part;
         copy.pianoNotes = repeatNotes(context, part, repeat, sourceLength);
+        if(copy.pianoNotes.size() != part.pianoNotes.size()) {
+            if(resize) { changed = true; return copy; }
+            copy.pianoNotes = part.pianoNotes;
+        }
         for(size_t n = 0; n < copy.pianoNotes.size(); ++n) {
             const auto& before = part.pianoNotes[n];
             const auto& after = copy.pianoNotes[n];
@@ -1592,8 +1601,8 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
     };
     PianoRepeatPlayback out;
     if(shared == nullptr) {
-        const auto sounding = soundingIn(lane);
-        out.lane = mutate(lane, out.mutated);
+        out.lane = mutate(lane, out.mutated, true);
+        const auto sounding = soundingIn(lane, out.lane.pianoNotes.size() == lane.pianoNotes.size() ? lane.pianoNotes : out.lane.pianoNotes);
         computeLaneVoicing(track, clip, out.mutated ? out.lane : lane, out.voicing, &sounding);
     } else {
         // As the indexes build a shared playback: each part's own stealing
@@ -1619,9 +1628,9 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
             auto [local, created] = parts.try_emplace(part);
             if(created) {
                 bool partChanged = false;
-                local->second.first = mutate(*part, partChanged);
+                local->second.first = mutate(*part, partChanged, false);
                 out.mutated = out.mutated || partChanged;
-                const auto partSounding = soundingIn(*part);
+                const auto partSounding = soundingIn(*part, part->pianoNotes);
                 computeLaneVoicing(track, clip, local->second.first, local->second.second, &partSounding);
             }
             out.lane.pianoNotes[m] = local->second.first.pianoNotes[shared->noteIndex[m]];
@@ -2286,8 +2295,10 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             if(it != trackIt->second.drumOutputWidth.end()) instrumentVoices = it->second;
                             else { int voices = 0; bool kit = false; pianoLaneVoicesAndKit(track, lane, voices, kit, &instrumentVoices); }
                         }
+                        // (This repeat's rows: a generator's, or the written ones.)
+                        const auto& drumRows = ofxOceanodeTimelineDrumRowsPlayed(lane, repeat, copyEpoch, content);
                         int width = std::max(1, instrumentVoices);
-                        for(const auto& row : lane.drumRows) width = std::max(width, row.slot + 1);
+                        for(const auto& row : drumRows) width = std::max(width, row.slot + 1);
                         std::vector<float> gates(static_cast<size_t>(width), 0.0f);
                         std::vector<int> pitches(static_cast<size_t>(width), ofxOceanodeTimelineDrumGrid::kBasePitch);
                         std::vector<float> durations(static_cast<size_t>(width), 1.0f);
@@ -2297,8 +2308,8 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                         float scalarGate = 0.0f, scalarDuration = 1.0f, scalarFilter = 0.0f, scalarStutter = 0.0f;
                         int scalarPitch = ofxOceanodeTimelineDrumGrid::kBasePitch;
                         bool scalarSounding = false;
-                        for(size_t r = 0; r < lane.drumRows.size(); ++r) {
-                            const auto& row = lane.drumRows[r];
+                        for(size_t r = 0; r < drumRows.size(); ++r) {
+                            const auto& row = drumRows[r];
                             float gate = 0.0f;
                             int pitch = ofxOceanodeTimelineDrumGrid::kBasePitch;
                             float duration = 1.0f, filter = 0.0f, stutter = 0.0f;
@@ -2438,6 +2449,9 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             if(played.mutated) playedNotes = &played.lane.pianoNotes;
                         }
                         const auto& notes = *playedNotes;
+                        // Each note's chance: the written note's at its place, or the
+                        // played note's own when a tool drew another number of them.
+                        const auto& chanceNotes = notes.size() == lane.pianoNotes.size() ? lane.pianoNotes : notes;
                         const double noteGap = retriggerGap(track, lane, clip);
                         // The timeline loop wraps back onto a note at its start
                         // while its slot still sounds the note running to the
@@ -2478,11 +2492,11 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                 held[slot] = static_cast<long long>(*it);
                                 opened[slot] = 1;
                                 if(isPlaying && sourceBeat < voicing->end[*it] &&
-                                   pianoProbabilityPasses(lane.pianoNotes[*it], pianoCycle,
+                                   pianoProbabilityPasses(chanceNotes[*it], pianoCycle,
                                        shared == nullptr ? lane.probabilitySeed : shared->noteLanes[*it]->probabilitySeed,
                                        copyEpoch,
                                        ofxOceanodeTimelinePianoChanceAt(shared == nullptr ? lane : *shared->noteLanes[*it],
-                                                                        lane.pianoNotes[*it].startBeat)) &&
+                                                                        chanceNotes[*it].startBeat)) &&
                                    (shared == nullptr || ofxOceanodeTimelineLaneCoversBeat(clip, *shared->noteLanes[*it], beat)))
                                     sounding[slot] = static_cast<long long>(*it);
                                 break;
@@ -2888,6 +2902,7 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     hash.add(lane.lfoParameter); hash.add(lane.lfoValue);
     hash.add(lane.drumSwing); hash.add(lane.drumSwingBeats);
     hash.add(lane.drumRows.size());
+    if(lane.type == ofxOceanodeTimelineLaneType::DrumGrid && !lane.pianoToolState.is_null()) hash.add(lane.pianoToolState.dump());
     for(const auto& row : lane.drumRows) {
         hash.add(row.slot); hash.add(row.length); hash.add(row.mute); hash.add(row.solo);
         hash.add(row.steps.size());
@@ -3286,7 +3301,7 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
                                     // (after the retrigger gap) and its close.
                                     const double gap = retriggerGap(track, lane, clip);
                                     std::vector<ofxOceanodeTimelineDrumHit> hits;
-                                    for(const auto& row : lane.drumRows) {
+                                    for(const auto& row : ofxOceanodeTimelineDrumRowsPlayed(lane, cycle, copyEpoch, sourceLength)) {
                                         hits.clear();
                                         // Hits started before the window may open or close inside it.
                                         double reach = 0.75 * lane.drumSwingBeats;

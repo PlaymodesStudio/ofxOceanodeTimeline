@@ -73,21 +73,32 @@ inline nlohmann::json convertToolDefinitions() {
          {"clip", described(text, "Clip name or 1-based position; \"\" for every clip of the track")},
          {"follow", Json{{"type", "string"}, {"enum", {"off", "chord", "scale", "bass"}}}}}));
     tools.push_back(tool("set_generator",
-        "Make a Piano Roll clip's notes a live generated pattern (what the roll's Euclid tab does), or freeze it. \"euclid\": one "
-        "EuclideanBox track as notes, written again whenever a setting, the clip's length or the harmony under it changes; the way to "
-        "bring a canvas EuclideanBox onto the timeline with the same rules (read its T<n> values with get_node). Settings not given "
-        "keep what they had (or their defaults). \"off\": the notes stay as ordinary notes.",
+        "Make a clip's notes or drum rows a live generated pattern, or freeze it. \"euclid\" (a Piano Roll clip; the roll's Euclid tab): one "
+        "EuclideanBox track as notes, written again whenever a setting, the clip's length or the harmony under it changes. \"metro\" (a "
+        "Drum Grid clip; the grid's Metro tab): one row as a MetroBox lane, a rhythm that goes on changing from repeat to repeat (the grid "
+        "shows the first). They are how a canvas EuclideanBox or MetroBox comes onto the timeline with the same rules (read its values with "
+        "get_node), and how to write such a part when composing. Settings not given keep what they had (or their defaults). \"off\": "
+        "what is there stays as ordinary notes or hits.",
         {{"track", described(text, "Track name, id or 1-based position")},
          {"clip", described(text, "Clip name or 1-based position; \"\" for every clip of the track")},
-         {"kind", Json{{"type", "string"}, {"enum", {"euclid", "off"}}}},
+         {"kind", Json{{"type", "string"}, {"enum", {"euclid", "metro", "off"}}}},
+         {"row", described(text, "metro: the Drum Grid row (its name or 1-based number; one of the first eight). off: a row, or \"\" for everything. euclid: \"\"")},
          {"settings", described(text,
-            "name=value pairs separated by ';' (\"\" for none). Pattern: hits, steps, rotate, division (1 bar, 1/2, 1/4, 1/8, 1/8 T, 1/16, 1/16 T, 1/32: "
-            "the Box's Step 0..7), swing (0..0.9 of a step), chance (0..1). Accents: accents, accLen, accRotate, accByHit, level, accLevel (velocities 0..1). "
-            "Lengths: gate and longGate (in steps), longHits, longLen, longRotate, longByHit. Pitch: scale (harmony | chord tones | a scale name such as "
-            "minor pentatonic), root (MIDI note; following the harmony only its octave counts), pitchAdvance (off, step, hit, accent), interval and "
-            "range (degrees), bounce, octave, pitchReset (never, period, cycle). Randomize every period: every, unit (cycles, bars, beats, steps), rndChance, "
-            "rndHits with hitsMin/hitsMax, rndSteps with stepsMin/stepsMax, rndRotate, rndAccents with accMin/accMax, rndAccRotate, rndLong with "
-            "longMin/longMax, rndLongRotate, restart. seed: above 0 every repeat plays the same; 0 new draws (chance per note in every repeat).")}}));
+            "name=value pairs separated by ';' (\"\" for none).\n"
+            "euclid: hits, steps, rotate, division (1 bar, 1/2, 1/4, 1/8, 1/8 T, 1/16, 1/16 T, 1/32: the Box's Step 0..7), swing (0..0.9 of a step), "
+            "chance (0..1); accents, accLen, accRotate, accByHit, level, accLevel (velocities 0..1); gate and longGate (in steps), longHits, longLen, "
+            "longRotate, longByHit; scale (harmony | chord tones | a scale name such as minor pentatonic), root (MIDI note; following the harmony only "
+            "its octave counts), pitchAdvance (off, step, hit, accent), interval and range (degrees), bounce, octave, pitchReset (never, period, cycle); "
+            "randomize every period: every, unit (cycles, bars, beats, steps), rndChance, rndHits with hitsMin/hitsMax, rndSteps with stepsMin/stepsMax, "
+            "rndRotate, rndAccents with accMin/accMax, rndAccRotate, rndLong with longMin/longMax, rndLongRotate, restart; seed (above 0: every repeat "
+            "plays the same; 0: new draws in every repeat).\n"
+            "metro: a MetroBox lane's own names, as the Box saves them. Times are ticks, 48 to a beat (12 = a 16th, 24 = an 8th, 6 = a 32nd). "
+            "division (one hit every so many ticks), shift (offset), density (chance 0..1), durTicks (gate length), accent, change (0 fixed .. 1 always "
+            "new), smart; pattern (0 steps, 1 euclidean, 2 free), cycleBeats, eucSteps, eucHits, eucRotation, complexity, triplets; swing, swingUnit "
+            "(0 16ths, 1 8ths), humanize, push, drag, ghost, flam, ratchet, ratchetUnit; longOnStrong, accentSource (0 strong beats, 1 every Nth hit, "
+            "2 random), accentHits, ampMin, level; phraseLen (cycles), fill, buildUp; relMode (0 none, 1 follow, 2 avoid, 3 answer) with relLane "
+            "(another row's number), relAmount, respDelay; chokeLane, dynMode (0 none, 1 duck, 2 boost), dynLane, dynAmount; seed (this row's own "
+            "material: another number, another rhythm); globalSeed (all rows: above 0 a render repeats; 0 new material each time the clip starts).")}}));
     tools.push_back(tool("tidy_canvas",
         "Lay the root canvas out with the app's Auto Layout, after nodes were added or moved (never place nodes by hand). Undoing the request does not move nodes back.",
         {{"reason", described(text, "One line, shown to the user")}}));
@@ -376,12 +387,20 @@ inline std::string runConvertTool(const std::string& name, const nlohmann::json&
         if(!(error = run.checkTrack(*track)).empty()) return fail(error);
         if(!(error = run.checkUntouched(track->id, "track \"" + track->name + "\"")).empty()) return fail(error);
         const auto kind = str("kind");
-        if(kind != "euclid" && kind != "off") return fail("kind is euclid or off.");
-        // (The generators are piano roll tools another addon registers: by name here.)
-        const std::string key = "Euclidean";
+        if(kind != "euclid" && kind != "metro" && kind != "off") return fail("kind is euclid, metro or off.");
+        // (The generators are lane tools another addon registers: by name here.)
+        const bool drums = kind == "metro" || (kind == "off" && std::any_of(track->clips.begin(), track->clips.end(), [](const auto& clip) {
+            return std::any_of(clip.lanes.begin(), clip.lanes.end(), [](const auto& lane) { return lane.type == LaneType::DrumGrid; }); }));
+        const std::string key = drums ? "MetroBox" : "Euclidean";
+        const LaneType laneType = drums ? LaneType::DrumGrid : LaneType::PianoRoll;
+        const std::string laneName = drums ? "Drum Grid" : "Piano Roll";
         bool registered = false;
-        for(const auto& tool : ofxOceanodeTimelinePianoTools()) registered |= tool.name == key && tool.refresh;
-        if(kind != "off" && !registered) return fail("This build has no " + key + " generator (it comes with the audio addon). Write the notes with set_notes instead.");
+        for(const auto& tool : ofxOceanodeTimelinePianoTools()) registered |= !drums && tool.name == key && tool.refresh;
+        for(const auto& tool : ofxOceanodeTimelineDrumTools()) registered |= drums && tool.name == key && tool.refresh;
+        if(kind != "off" && !registered)
+            return fail("This build has no " + key + " generator (it comes with the audio addon). Write the " + (drums ? "hits with set_drum_row" : "notes with set_notes") + " instead.");
+        const auto rowName = str("row");
+        if(kind == "metro" && rowName.empty()) return fail("metro generates one row: name it in \"row\" (its name or number).");
         std::vector<ofxOceanodeTimelineLane*> lanes;
         const auto clipQuery = str("clip");
         for(auto& clip : track->clips) {
@@ -389,21 +408,29 @@ inline std::string runConvertTool(const std::string& name, const nlohmann::json&
             const bool wanted = clipQuery.empty() || lowerCopy(clip.name) == lowerCopy(clipQuery) ||
                                 (parseNumber(clipQuery, index) && &clip == &track->clips[std::min(track->clips.size() - 1, static_cast<size_t>(std::max(1.0, index)) - 1)]);
             if(!wanted) continue;
-            for(auto& lane : clip.lanes) if(lane.type == LaneType::PianoRoll) lanes.push_back(&lane);
+            for(auto& lane : clip.lanes) if(lane.type == laneType) lanes.push_back(&lane);
         }
-        if(lanes.empty()) return fail("No Piano Roll clip" + (clipQuery.empty() ? std::string() : " \"" + clipQuery + "\"") + " on \"" + track->name +
-                                      "\" (a generator writes a Piano Roll's notes: add the clip first).");
+        if(lanes.empty()) return fail("No " + laneName + " clip" + (clipQuery.empty() ? std::string() : " \"" + clipQuery + "\"") + " on \"" + track->name +
+                                      "\" (" + kind + " writes a " + laneName + ": add the clip first).");
         if(kind == "off") {
             int frozen = 0;
             run.apply([&]() {
                 for(auto* lane : lanes) {
                     if(!lane->pianoToolState.is_object() || !lane->pianoToolState.contains(key)) continue;
-                    lane->pianoToolState.erase(key);
-                    if(lane->pianoToolState.empty()) lane->pianoToolState = ofJson();
+                    if(drums && !rowName.empty()) {   // one row: the tool lets go of it
+                        auto& state = lane->pianoToolState[key];
+                        if(!state.contains("requests") || !state["requests"].is_array()) state["requests"] = ofJson::array();
+                        state["requests"].push_back({{"row", rowName}, {"on", false}});
+                        state["pending"] = true;
+                    } else {
+                        lane->pianoToolState.erase(key);
+                        if(lane->pianoToolState.empty()) lane->pianoToolState = ofJson();
+                    }
                     ++frozen;
                 }
+                if(drums && !rowName.empty()) manager->refreshPianoTools(*sequence);
             });
-            return frozen == 0 ? "No generator was on there: nothing changed." : "\"" + track->name + "\": the generated notes are ordinary notes now (" + std::to_string(frozen) + " clip" + (frozen == 1 ? "" : "s") + ").";
+            return frozen == 0 ? "No generator was on there: nothing changed." : "\"" + track->name + "\": the generated " + (drums ? "hits are ordinary hits" : "notes are ordinary notes") + " now (" + std::to_string(frozen) + " clip" + (frozen == 1 ? "" : "s") + ").";
         }
         for(auto* lane : lanes)
             if(lane->pianoToolState.is_object())
@@ -425,8 +452,16 @@ inline std::string runConvertTool(const std::string& name, const nlohmann::json&
                 if(!lane->pianoToolState.is_object()) lane->pianoToolState = ofJson::object();
                 auto& state = lane->pianoToolState[key];
                 if(!state.is_object()) state = ofJson::object();
-                if(!state.contains("settings") || !state["settings"].is_object()) state["settings"] = ofJson::object();
-                for(auto it = given.begin(); it != given.end(); ++it) state["settings"][it.key()] = it.value();
+                if(drums) {
+                    // (A row's lane: the tool finds the row and merges the values at its refresh.)
+                    ofJson request = {{"row", rowName}, {"on", true}, {"settings", given}};
+                    if(given.contains("globalSeed")) { request["seed"] = given["globalSeed"]; request["settings"].erase("globalSeed"); }
+                    if(!state.contains("requests") || !state["requests"].is_array()) state["requests"] = ofJson::array();
+                    state["requests"].push_back(std::move(request));
+                } else {
+                    if(!state.contains("settings") || !state["settings"].is_object()) state["settings"] = ofJson::object();
+                    for(auto it = given.begin(); it != given.end(); ++it) state["settings"][it.key()] = it.value();
+                }
                 state["on"] = true;
                 state["pending"] = true;   // (the tool writes the notes at its next refresh: now)
             }
@@ -437,12 +472,24 @@ inline std::string runConvertTool(const std::string& name, const nlohmann::json&
         size_t notes = 0;
         for(auto* lane : lanes) {
             notes += lane->pianoNotes.size();
+            if(drums) {
+                for(const auto& row : lane->drumRows) {
+                    std::string a = lowerCopy(row.name), b = lowerCopy(rowName);
+                    if(a == b) notes += row.steps.size();
+                }
+                double number = 0.0;
+                if(parseNumber(rowName, number) && number >= 1.0 && number <= static_cast<double>(lane->drumRows.size())) notes += lane->drumRows[static_cast<size_t>(number) - 1].steps.size();
+            }
             if(!lane->pianoToolState.is_object() || !lane->pianoToolState.contains(key)) continue;
             const auto& state = lane->pianoToolState[key];
             if(state.contains("unknown") && state["unknown"].is_array())
                 for(const auto& name : state["unknown"]) if(name.is_string() && unknown.find(name.get<std::string>()) == std::string::npos) unknown += " " + name.get<std::string>() + ";";
             if(settings.empty() && state.contains("settings")) { settings = state["settings"].dump(); settings.erase(std::remove(settings.begin(), settings.end(), '"'), settings.end()); }
         }
+        if(drums)
+            return "\"" + track->name + "\": row \"" + rowName + "\" is now a " + key + " lane in " + std::to_string(lanes.size()) + " clip" + (lanes.size() == 1 ? "" : "s") + " (" +
+                   std::to_string(notes) + " hits in the first repeat; the next repeats go on changing). set_generator again to change it, \"off\" to keep the hits." +
+                   (unknown.empty() ? "" : " Not understood (ignored):" + unknown);
         return "\"" + track->name + "\": " + std::to_string(lanes.size()) + " clip" + (lanes.size() == 1 ? " is" : "s are") + " now a " + key + " pattern (" +
                std::to_string(notes) + " notes in all). It stays live: set_generator again to change it, \"off\" to keep the notes as they are." +
                (unknown.empty() ? "" : " Not settings (ignored):" + unknown) + "\nSettings: " + settings;

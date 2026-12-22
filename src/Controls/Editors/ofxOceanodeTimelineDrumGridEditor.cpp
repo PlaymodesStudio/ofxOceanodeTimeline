@@ -559,6 +559,30 @@ void ofxOceanodeTimelineDrumGridEditor::drawRowSettings(ofxOceanodeTimelineLane&
     }
 }
 
+const char* ofxOceanodeTimelineDrumGridEditor::toolTabLabel() const {
+    const auto& tools = ofxOceanodeTimelineDrumTools();
+    if(tools.empty()) return nullptr;
+    return tools.size() == 1 && !tools.front().tab.empty() ? tools.front().tab.c_str() : "Tools";
+}
+
+// The generators draw right in their tab, on the lane it shows and the row in
+// focus (their state is the lane's: ofxOceanodeTimelineLane::pianoToolState).
+void ofxOceanodeTimelineDrumGridEditor::drawToolTab(ofxOceanodeTimelineLaneEditorContext& context) {
+    auto& lane = context.lane;
+    const auto& tools = ofxOceanodeTimelineDrumTools();
+    for(const auto& tool : tools) {
+        if(!tool.draw) continue;
+        ImGui::PushID(tool.name.c_str());
+        if(tools.size() > 1 && !ImGui::CollapsingHeader(tool.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::PopID();
+            continue;
+        }
+        ofxOceanodeTimelineDrumToolContext toolContext{lane, focusedRow(lane), ofxOceanodeTimelineClipTime::sourceDuration(context.clip)};
+        tool.draw(toolContext);
+        ImGui::PopID();
+    }
+}
+
 void ofxOceanodeTimelineDrumGridEditor::drawExtraTab(ofxOceanodeTimelineLaneEditorContext& context) {
     auto& lane = context.lane;
     const int focused = focusedRow(lane);
@@ -640,6 +664,12 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const float textHeight = ImGui::GetTextLineHeight();
 
+    // The generators keep the rows in step with their settings and the clip's length.
+    for(const auto& tool : ofxOceanodeTimelineDrumTools()) {
+        if(!tool.refresh) continue;
+        ofxOceanodeTimelineDrumToolContext toolContext{lane, focusedRow(lane), ofxOceanodeTimelineClipTime::sourceDuration(context.clip)};
+        tool.refresh(toolContext);
+    }
     for(auto& row : lane.drumRows) DrumGrid::normalizeRow(row);
     const int rowCount = static_cast<int>(lane.drumRows.size());
     const int focused = focusedRow(lane);

@@ -11026,6 +11026,12 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
                     ImGui::EndTabItem();
                 }
             }
+            if(const char* toolTab = laneEditor.toolTabLabel()) {
+                if(ImGui::BeginTabItem(toolTab)) {
+                    laneEditor.drawToolTab(context);
+                    ImGui::EndTabItem();
+                }
+            }
             ImGui::EndTabBar();
         }
         ImGui::EndChild();
@@ -12296,6 +12302,12 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
         if(const char* extraTab = laneEditor.extraTabLabel()) {
             if(ImGui::BeginTabItem(extraTab)) {
                 laneEditor.drawExtraTab(context);
+                ImGui::EndTabItem();
+            }
+        }
+        if(const char* toolTab = laneEditor.toolTabLabel()) {
+            if(ImGui::BeginTabItem(toolTab)) {
+                laneEditor.drawToolTab(context);
                 ImGui::EndTabItem();
             }
         }

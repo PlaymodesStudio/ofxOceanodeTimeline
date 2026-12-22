@@ -3651,9 +3651,31 @@ bool laneToolOn(const ofxOceanodeTimelineLane& lane) {
 
 int ofxOceanodeTimelineManager::refreshPianoTools(ofxOceanodeTimelineSequence& sequence) {
     const auto& tools = ofxOceanodeTimelinePianoTools();
-    if(tools.empty()) return 0;
+    const auto& drumTools = ofxOceanodeTimelineDrumTools();
+    if(tools.empty() && drumTools.empty()) return 0;
     int changed = 0;
     const bool open = timelineEditOpen(sequence);
+    // The Drum Grid's generators, the same way: a lane one is on, asked first, written on a copy.
+    if(!drumTools.empty())
+        for(auto& track : sequence.tracks)
+            for(auto& clip : track.clips)
+                for(auto& lane : clip.lanes) {
+                    if(lane.type != ofxOceanodeTimelineLaneType::DrumGrid || !laneToolOn(lane)) continue;
+                    for(const auto& tool : drumTools) {
+                        if(!tool.refresh) continue;
+                        if(tool.stale) {
+                            ofxOceanodeTimelineDrumToolContext probe{lane, -1, ofxOceanodeTimelineClipTime::sourceDuration(clip)};
+                            if(!tool.stale(probe)) continue;
+                        }
+                        auto trial = lane;
+                        ofxOceanodeTimelineDrumToolContext context{trial, -1, ofxOceanodeTimelineClipTime::sourceDuration(clip)};
+                        tool.refresh(context);
+                        if(trial.pianoToolState == lane.pianoToolState) continue;
+                        beginTimelineEdit(sequence);   // (closed and recorded by the editor)
+                        lane = std::move(trial);
+                        ++changed;
+                    }
+                }
     // (The tools read the harmony as it sounds.)
     ofxOceanodeTimelineHarmony scratch;
     const auto& heard = ofxOceanodeTimelineHarmonyTheory::sounding(sequence.harmony, scratch);

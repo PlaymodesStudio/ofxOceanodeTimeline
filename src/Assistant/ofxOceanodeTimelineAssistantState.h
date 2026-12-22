@@ -483,6 +483,14 @@ inline void describeDrumLane(std::ostringstream& out, const Clip& clip, const La
     out << " (X accent, x hit, o ghost, r ratchet, ? chance; a space every beat)\n";
     for(const auto& row : lane.drumRows) {
         out << indent << "  " << row.name << " [pad " << row.slot + 1 << ", pattern " << num(row.length) << " beats";
+        // A generator writing the row (a Drum Grid tool: MetroBox), with its settings.
+        if(lane.pianoToolState.is_object())
+            for(const auto& [tool, state] : lane.pianoToolState.items()) {
+                if(!state.is_object() || !state.contains("rows") || !state["rows"].is_object()) continue;
+                const auto generated = state["rows"].find(std::to_string(row.slot));
+                if(generated == state["rows"].end() || !generated->is_object() || !generated->value("on", false)) continue;
+                out << ", written by its " << tool << " generator (first repeat shown; change it with set_generator, not set_drum_row)";
+            }
         if(row.mute) out << ", MUTED";
         if(row.solo) out << ", SOLO";
         out << "] ";

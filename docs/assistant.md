@@ -196,14 +196,24 @@ button.
   Cmd+Z in the canvas).
 - **set_lane_follow** sets how a Piano Roll lane follows the Harmony track
   (off, chord, scale, bass), in the request's undo step.
-- **set_generator** makes a Piano Roll clip's notes a live generated pattern,
-  or freezes it. "euclid" is the roll's Euclid tab (ofxOceanodeSuperCollider's
-  `ui/scPianoRollEuclidean.h`, on EuclideanBox's own engine): one Box track as
-  notes, written again when a setting, the clip's length or the harmony under
-  it changes. It is how a canvas EuclideanBox comes onto the timeline with the
-  same rules, and how the model writes a euclidean part. The timeline only
-  knows the generator by name: it writes the settings into the lane and the
-  tool writes the notes (one undo step). Without the audio addon it is refused.
+- **set_generator** makes a clip's notes or drum rows a live generated
+  pattern, or freezes it. The generators are lane tools that
+  ofxOceanodeSuperCollider registers; the timeline knows them by name only,
+  writes the settings into the lane and lets the tool write the notes (one
+  undo step). Without the audio addon it is refused.
+  - "euclid", a Piano Roll clip (the roll's Euclid tab,
+    `ui/scPianoRollEuclidean.h`, on EuclideanBox's own engine): one Box track
+    as notes, written again when a setting, the clip's length or the harmony
+    under it changes.
+  - "metro", a Drum Grid clip (the grid's Metro tab, `ui/scDrumGridMetro.h`,
+    on the MetroBox engine): one row as a MetroBox lane. Row n is lane n of
+    one engine, so a row can follow, avoid, answer, choke or duck under
+    another. The clip is the transport: each repeat goes on where the last
+    ended, so phrases, fills and Change move on as in the Box; the grid shows
+    the first repeat.
+  They are how a canvas EuclideanBox or MetroBox comes onto the timeline with
+  the same rules (`get_node` prints a MetroBox's lanes in the names "metro"
+  takes), and how the model writes such parts when composing.
 - **tidy_canvas** runs the app's Auto Layout on the root canvas (not part
   of the request's undo).
 
@@ -215,13 +225,15 @@ new preset before the first change.
 
 The user's direction (2026-12-22): canvas generators become lane tools with
 the same behaviour (not the same draws), live, seedable with seed 0 for new
-draws. Euclidean is the first; MetroBox and a random walk (Jazz Walk) are
-next. Two differences from the Boxes are by design: a pattern starts with its
-clip and restarts with each repeat, and with seed 0 the draws that change
-the number of notes (Hits, Steps) are made when the notes are written, not
-in every repeat.
+draws. Euclidean (piano roll) and MetroBox (Drum Grid) are done; a random
+walk (Jazz Walk) is next. A pattern starts with its clip (the Boxes count
+from the transport's start). A repeat may play another number of notes than
+the roll shows (the timeline lays out each repeat's voices from what that
+repeat plays), and a Drum Grid generator gives each repeat its own rows.
+In a lane that shares its instrument's voices with another lane of the same
+clip, a repeat with another number of notes plays the written ones.
 
-Not built yet: MetroBox and walk generators; capturing what a seeded or
+Not built yet: the walk generator; capturing what a seeded or
 random generator plays into a clip; moving what an older mixer did besides summing (its effects, sends
 and master chain: the model moves the inputs one by one and reports the
 rest); wrapping a converted track into its own

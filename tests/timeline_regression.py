@@ -208,6 +208,57 @@ int main() {
                &copies.getLane(t, lfo, lfoCopy)->lfoControls.front());
         assert(copies.duplicateLane("missing", "missing", "missing").empty());
     }
+    // A piano roll tool may play another number of notes in a repeat than
+    // the lane has written (a generator drawing its hits again): they play
+    // whole, with voices of their own.
+    {
+        ofxOceanodeContainer rollOwner;
+        rollOwner.transport->setDriverMode(TransportDriverMode::External);
+        ofParameter<std::vector<float>> pitches("Roll Pitch", {60, 60, 60, 60}, {0}, {127});
+        ofParameter<std::vector<float>> gates("Roll Gate", {0, 0, 0, 0}, {0}, {1});
+        ofParameter<std::vector<float>> velocities("Roll Velocity", {0, 0, 0, 0}, {0}, {1});
+        ofxOceanodeParameter<std::vector<float>> pitch, gate, velocity;
+        pitch.bindParameter(pitches); gate.bindParameter(gates); velocity.bindParameter(velocities);
+        for(auto* parameter : {&pitch, &gate, &velocity})
+            rollOwner.targets[parameter->getEscapedName()] = parameter;
+        TestTimeline roll(&rollOwner);
+        roll.setSchedulingLookaheadAdaptive(false);
+        const auto t = roll.createTrack("Roll");
+        const auto pb = roll.addBinding(t, pitch), gb = roll.addBinding(t, gate), vb = roll.addBinding(t, velocity);
+        const auto group = roll.createNoteGroup(t, "Instrument", pb, gb, vb);
+        roll.setNoteGroupVoices(t, group, 4);
+        std::string laneId;
+        const auto c = roll.createNoteGroupClip(t, group, "Loop", 0, 4, &laneId);
+        roll.setClipTiming(t, c, 0, 12);   // three repeats of its four beats
+        roll.getLane(t, c, laneId)->pianoNotes = {{0, 1, 60, 0.8f, 1}};
+        ofxOceanodeTimelinePianoTool tool;
+        tool.name = "CountTest";
+        tool.rerolls = [](const ofxOceanodeTimelineLane& lane) { return lane.pianoToolState.is_object() && lane.pianoToolState.contains("CountTest"); };
+        tool.repeatNotes = [](const ofxOceanodeTimelineLane& lane, uint64_t, std::vector<ofxOceanodeTimelinePianoNote>& out) {
+            if(!lane.pianoToolState.is_object() || !lane.pianoToolState.contains("CountTest")) return false;
+            out = {{0, 1, 60, 0.8f, 1}, {0, 1, 64, 0.8f, 1}, {0, 1, 67, 0.8f, 1}};
+            return true;
+        };
+        ofxOceanodeTimelineRegisterPianoTool(tool);
+        auto evaluate = [&](double beat) {
+            rollOwner.transport->seekToBeat(beat);
+            rollOwner.transport->play(); roll.update();
+        };
+        auto open = [&]() { std::vector<int> played; for(size_t i = 0; i < gates.get().size(); ++i) if(gates.get()[i] > 0) played.push_back((int)pitches.get()[i]); std::sort(played.begin(), played.end()); return played; };
+        evaluate(0.5); assert(open() == std::vector<int>{60});
+        roll.getLane(t, c, laneId)->pianoToolState = {{"CountTest", {{"on", true}}}};
+        { const auto saved = roll.toJson(); roll.fromJson(saved); }
+        evaluate(0.5); assert((open() == std::vector<int>{60, 64, 67}));
+        evaluate(4.5); assert((open() == std::vector<int>{60, 64, 67}));    // the second repeat
+        evaluate(9.5); assert(open().empty());                                // past the notes' end
+        std::vector<ofxOceanodeTimelinePianoNote> played;
+        assert(roll.pianoRepeatNotes(t, c, laneId, 1, played) && played.size() == 3);
+        roll.getLane(t, c, laneId)->pianoToolState = ofJson();
+        { const auto saved = roll.toJson(); roll.fromJson(saved); }
+        evaluate(0.5); assert(open() == std::vector<int>{60});
+        auto& tools = ofxOceanodeTimelinePianoTools();
+        tools.erase(std::remove_if(tools.begin(), tools.end(), [](const auto& entry) { return entry.name == "CountTest"; }), tools.end());
+    }
     // Independent bass/melody piano lanes share one set of note bindings
     // and one voice pool. Neither lane replaces the other's held notes.
     {
@@ -536,7 +587,7 @@ int main() {
     restored.requestNoteGroupSetup(&parameter);
     restored.clear(); assert(!parameter.isTimelined() && !levelParameter.isTimelined());
     assert(restored.consumePendingNoteGroupSetup() == nullptr);
-    std::cout << "Timeline regression passed: lane duplication, shared piano voices, automation, dropdown lanes, additive bindings, transport loops, state capture, LFO, wave envelope, JSON persistence, groups, markers, signature, cleanup.\n";
+    std::cout << "Timeline regression passed: lane duplication, shared piano voices, a tool's own number of notes per repeat, automation, dropdown lanes, additive bindings, transport loops, state capture, LFO, wave envelope, JSON persistence, groups, markers, signature, cleanup.\n";
 }
 '''
 

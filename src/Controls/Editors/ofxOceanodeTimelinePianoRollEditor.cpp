@@ -1259,10 +1259,13 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     if(playhead >= clip->startBeat && playhead < clip->startBeat + clip->durationBeats && shownPlaying()) {
         const int64_t repeat = cycleIndex(*clip, playhead);
         if(timeline.pianoRepeatNotes(sequence, track.id, clip->id, lane->id, repeat, playedNotes)) {
-            for(size_t n = 0; n < playedNotes.size() && n < lane->pianoNotes.size(); ++n) {
+            // (Another number of notes, a generator's own draw: all of them are this repeat's.)
+            const bool sameNotes = playedNotes.size() == lane->pianoNotes.size();
+            static const ofxOceanodeTimelinePianoNote plain;
+            for(size_t n = 0; n < playedNotes.size(); ++n) {
                 const auto& played = playedNotes[n];
-                const auto& written = lane->pianoNotes[n];
-                if(played.pitch == written.pitch && played.startBeat == written.startBeat &&
+                const auto& written = sameNotes ? lane->pianoNotes[n] : plain;
+                if(sameNotes && played.pitch == written.pitch && played.startBeat == written.startBeat &&
                    played.durationBeats == written.durationBeats) continue;
                 const int playedPitch = sounding(played.pitch);
                 if(playedPitch < lowPitch || playedPitch > highPitch) continue;

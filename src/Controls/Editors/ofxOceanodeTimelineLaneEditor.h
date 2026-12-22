@@ -147,6 +147,10 @@ public:
     // An optional extra properties tab of the lane type (nullptr: none).
     virtual const char* extraTabLabel() const { return nullptr; }
     virtual void drawExtraTab(ofxOceanodeTimelineLaneEditorContext& context) {}
+    // A tab for generators other addons registered for the lane type, when
+    // the type has its extra tab taken (the Drum Grid's Row tab).
+    virtual const char* toolTabLabel() const { return nullptr; }
+    virtual void drawToolTab(ofxOceanodeTimelineLaneEditorContext& context) {}
     // Windows of its own a lane type keeps open (the piano roll's note tools),
     // drawn every frame the lane is in the editor, whatever of it shows.
     virtual void drawToolWindows(ofxOceanodeTimelineLaneEditorContext& context) {}
