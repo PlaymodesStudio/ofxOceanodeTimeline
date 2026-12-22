@@ -256,16 +256,7 @@ private:
         }
         loadError.clear();
         config.system = buildSystem();
-        config.tools = ofxOceanodeTimelineAssistant::toolDefinitions();
-        for(const auto& tool : ofxOceanodeTimelineAssistant::editToolDefinitions()) config.tools.push_back(tool);
-        if(ofxOceanodeTimelineAssistantProviders::provider() != nullptr)
-        {
-            for(const auto& tool : ofxOceanodeTimelineAssistant::soundToolDefinitions()) config.tools.push_back(tool);
-            for(const auto& tool : ofxOceanodeTimelineAssistant::graphToolDefinitions()) config.tools.push_back(tool);
-        }
-        for(const auto& tool : ofxOceanodeTimelineAssistant::hearToolDefinitions(ofxOceanodeTimelineAssistantProviders::provider() != nullptr))
-            config.tools.push_back(tool);
-        for(const auto& tool : ofxOceanodeTimelineAssistant::convertToolDefinitions()) config.tools.push_back(tool);
+        config.tools = ofxOceanodeTimelineAssistant::allToolDefinitions(ofxOceanodeTimelineAssistantProviders::provider() != nullptr);
         hear.folder = ofToDataPath("assistant/renders", true);
         config.maxRounds = 32;
         agent.reset(config);

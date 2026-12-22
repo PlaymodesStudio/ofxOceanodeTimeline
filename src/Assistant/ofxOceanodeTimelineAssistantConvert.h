@@ -28,6 +28,7 @@
 #include "ofxOceanodeTimelineAssistantGraph.h"
 #include "ofxOceanodeTimelineAssistantSurvey.h"
 #include "ofxOceanodeTimelineAssistantSound.h"
+#include "ofxOceanodeTimelineAssistantHear.h"
 #include "ofxOceanodeConnection.h"
 #include "ofxOceanodeCanvas.h"
 #include "ofxOceanodeShared.h"
@@ -108,6 +109,27 @@ inline nlohmann::json convertToolDefinitions() {
     tools.push_back(tool("tidy_canvas",
         "Lay the root canvas out with the app's Auto Layout, after nodes were added or moved (never place nodes by hand). Undoing the request does not move nodes back.",
         {{"reason", described(text, "One line, shown to the user")}}));
+    return tools;
+}
+
+// Every tool of a conversation, as the request lists them. audio: with the
+// audio addon's (sound, graph, render). The API limits strict tools (a strict
+// tool's input is guaranteed to fit its schema): 20 at most, and their
+// schemas together must compile to a grammar it accepts (20 of these did
+// not). So only the edit tools are strict (their notation is the most
+// exacting); the others are read as leniently as every tool reads its input
+// anyway (a missing or misspelt field is answered with what was expected).
+inline nlohmann::json allToolDefinitions(bool audio) {
+    nlohmann::json tools = toolDefinitions();
+    for(const auto& tool : editToolDefinitions()) tools.push_back(tool);
+    if(audio) {
+        for(const auto& tool : soundToolDefinitions()) tools.push_back(tool);
+        for(const auto& tool : graphToolDefinitions()) tools.push_back(tool);
+    }
+    for(const auto& tool : hearToolDefinitions(audio)) tools.push_back(tool);
+    for(const auto& tool : convertToolDefinitions()) tools.push_back(tool);
+    for(auto& tool : tools)
+        if(!isEditTool(tool.value("name", std::string()))) tool.erase("strict");
     return tools;
 }
 

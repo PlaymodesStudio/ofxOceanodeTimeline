@@ -32,6 +32,7 @@ CASES = r'''
 #include "ofxOceanodeTimeline.h"
 #include "Assistant/ofxOceanodeTimelineAssistantConvert.h"
 #include <fstream>
+#include <set>
 
 static int failures = 0;
 static void check(bool condition, const std::string& message) {
@@ -128,6 +129,22 @@ int main(int, char**) {
         check(tool.value("strict", false) && tool["input_schema"]["required"].size() == tool["input_schema"]["properties"].size() &&
               assistant::isConvertTool(tool["name"].get<std::string>()), "Strict tool: " + tool.value("name", std::string()));
     check(assistant::convertToolDefinitions().size() == 6, "Six conversion tools");
+    // Every tool of a conversation: the API limits strict tools (only the edit tools are), and every name once.
+    for(bool audio : {true, false}) {
+        const auto all = assistant::allToolDefinitions(audio);
+        size_t strict = 0;
+        std::set<std::string> names;
+        bool editsStrict = true;
+        for(const auto& tool : all) {
+            const auto name = tool.value("name", std::string());
+            names.insert(name);
+            if(tool.value("strict", false)) ++strict;
+            else if(assistant::isEditTool(name)) editsStrict = false;
+            check(tool.contains("input_schema") && tool["input_schema"].value("additionalProperties", true) == false, "A closed schema: " + name);
+        }
+        check(strict == 12 && names.size() == all.size() && editsStrict,
+              std::string(audio ? "With" : "Without") + " the audio addon: " + std::to_string(all.size()) + " tools, " + std::to_string(strict) + " strict (the twelve edit tools: the API's limit)");
+    }
 
     // ---- The live patch surveyed.
     auto text = run("survey_patch", {{"detail", "sources"}});
