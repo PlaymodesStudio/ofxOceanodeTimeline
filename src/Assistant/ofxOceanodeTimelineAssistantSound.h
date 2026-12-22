@@ -80,7 +80,8 @@ inline nlohmann::json soundToolDefinitions() {
          {"settings", described(text, "Settings separated by ';', each \"name=value\": \"level=-3 dB; duck_by=Kick; duck_strength=0.6; send Space=-12\"")}}));
     tools.push_back(tool("load_sample",
         "Load a sound file onto a pad of a kit (SampleBox). Find files with list_library(\"samples\", ...) and give one as it is listed. "
-        "The pad's row keeps its hits; the sample loads in a moment.",
+        "The pad's row keeps its hits; the sample loads in a moment. A pad number past the kit's last adds the pads up to it (a SampleBox has "
+        "up to 16): then give the new pad a row with set_drum_row.",
         {{"node", node}, {"pad", described(Json{{"type", "integer"}}, "The pad number, 1..")},
          {"file", described(text, "A file as list_library lists it (\"SAMPLES/PERCUSSION/SPLICE/.../snare.wav\"), or an absolute path")}}));
     return tools;
@@ -429,7 +430,9 @@ inline std::string runSoundTool(const std::string& name, const nlohmann::json& i
         const int pad = static_cast<int>(numberOf("pad"));
         const int pads = assistant->kitPads(*node);
         if(pads == 0) return fail("\"" + ref.label + "\" is not a kit: samples go onto a SampleBox's pads.");
-        if(pad < 1 || pad > pads) return fail("\"" + ref.label + "\" has pads 1.." + std::to_string(pads) + ".");
+        const int limit = std::max(pads, assistant->kitPadLimit(*node));
+        if(pad < 1 || pad > limit) return fail("\"" + ref.label + "\" has pads 1.." + std::to_string(pads) + (limit > pads ? " and can have up to " + std::to_string(limit) + "." : "."));
+        const int added = std::max(0, pad - pads);
         // The file: an absolute path, or one as list_library lists it.
         std::string path = str("file");
         std::error_code fsError;
@@ -462,7 +465,9 @@ inline std::string runSoundTool(const std::string& name, const nlohmann::json& i
         ++edits.changes;
         auto file = [](const std::string& p) { const auto s = p.find_last_of('/'); return s == std::string::npos ? p : p.substr(s + 1); };
         return "Pad " + std::to_string(pad) + " of \"" + ref.label + "\" now plays " + file(path) + (previous.empty() ? std::string() : " (it played " + file(previous) + ")") +
-               ". It loads in a moment; the pad's settings (level, envelope, pitch) are unchanged.";
+               ". It loads in a moment; the pad's settings (level, envelope, pitch) are unchanged." +
+               (added > 0 ? " The kit had " + std::to_string(pads) + " pad" + (pads == 1 ? "" : "s") + ": " + std::to_string(added) + " added (undoing the request leaves the new pad" +
+                            (added == 1 ? "" : "s") + " there, with this sample). Give pad " + std::to_string(pad) + " a row with set_drum_row to play it." : "");
     }
     return fail("Unknown tool " + name + ".");
 }

@@ -56,6 +56,8 @@ public:
     // A kit's pad count (0: not a kit), and a sample file onto one of its pads
     // (`previous`: what it played). False with `error`.
     virtual int kitPads(ofxOceanodeNodeModel& /*node*/) { return 0; }
+    // How many pads the kit can have (loadSample onto a pad past its last adds the pads up to it).
+    virtual int kitPadLimit(ofxOceanodeNodeModel& node) { return kitPads(node); }
     virtual bool loadSample(ofxOceanodeNodeModel& /*node*/, int /*pad*/, const std::string& /*path*/, std::string& /*previous*/,
                             std::string& error) {
         error = "No audio addon loads samples.";
