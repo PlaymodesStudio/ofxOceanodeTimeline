@@ -350,19 +350,33 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
             }
         struct Candidate { ofxOceanodeNodeModel* node; std::string path; bool reaches; };
         std::vector<Candidate> candidates;
+        // (Sounds on a strip that take no notes: they play themselves. Not for a track with clips.)
+        std::vector<std::pair<std::string, ofxOceanodeNodeModel*>> selfPlayed;
         context.forEachNode([&](const std::string& path, ofxOceanodeNodeModel& model) {
             if(played.count(&model)) return;
             const bool reaches = manager->canAdoptChannel(model);
+            ofxOceanodeTimelineInstrument takesNotes;
+            if(!model.getTimelineInstrument(takesNotes)) {
+                if(reaches) selfPlayed.push_back({path, &model});
+                return;
+            }
             if(reaches || manager->canRouteChannel(model)) candidates.push_back({&model, path, reaches});
         });
         const auto wanted = str("node");
         if(wanted.empty()) {
-            if(candidates.empty()) return "Every instrument in the patch is already a track (or none can be adopted: an instrument needs a gate or pitch input and an audio output).";
+            std::string selfText;
+            size_t shown = 0;
+            for(const auto& [path, model] : selfPlayed) {
+                if(shown++ >= 12) { selfText += "  ... and " + std::to_string(selfPlayed.size() - 12) + " more\n"; break; }
+                selfText += "  " + (path.empty() ? std::string() : path + "::") + model->getParameterGroup().getName() + " (" + model->nodeName() + ")\n";
+            }
+            if(!selfText.empty()) selfText = "ON A MIXER STRIP BUT TAKING NO NOTES (sounds that play themselves, and effects on the way: add_generator_track for a sound, not adopt_as_track):\n" + selfText;
+            if(candidates.empty()) return "Every instrument in the patch is already a track (or none can be adopted: an instrument needs a gate or pitch input and an audio output).\n" + selfText;
             std::string out = "INSTRUMENTS THAT ARE NOT TRACKS YET (" + std::to_string(candidates.size()) + "):\n";
             for(const auto& c : candidates)
                 out += "  " + (c.path.empty() ? std::string() : c.path + "::") + c.node->getParameterGroup().getName() + " (" + c.node->nodeName() + ")" +
                        (c.reaches ? ": already plays into a mixer strip" : ": reaches no mixer yet, a strip will be made") + "\n";
-            return out;
+            return out + selfText;
         }
         std::string canvas, label = wanted;
         const auto sep = wanted.find("::");
@@ -370,7 +384,15 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
         const Candidate* chosen = nullptr;
         for(const auto& c : candidates)
             if(lowerCopy(c.node->getParameterGroup().getName()) == lowerCopy(label) && (canvas.empty() || lowerCopy(c.path) == lowerCopy(canvas))) chosen = &c;
-        if(chosen == nullptr) return fail("\"" + wanted + "\" is not an instrument waiting to become a track. Call adopt_as_track with an empty node to list them.");
+        if(chosen == nullptr) {
+            // A sound that plays itself (a step sequencer Box, an effect chain's end): the timeline cannot give it notes.
+            for(const auto& [path, model] : selfPlayed)
+                if(lowerCopy(model->getParameterGroup().getName()) == lowerCopy(label) && (canvas.empty() || lowerCopy(path) == lowerCopy(canvas)))
+                    return fail("\"" + wanted + "\" takes no notes from the timeline: it plays itself (its pattern is made in its own window, which you cannot write). "
+                                "A track with clips cannot play it. add_generator_track gives it a track with no notes (mixed, muted and arranged from the timeline, "
+                                "its own sequencer still playing). For a part you write yourself, use an instrument that takes notes (add_instrument: a kit for drums).");
+            return fail("\"" + wanted + "\" is not an instrument waiting to become a track. Call adopt_as_track with an empty node to list them.");
+        }
         // Cables into its gate or pitch: something in the canvas plays it, and a
         // track's notes would fight that (both write the same inputs).
         {
@@ -405,6 +427,9 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
                        ". Its clip is empty: what played it before (a sequencer in the canvas) still does; notes are not read from it yet.";
                 return true;
             }
+            // Why the timeline refused it, when it says.
+            std::string why;
+            if(manager->consumeChannelError(why)) { failed = true; text = "No track was made: " + why; return true; }
             if(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() < kGraphWaitSeconds) return false;
             failed = true;
             text = "No track appeared (the app may show why). Read the state before trying again.";
