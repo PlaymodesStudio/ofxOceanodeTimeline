@@ -7,6 +7,7 @@
 #include "lfoTrack.h"
 #include "timelineTransport.h"
 #include "timelineHarmony.h"
+#include "Controls/ofxOceanodeTimelineWalkTab.h"
 #include "imgui.h"
 #include <algorithm>
 #include <functional>
@@ -525,6 +526,7 @@ void ofxOceanodeTimeline::setup(ofxOceanode& oceanode) {
     if(!container) throw std::logic_error("Call oceanode.setup() before ofxOceanodeTimeline::setup(oceanode)");
     attach(*container);
     if(oceanode.getController<ofxOceanodeTimelineController>()) return;
+    ofxOceanodeTimelineWalk::registerTool();   // the piano roll's Walk tab (the Jazz Walk as a lane generator)
     oceanode.registerModel<lfoTrack>("Generators");
     oceanode.registerModel<timelineTransport>("Timeline");
     oceanode.registerModel<timelineHarmony>("Timeline");

@@ -205,6 +205,12 @@ button.
     `ui/scPianoRollEuclidean.h`, on EuclideanBox's own engine): one Box track
     as notes, written again when a setting, the clip's length or the harmony
     under it changes.
+  - "walk", a Piano Roll clip (the roll's Walk tab,
+    `Timeline/ofxOceanodeTimelineWalk.h`, on the Jazz Walk's own engine,
+    `ofxOceanodeJazzWalk.h` in core, which the Jazz Walk node of ofxSantiNodes
+    runs too): a melody wandering over the Harmony track's scale (or a named
+    one), pulled to chord tones, with phrases, rests, motifs and trills. With
+    seed 0 every repeat walks again. This one needs no audio addon.
   - "metro", a Drum Grid clip (the grid's Metro tab, `ui/scDrumGridMetro.h`,
     on the MetroBox engine): one row as a MetroBox lane. Row n is lane n of
     one engine, so a row can follow, avoid, answer, choke or duck under
@@ -225,15 +231,22 @@ new preset before the first change.
 
 The user's direction (2026-12-22): canvas generators become lane tools with
 the same behaviour (not the same draws), live, seedable with seed 0 for new
-draws. Euclidean (piano roll) and MetroBox (Drum Grid) are done; a random
-walk (Jazz Walk) is next. A pattern starts with its clip (the Boxes count
+draws. Euclidean and Walk (piano roll) and MetroBox (Drum Grid) are done. A pattern starts with its clip (the Boxes count
 from the transport's start). A repeat may play another number of notes than
 the roll shows (the timeline lays out each repeat's voices from what that
 repeat plays), and a Drum Grid generator gives each repeat its own rows.
 In a lane that shares its instrument's voices with another lane of the same
 clip, a repeat with another number of notes plays the written ones.
 
-Not built yet: the walk generator; capturing what a seeded or
+`wrap_track` (a graph tool) gives an adopted track the shape of one made
+here: its instrument and effects go into a macro named after the track (the
+timeline's own wrapping, which also happens when a macro control is added),
+and a pitched instrument gets a Timeline Piano Roll node beside the macro,
+cabled through Pitch, Gate and Velocity pins (the audio addon's
+`feedNotesThroughNode`, the code new tracks are made with); the track's note
+targets move to that node. One undo step.
+
+Not built yet: capturing what a seeded or
 random generator plays into a clip; moving what an older mixer did besides summing (its effects, sends
 and master chain: the model moves the inputs one by one and reports the
 rest); wrapping a converted track into its own

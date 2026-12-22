@@ -31,7 +31,7 @@ using Poll = std::function<bool(std::string& text, bool& isError)>;
 using Defer = std::function<void(Poll)>;
 
 inline bool isGraphTool(const std::string& name) {
-    return name == "add_instrument" || name == "add_effect" || name == "remove_effect" || name == "add_return" || name == "adopt_as_track" ||
+    return name == "add_instrument" || name == "add_effect" || name == "remove_effect" || name == "add_return" || name == "adopt_as_track" || name == "wrap_track" ||
            name == "set_mute_track" || name == "set_fx_track";
 }
 
@@ -69,6 +69,12 @@ inline nlohmann::json graphToolDefinitions() {
         "and, when its sound reaches no mixer strip yet, a strip of its own. With an empty node: lists the instruments in the patch "
         "that are not tracks yet. Part of converting a hand-patched project to the track conventions.",
         {{"node", described(text, "A node as get_node names it, or \"\" to list the candidates")}}));
+    tools.push_back(tool("wrap_track",
+        "Give an adopted track the shape of a track made here: its instrument and effects go into a macro of their own (named after the track), "
+        "and a pitched instrument gets a Timeline Piano Roll node beside the macro that feeds it through Pitch, Gate and Velocity pins (a kit "
+        "keeps playing from its Drum Grid as it is). The track plays as before. The last step of converting a hand-patched sound; needs the "
+        "sound on a Mixer Pro strip in the same canvas.",
+        {{"track", described(text, "Track name, id or 1-based position")}}));
     tools.push_back(tool("set_mute_track",
         "Make or update a Mute track: gaps of silence on its target tracks, on the grid (returns keep ringing through them). "
         "A track of this name is updated; otherwise it is made. The gaps given replace the ones it had.",
@@ -271,6 +277,64 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
             if(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() < kGraphWaitSeconds) return false;
             failed = true;
             text = std::string("The chain did not change (the app may show why). Read get_node(\"") + laterTrack->name + "\") before trying again.";
+            return true;
+        });
+        return "";
+    }
+
+    if(name == "wrap_track") {
+        const auto* found = findTrack(*sequence, str("track"));
+        if(found == nullptr) return fail("No track \"" + str("track") + "\".");
+        const std::string trackId = found->id, trackName = found->name;
+        if(!found->isChannelTrack() || manager->channelNode(*found) == nullptr)
+            return fail("\"" + trackName + "\" plays no graph of its own (a track with an instrument on a mixer strip does).");
+        if(audio == nullptr) return fail("No audio engine in this build.");
+        // Whether the timeline plays the instrument directly (its notes' target sits in the track's macro, or there is no macro yet).
+        auto* root = context.root;
+        auto direct = [manager, root](const ofxOceanodeTimelineSequence& seq, const ofxOceanodeTimelineTrack& track, bool& wrapped) {
+            auto* macro = manager->trackMacro(track);
+            wrapped = macro != nullptr;
+            if(track.noteGroups.empty() || root == nullptr) return false;
+            // (The node the notes go to: the instrument itself, or a notes node beside its macro.)
+            ofxOceanodeNodeModel* played = nullptr;
+            for(const auto& binding : track.bindings)
+                if(binding.id == track.noteGroups.front().gateBindingId && !binding.parameterPath.empty())
+                    if(auto* gate = root->findTimelineParameter(binding.parameterPath)) played = gate->getNodeModel();
+            if(played == nullptr) return false;
+            return macro == nullptr ? played == manager->channelNode(track) : played->getHostContainer() == macro->getContainer().get();
+        };
+        bool wrappedBefore = false;
+        const bool directBefore = direct(*sequence, *found, wrappedBefore);
+        if(wrappedBefore && !directBefore) return "\"" + trackName + "\" already has that shape: " + chainText(context, *found) + ". Nothing changed.";
+        manager->requestWrapTrack(ref, trackId);
+        const auto began = std::chrono::steady_clock::now();
+        const LiveContext later = context;
+        auto frames = std::make_shared<int>(0);
+        defer([=, &edits](std::string& text, bool& failed) {
+            auto* seq = manager->findTimeline(ref);
+            const auto* track = seq == nullptr ? nullptr : seq->findTrack(trackId);
+            if(track == nullptr) { failed = true; text = "The track is gone."; return true; }
+            std::string error;
+            if(manager->consumeChannelError(error)) { failed = true; text = error; return true; }
+            if(++*frames < 3) return false;   // (the request is served in the timeline's next update)
+            bool wrapped = false;
+            const bool stillDirect = direct(*seq, *track, wrapped);
+            if(wrapped) {
+                edits.baseline(*manager, *seq);
+                edits.stepRecorded = false;   // (recorded by the timeline itself, with its patch part)
+                ++edits.steps;
+                edits.stepSequence = seq;
+                ++contentSerial();
+                ++edits.changes;
+                text = "\"" + track->name + "\" is in a macro of its own now" +
+                       (track->noteGroups.empty() ? "" : stillDirect ? " (the timeline still plays its instrument directly: a kit, or an instrument that takes no notes node)"
+                                                                     : ", fed by a Timeline Piano Roll node through Pitch, Gate and Velocity pins") +
+                       ": " + chainText(later, *track) + ". It plays as before.";
+                return true;
+            }
+            if(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() < kGraphWaitSeconds) return false;
+            failed = true;
+            text = "Its macro did not appear (the app may show why). Read the state before trying again.";
             return true;
         });
         return "";

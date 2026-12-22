@@ -2266,6 +2266,14 @@ void ofxOceanodeTimelineManager::requestSaveTrackMacro(const TimelineRef& ref, c
     pendingMacroControlEdits.push_back(std::move(edit));
 }
 
+void ofxOceanodeTimelineManager::requestWrapTrack(const TimelineRef& ref, const std::string& trackId) {
+    MacroControlEdit edit;
+    edit.kind = MacroControlEdit::Kind::Wrap;
+    edit.ref = normalizedRef(ref);
+    edit.trackId = trackId;
+    pendingMacroControlEdits.push_back(std::move(edit));
+}
+
 void ofxOceanodeTimelineManager::retargetEditedPaths(const std::map<std::string, std::string>& oldToNew) {
     if(oldToNew.empty()) return;
     for(auto& [ref, sequence] : allTimelineSequences()) {
@@ -2350,7 +2358,7 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
     for(auto& edit : edits) {
         using Kind = MacroControlEdit::Kind;
         const uint64_t canvasBefore = canvasSerial();
-        if(edit.kind == Kind::Add || edit.kind == Kind::Save) {
+        if(edit.kind == Kind::Add || edit.kind == Kind::Save || edit.kind == Kind::Wrap) {
             auto* sequence = timelineFor(edit.ref);
             const auto* track = sequence == nullptr ? nullptr : getTrack(*sequence, edit.trackId);
             if(track == nullptr || !track->isChannelTrack() || channelNode(*track) == nullptr) {
@@ -2383,6 +2391,37 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
             }
             auto graph = macro->getContainer();
             if(graph == nullptr) { fail("\"" + trackName + "\" has no macro canvas."); continue; }
+
+            if(edit.kind == Kind::Wrap) {
+                // An instrument the timeline plays directly, now inside the
+                // macro: its notes through a node beside it, and the track's
+                // note targets with them.
+                auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+                ofxOceanodeNodeModel* played = nullptr;
+                if(!track->noteGroups.empty())
+                    for(const auto& binding : track->bindings)
+                        if(binding.id == track->noteGroups.front().gateBindingId && !binding.parameterPath.empty())
+                            if(auto* gate = container->findTimelineParameter(binding.parameterPath)) played = gate->getNodeModel();
+                ofxOceanodeTimelineInstrument before, after;
+                if(provider != nullptr && played != nullptr && played->getHostContainer() == graph.get() && played->getTimelineInstrument(before)) {
+                    auto pathOf = [&](ofxOceanodeAbstractParameter* parameter) {
+                        return parameter == nullptr ? std::string() : container->getTimelineParameterPath(*parameter);
+                    };
+                    const std::string oldPaths[] = {pathOf(before.pitch), pathOf(before.gate), pathOf(before.velocity)};
+                    std::string error;
+                    auto* notes = provider->feedNotesThroughNode(*played, error);
+                    if(notes != nullptr && notes->getTimelineInstrument(after)) {
+                        const std::string newPaths[] = {pathOf(after.pitch), pathOf(after.gate), pathOf(after.velocity)};
+                        std::map<std::string, std::string> moved;
+                        for(int role = 0; role < 3; ++role)
+                            if(!oldPaths[role].empty() && !newPaths[role].empty()) moved[oldPaths[role]] = newPaths[role];
+                        retargetEditedPaths(moved);
+                    } else if(!error.empty()) fail("\"" + trackName + "\": " + error);
+                }
+                forgetChannelMemo();
+                linkChannelAction(*sequence, canvasBefore);
+                continue;
+            }
 
             if(edit.kind == Kind::Save) {
                 if(edit.text.empty()) { fail("Enter a name to save the track as."); continue; }

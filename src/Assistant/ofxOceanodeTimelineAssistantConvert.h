@@ -76,12 +76,13 @@ inline nlohmann::json convertToolDefinitions() {
         "Make a clip's notes or drum rows a live generated pattern, or freeze it. \"euclid\" (a Piano Roll clip; the roll's Euclid tab): one "
         "EuclideanBox track as notes, written again whenever a setting, the clip's length or the harmony under it changes. \"metro\" (a "
         "Drum Grid clip; the grid's Metro tab): one row as a MetroBox lane, a rhythm that goes on changing from repeat to repeat (the grid "
-        "shows the first). They are how a canvas EuclideanBox or MetroBox comes onto the timeline with the same rules (read its values with "
-        "get_node), and how to write such a part when composing. Settings not given keep what they had (or their defaults). \"off\": "
+        "shows the first). \"walk\" (a Piano Roll clip; the roll's Walk tab): a Jazz Walk, a melody that wanders over the scale, pulled to "
+        "chord tones, with phrases, rests, motifs and trills. They are how a canvas EuclideanBox, MetroBox or Jazz Walk comes onto the timeline "
+        "with the same rules (read its values with get_node), and how to write such a part when composing. Settings not given keep what they had (or their defaults). \"off\": "
         "what is there stays as ordinary notes or hits.",
         {{"track", described(text, "Track name, id or 1-based position")},
          {"clip", described(text, "Clip name or 1-based position; \"\" for every clip of the track")},
-         {"kind", Json{{"type", "string"}, {"enum", {"euclid", "metro", "off"}}}},
+         {"kind", Json{{"type", "string"}, {"enum", {"euclid", "walk", "metro", "off"}}}},
          {"row", described(text, "metro: the Drum Grid row (its name or 1-based number; one of the first eight). off: a row, or \"\" for everything. euclid: \"\"")},
          {"settings", described(text,
             "name=value pairs separated by ';' (\"\" for none).\n"
@@ -92,6 +93,11 @@ inline nlohmann::json convertToolDefinitions() {
             "randomize every period: every, unit (cycles, bars, beats, steps), rndChance, rndHits with hitsMin/hitsMax, rndSteps with stepsMin/stepsMax, "
             "rndRotate, rndAccents with accMin/accMax, rndAccRotate, rndLong with longMin/longMax, rndLongRotate, restart; seed (above 0: every repeat "
             "plays the same; 0: new draws in every repeat).\n"
+            "walk: the Jazz Walk node's settings. scale (harmony | a scale name) with root (0..11, C = 0) for a named scale; chordStrength; minPitch, "
+            "maxPitch (MIDI), transpose, chance (to move), maxStep (scale steps); durations (the note lengths in beats it draws from, e.g. "
+            "0.25, 0.5, 0.5, 1, 2), durBias (-1 short .. 1 long), runProb, activity (0..1: how much it plays between phrase rests), silenceChance; "
+            "minVel, maxVel, expression; repeatChance, motifMutation; trills (on/off), trillChance, trillInterval (0..4), trillSpeed (0 1/8, 1 1/16, "
+            "2 1/32); seed (above 0: the same walk every repeat; 0: it walks again each repeat).\n"
             "metro: a MetroBox lane's own names, as the Box saves them. Times are ticks, 48 to a beat (12 = a 16th, 24 = an 8th, 6 = a 32nd). "
             "division (one hit every so many ticks), shift (offset), density (chance 0..1), durTicks (gate length), accent, change (0 fixed .. 1 always "
             "new), smart; pattern (0 steps, 1 euclidean, 2 free), cycleBeats, eucSteps, eucHits, eucRotation, complexity, triplets; swing, swingUnit "
@@ -387,11 +393,11 @@ inline std::string runConvertTool(const std::string& name, const nlohmann::json&
         if(!(error = run.checkTrack(*track)).empty()) return fail(error);
         if(!(error = run.checkUntouched(track->id, "track \"" + track->name + "\"")).empty()) return fail(error);
         const auto kind = str("kind");
-        if(kind != "euclid" && kind != "metro" && kind != "off") return fail("kind is euclid, metro or off.");
+        if(kind != "euclid" && kind != "walk" && kind != "metro" && kind != "off") return fail("kind is euclid, walk, metro or off.");
         // (The generators are lane tools another addon registers: by name here.)
         const bool drums = kind == "metro" || (kind == "off" && std::any_of(track->clips.begin(), track->clips.end(), [](const auto& clip) {
             return std::any_of(clip.lanes.begin(), clip.lanes.end(), [](const auto& lane) { return lane.type == LaneType::DrumGrid; }); }));
-        const std::string key = drums ? "MetroBox" : "Euclidean";
+        const std::string key = drums ? "MetroBox" : kind == "walk" ? "Walk" : "Euclidean";
         const LaneType laneType = drums ? LaneType::DrumGrid : LaneType::PianoRoll;
         const std::string laneName = drums ? "Drum Grid" : "Piano Roll";
         bool registered = false;
@@ -416,6 +422,14 @@ inline std::string runConvertTool(const std::string& name, const nlohmann::json&
             int frozen = 0;
             run.apply([&]() {
                 for(auto* lane : lanes) {
+                    // (A Piano Roll: whichever of the generators set here is on.)
+                    if(!drums && lane->pianoToolState.is_object()) {
+                        bool any = false;
+                        for(const char* name : {"Euclidean", "Walk"}) if(lane->pianoToolState.contains(name)) { lane->pianoToolState.erase(name); any = true; }
+                        if(lane->pianoToolState.empty()) lane->pianoToolState = ofJson();
+                        if(any) ++frozen;
+                        continue;
+                    }
                     if(!lane->pianoToolState.is_object() || !lane->pianoToolState.contains(key)) continue;
                     if(drums && !rowName.empty()) {   // one row: the tool lets go of it
                         auto& state = lane->pianoToolState[key];
@@ -436,7 +450,7 @@ inline std::string runConvertTool(const std::string& name, const nlohmann::json&
             if(lane->pianoToolState.is_object())
                 for(const auto& [name, state] : lane->pianoToolState.items())
                     if(name != key && state.is_object() && state.value("on", false))
-                        return fail("A clip's notes there are written by its " + name + " (switched on in the roll): that has to be switched off first, by the user.");
+                        return fail("A clip's notes there are written by its " + name + " generator: switch that off first (set_generator kind off; the Arpeggiator only from its tab, by the user).");
         ofJson given = ofJson::object();
         for(const auto& entry : splitTrimmed(str("settings"), ';')) {
             const auto equals = entry.find('=');

@@ -74,6 +74,14 @@ public:
         return false;
     }
 
+    // An instrument inside a track macro of its own, played by the timeline
+    // directly: a notes node (a Timeline Piano Roll) is made beside the macro
+    // and cabled to it through new Pitch, Gate and Velocity pins, as
+    // createChannel makes a new track's. Returns that node (the track then
+    // plays it); nullptr when the instrument takes none (a kit), with `error`
+    // when it should have.
+    virtual ofxOceanodeNodeModel* feedNotesThroughNode(ofxOceanodeNodeModel& /*instrument*/, std::string& /*error*/) { return nullptr; }
+
     // The nodes `source`'s audio goes through on its way to a mixer, in
     // signal order, starting with `source` itself (the track graph's
     // pads). Default: `source` alone.

@@ -60,6 +60,25 @@ public:
         addOutputParameter(out.set("Out", 0.0f, 0.0f, 1.0f));
     }
 };
+// What a provider makes beside a wrapped instrument to feed it its notes (a Timeline Piano Roll, in the app).
+class NotesNode : public ofxOceanodeNodeModel {
+public:
+    NotesNode() : ofxOceanodeNodeModel("Notes Node") {}
+    ofParameter<std::vector<float>> pitch, gate, velocity;
+    void setup() override {
+        addParameter(pitch.set("Pitch", {60}, {0}, {127}));
+        addParameter(gate.set("Gate", {0}, {0}, {1}));
+        addParameter(velocity.set("Velocity", {1}, {0}, {1}));
+    }
+    bool getTimelineInstrument(ofxOceanodeTimelineInstrument& result) override {
+        result = {};
+        result.pitch = &getOceanodeParameter(pitch);
+        result.gate = &getOceanodeParameter(gate);
+        result.velocity = &getOceanodeParameter(velocity);
+        result.voices = 4;
+        return true;
+    }
+};
 class Mixer : public ofxOceanodeNodeModel {
 public:
     Mixer() : ofxOceanodeNodeModel("Mixer") {}
@@ -93,6 +112,17 @@ struct FakeProvider : ofxOceanodeTimelineAudioGraphProvider {
                 if(dynamic_cast<Effect*>(&node->getNodeModel())) chain.push_back(&node->getNodeModel());
         return chain;
     }
+    ofxOceanodeNodeModel* feedNotesThroughNode(ofxOceanodeNodeModel& instrument, std::string& error) override {
+        auto* graph = instrument.getHostContainer();
+        ofxOceanodeNodeMacro* macro = nullptr;
+        for(auto* node : root->getAllModules())
+            if(auto* candidate = dynamic_cast<ofxOceanodeNodeMacro*>(&node->getNodeModel()); candidate != nullptr && candidate->getContainer().get() == graph) macro = candidate;
+        if(macro == nullptr) { error = "its instrument is not in a macro of its own."; return nullptr; }
+        root->beginCanvasEdit();
+        auto* notes = root->createNodeFromName("Notes Node");
+        root->endCanvasEdit();
+        return notes == nullptr ? nullptr : &notes->getNodeModel();
+    }
     ofxOceanodeNodeModel* channelMixer(ofxOceanodeNodeModel&) override {
         for(auto* node : root->getAllModules())
             if(dynamic_cast<Mixer*>(&node->getNodeModel())) return &node->getNodeModel();
@@ -118,6 +148,7 @@ int main(int, char**) {
     registry->registerModel<KeySynth>("Test");
     registry->registerModel<Effect>("Test");
     registry->registerModel<Mixer>("Test");
+    registry->registerModel<NotesNode>("Test");
     registry->registerModel<ofxOceanodeNodeMacro>("Macro");
     registry->registerModel<router<float>>("Router", "f", 0.f, 0.f, 1.f);
     registry->registerModel<router<bool>>("Router", "b", false);
@@ -160,6 +191,38 @@ int main(int, char**) {
     };
     const std::string loosePath = bindingPath(cutoffBinding);
     check(loosePath == "Key_Synth_1/Cutoff", "Bound to the loose synth: " + loosePath);
+
+    // ---- Wrap on its own (an adopted track given the shape of one made here): the graph into a macro, and the notes
+    // through a node beside it, with the track's note targets moved there. One undo puts it all back.
+    {
+        auto gatePath = [&]() {
+            for(const auto& binding : track()->bindings)
+                if(!track()->noteGroups.empty() && binding.id == track()->noteGroups.front().gateBindingId) return binding.parameterPath;
+            return std::string();
+        };
+        const std::string looseGate = gatePath();
+        check(looseGate == "Key_Synth_1/Gate", "The timeline plays the loose synth directly: " + looseGate);
+        model.requestWrapTrack(ref, trackId);
+        model.serviceChannelRequests();
+        std::string wrapError;
+        while(model.consumeChannelError(wrapError)) check(false, "No error: " + wrapError);
+        auto* wrapped = model.trackMacro(*track());
+        check(wrapped != nullptr, "Wrap: the graph is in a macro of its own");
+        auto* moved = dynamic_cast<KeySynth*>(model.channelNode(*track()));
+        check(wrapped != nullptr && moved != nullptr && moved->getHostContainer() == wrapped->getContainer().get(), "The track follows its synth into it");
+        check(gatePath() == "Notes_Node_1/Gate", "Its notes go to the node beside the macro now: " + gatePath());
+        check(bindingPath(cutoffBinding) != loosePath && !bindingPath(cutoffBinding).empty(), "Its automation followed the synth into the macro: " + bindingPath(cutoffBinding));
+        model.requestWrapTrack(ref, trackId);   // again: nothing left to do
+        model.serviceChannelRequests();
+        while(model.consumeChannelError(wrapError)) check(false, "No error the second time: " + wrapError);
+        check(gatePath() == "Notes_Node_1/Gate" && model.trackMacro(*track()) == wrapped, "Wrapping again changes nothing");
+        model.endTimelineEdit(*sequence);
+        check(model.undoTimelineEdit(*sequence), "Undo the wrap");
+        check(model.trackMacro(*track()) == nullptr && gatePath() == looseGate && bindingPath(cutoffBinding) == loosePath && model.channelNode(*track()) != nullptr,
+              "Undo: loose again, notes and automation on the synth: " + gatePath() + ", " + bindingPath(cutoffBinding));
+        synth = dynamic_cast<KeySynth*>(model.channelNode(*track()));
+        if(synth == nullptr) return 1;
+    }
 
     // ---- Add: wraps, then the control.
     model.requestMacroControl(ref, trackId, synth->getOceanodeParameter(synth->cutoff));
@@ -294,7 +357,7 @@ int main(int, char**) {
 
     ofxOceanodeTimelineAudioGraph::setProvider(nullptr);
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Macro controls passed: wrap a loose graph, add (name, range, value, cable, automation), "
+    std::cout << "Macro controls passed: wrap on its own (notes through a node, one undo), wrap a loose graph, add (name, range, value, cable, automation), "
                  "taken and reserved names, rename, save as a library macro, remove.\n";
     return 0;
 }

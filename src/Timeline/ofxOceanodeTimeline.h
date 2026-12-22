@@ -1059,6 +1059,12 @@ public:
     // the saved macro's pins, and the track's macro then uses that library
     // macro. A loose graph is wrapped first. overwrite: replace one there.
     void requestSaveTrackMacro(const TimelineRef& ref, const std::string& trackId, const std::string& name, bool overwrite);
+    // A channel track whose graph is loose in its canvas (adopted from a
+    // hand-made patch): the graph goes into a macro of its own, and an
+    // instrument the timeline played directly gets its notes through a node
+    // beside the macro (the audio provider's feedNotesThroughNode), as a
+    // track made here has them. Nothing to do: nothing happens.
+    void requestWrapTrack(const TimelineRef& ref, const std::string& trackId);
     // Where requestSaveTrackMacro writes `name`.
     static std::string trackMacroLibraryPath(const std::string& name);
     // Delete track for a channel track: its graph and its mixer strip go
@@ -2377,7 +2383,7 @@ private:
     // (path: the parameter's, or the control's pin's; text: a new name, or
     // the name to save as)
     struct MacroControlEdit {
-        enum class Kind { Add, Rename, Remove, Save } kind = Kind::Add;
+        enum class Kind { Add, Rename, Remove, Save, Wrap } kind = Kind::Add;
         TimelineRef ref;
         std::string trackId, path, text;
         bool overwrite = false;

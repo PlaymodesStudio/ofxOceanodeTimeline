@@ -126,8 +126,8 @@ int main(int, char**) {
             check(tool.value("strict", false) && tool["input_schema"]["required"].size() == tool["input_schema"]["properties"].size() &&
                   (assistant::isGraphTool(tool["name"].get<std::string>()) || assistant::isHearTool(tool["name"].get<std::string>())),
                   "Strict tool: " + tool.value("name", std::string()));
-    check(assistant::graphToolDefinitions().size() == 7 && assistant::hearToolDefinitions(true).size() == 4 && assistant::hearToolDefinitions(false).size() == 2,
-          "Seven graph tools; four hearing tools, two without an audio addon");
+    check(assistant::graphToolDefinitions().size() == 8 && assistant::hearToolDefinitions(true).size() == 4 && assistant::hearToolDefinitions(false).size() == 2,
+          "Eight graph tools; four hearing tools, two without an audio addon");
 
     // ---- A Mute track made, then updated, in one undo step.
     const std::string original = dump();
