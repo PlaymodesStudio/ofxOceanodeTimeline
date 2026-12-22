@@ -53,6 +53,7 @@ public:
         scope = requestScope;
         changes = 0;
         stepRecorded = false;
+        steps = 0;
         stepSequence = sequence;
         settle = false;
         if(manager != nullptr && sequence != nullptr) baseline(*manager, *sequence);
@@ -68,7 +69,11 @@ public:
     void tick() { ++frame; }
 
     // Bookkeeping (the tools' own).
-    bool stepRecorded = false;
+    bool stepRecorded = false;   // the latest step is the assistant's and plain: later edits fold into it
+    // The undo steps this request left on top of the timeline's history (its
+    // own edits fold into one; a new track is the timeline's own step): what
+    // "Undo request" steps back. Back to 0 when the user edits in between.
+    int steps = 0;
     const ofxOceanodeTimelineSequence* stepSequence = nullptr;
     std::map<std::string, size_t> parts;   // track id / "harmony" / "play" -> hash
     size_t whole = 0;
@@ -341,6 +346,8 @@ struct EditRun {
         if(session.stepRecorded && session.stepSequence == &sequence && !userEditedSince) {
             manager.foldTimelineEdit(sequence);
         } else if(manager.endTimelineEdit(sequence)) {
+            if(userEditedSince) session.steps = 0;   // what came before is under the user's step now
+            ++session.steps;
             session.stepRecorded = true;
             session.stepSequence = &sequence;
             recordedSteps().push_back(&sequence);
@@ -873,12 +880,15 @@ inline std::string runEditTool(const std::string& name, const nlohmann::json& in
     }
 
     if(name == "undo_last_change") {
-        if(!session.stepRecorded || session.stepSequence != &sequence) return fail("Nothing of this request to undo.");
+        if(session.steps <= 0 || session.stepSequence != &sequence) return fail("Nothing of this request to undo.");
         run.settleIfDue();
         EditSession now;
         now.baseline(run.manager, sequence);
         if(now.whole != session.whole && !session.settle) return fail("The user has edited the timeline since your last change: undoing now would take their edit too. Tell them; they can press Cmd+Z.");
-        if(!run.manager.undoTimelineEdit(sequence)) return fail("The timeline had nothing to undo.");
+        int undone = 0;
+        for(int i = 0; i < session.steps; ++i) if(run.manager.undoTimelineEdit(sequence)) ++undone;
+        if(undone == 0) return fail("The timeline had nothing to undo.");
+        session.steps = 0;
         run.manager.invalidateSchedule();
         ++contentSerial();
         session.stepRecorded = false;

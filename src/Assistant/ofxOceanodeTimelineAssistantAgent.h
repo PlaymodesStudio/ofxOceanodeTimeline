@@ -308,6 +308,7 @@ public:
     // Main thread, every frame: a finished round either ends the request or
     // has its tools run and the next round started.
     void update(const ToolRunner& runTool) {
+        if(roundOpen) { runRound(runTool); return; }   // a tool is still finishing
         if(!finished.load()) return;
         join();
         finished.store(false);
@@ -342,31 +343,71 @@ public:
             items.push_back({ChatItem::Kind::Info, costLine()});
             return;
         }
-        // Tools: all results in one user message, in order.
+        // Tools: run in order on this thread; all results go back in one user message.
         awaitingTools = true;
-        Json results = Json::array();
-        for(const auto& call : calls) {
-            std::string text;
-            bool isError = false;
-            if(!call.valid) {
-                text = Json({{"INVALID_JSON", call.raw}}).dump();
-                isError = true;
+        round.clear();
+        for(const auto& call : calls) round.push_back({call, "", false, false, nullptr});
+        roundNext = 0;
+        roundOpen = true;
+        runRound(runTool);
+    }
+
+    // A tool whose result comes a frame or more later (a node the app makes at
+    // its next update, a render): called by the tool while it runs. `poll` is
+    // asked every frame until it returns true with the result; the tools after
+    // it in the round wait for it. The poll owns its timeout.
+    using Poll = std::function<bool(std::string& text, bool& isError)>;
+    void defer(Poll poll) { deferred = std::move(poll); }
+
+private:
+    struct RoundCall { ToolCall call; std::string text; bool isError = false, done = false; Poll poll; };
+    std::vector<RoundCall> round;
+    size_t roundNext = 0;
+    bool roundOpen = false;
+    Poll deferred;
+
+    void runRound(const ToolRunner& runTool) {
+        if(stopRequested) { roundOpen = false; round.clear(); abandon(changedThisRequest ? "Stopped. What it changed so far stays." : "Stopped. (This request is not kept in the conversation.)", false); return; }
+        while(roundNext < round.size()) {
+            auto& item = round[roundNext];
+            if(item.poll) {
+                if(!item.poll(item.text, item.isError)) return;   // not yet: next frame
+                item.poll = nullptr;
+            } else if(!item.call.valid) {
+                item.text = Json({{"INVALID_JSON", item.call.raw}}).dump();
+                item.isError = true;
             } else {
-                try { text = runTool(call.name, call.input, isError); }
-                catch(const std::exception& e) { text = std::string("Tool failed: ") + e.what(); isError = true; }
+                deferred = nullptr;
+                try { item.text = runTool(item.call.name, item.call.input, item.isError); }
+                catch(const std::exception& e) { item.text = std::string("Tool failed: ") + e.what(); item.isError = true; }
+                if(deferred) {
+                    item.poll = std::move(deferred);
+                    deferred = nullptr;
+                    std::lock_guard<std::mutex> lock(mutex);
+                    progress = "waiting: " + item.call.name;
+                    return;
+                }
             }
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                const std::string summary = !isError && toolSummary ? toolSummary(call.name, text) : std::string();
-                items.push_back({ChatItem::Kind::Tool, call.name + "(" + compactInput(call.input).substr(0, 140) + ")" +
-                                 (isError ? " refused: " + text.substr(0, 200)
-                                          : !summary.empty() ? " -> " + summary
-                                          : " -> " + tokensText(static_cast<long long>(text.size() / 3.5)) + " tokens")});
+                progress.clear();
+                const std::string summary = !item.isError && toolSummary ? toolSummary(item.call.name, item.text) : std::string();
+                items.push_back({ChatItem::Kind::Tool, item.call.name + "(" + compactInput(item.call.input).substr(0, 140) + ")" +
+                                 (item.isError ? " refused: " + item.text.substr(0, 200)
+                                               : !summary.empty() ? " -> " + summary
+                                               : " -> " + tokensText(static_cast<long long>(item.text.size() / 3.5)) + " tokens")});
             }
-            Json block = {{"type", "tool_result"}, {"tool_use_id", call.id}, {"content", text}};
-            if(isError) block["is_error"] = true;
+            item.done = true;
+            ++roundNext;
+        }
+        Json results = Json::array();
+        for(const auto& item : round) {
+            Json block = {{"type", "tool_result"}, {"tool_use_id", item.call.id}, {"content", item.text}};
+            if(item.isError) block["is_error"] = true;
             results.push_back(block);
         }
+        round.clear();
+        roundOpen = false;
         ++rounds;
         if(rounds >= config.maxRounds)
             results.push_back({{"type", "text"}, {"text", "(Tool budget for this request is used up: answer now with what you have.)"}});
@@ -376,6 +417,7 @@ public:
         launch();
     }
 
+public:
     // For the panel (copies, under the lock).
     std::vector<ChatItem> chat() const { std::lock_guard<std::mutex> lock(mutex); return items; }
     std::string liveText() const { std::lock_guard<std::mutex> lock(mutex); return live; }
@@ -465,7 +507,7 @@ private:
 
     // (Under the lock.) What streamed so far becomes chat items.
     void flushLive() {
-        if(!progress.empty() && progress.rfind("reading: ", 0) != 0) items.push_back({ChatItem::Kind::Progress, progress});
+        if(!progress.empty() && progress.rfind("reading: ", 0) != 0 && progress.rfind("waiting: ", 0) != 0) items.push_back({ChatItem::Kind::Progress, progress});
         if(!live.empty()) items.push_back({ChatItem::Kind::Assistant, live});
         live.clear();
         progress.clear();

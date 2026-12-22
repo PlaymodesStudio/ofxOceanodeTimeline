@@ -26,6 +26,8 @@
 #include "ofxOceanodeTimelineAssistantTools.h"
 #include "ofxOceanodeTimelineAssistantEdits.h"
 #include "ofxOceanodeTimelineAssistantSound.h"
+#include "ofxOceanodeTimelineAssistantGraph.h"
+#include "ofxOceanodeTimelineAssistantHear.h"
 #include "ofxOceanodeTimelineAssistantPrompt.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -51,8 +53,12 @@ public:
             auto context = liveContext();
             if(requestRefValid && context.manager != nullptr && context.manager->findTimeline(requestRef) != nullptr) context.ref = requestRef;
             using namespace ofxOceanodeTimelineAssistant;
-            if(!isEditTool(name) && !isSoundTool(name)) return runTool(name, input, context, isError);
-            auto text = isSoundTool(name) ? runSoundTool(name, input, context, edits, sound, isError)
+            // (A tool that finishes a frame later hands the loop a poll.)
+            const Defer defer = [this](Poll poll) { agent.defer(std::move(poll)); };
+            if(isHearTool(name)) return runHearTool(name, input, context, hear, defer, isError);
+            if(!isEditTool(name) && !isSoundTool(name) && !isGraphTool(name)) return runTool(name, input, context, isError);
+            auto text = isGraphTool(name) ? runGraphTool(name, input, context, edits, sound, defer, isError)
+                      : isSoundTool(name) ? runSoundTool(name, input, context, edits, sound, isError)
                       : name == "undo_last_change" ? runUndoLastChange(input, context, edits, sound, isError)
                       : runEditTool(name, input, context, edits, isError);
             if(!isError) agent.markChanged();
@@ -124,6 +130,8 @@ private:
     bool libraryStarted = false;
     ofxOceanodeTimelineAssistant::EditSession edits;
     ofxOceanodeTimelineAssistant::SoundSession sound;   // the request's sound changes, to put back
+    ofxOceanodeTimelineAssistant::HearSession hear;     // renders, and what it proposed to remember
+    static std::string learnedNotesPath() { return ofToDataPath("assistant/learned_notes.md", true); }
     ofxOceanodeTimelineRef requestRef;
     bool requestRefValid = false;
     std::vector<std::string> knowledgeFiles;
@@ -190,19 +198,21 @@ private:
         auto* sequence = timelines != nullptr && requestRefValid ? timelines->findTimeline(requestRef) : nullptr;
         // The request's sound changes first (they are in no history but ours).
         { auto context = liveContext(); if(requestRefValid) context.ref = requestRef; sound.undoAll(context); }
-        if(sequence == nullptr || !edits.stepRecorded) return;
+        if(sequence == nullptr || edits.steps <= 0) return;
         if(!edits.unchangedSinceLastWrite(*timelines, *sequence)) {
             // The user's own edit is the latest step now: theirs to undo.
             loadError = "You edited the timeline after the assistant: use Cmd+Z in the timeline to step back.";
             edits.stepRecorded = false;
+            edits.steps = 0;
             return;
         }
         loadError.clear();
-        if(timelines->undoTimelineEdit(*sequence)) {
-            timelines->invalidateSchedule();
-            ++ofxOceanodeTimelineAssistant::contentSerial();
-            edits.stepRecorded = false;
-        }
+        // Every step the request left (its edits are one; a track it added is another).
+        for(int i = 0; i < edits.steps; ++i) timelines->undoTimelineEdit(*sequence);
+        timelines->invalidateSchedule();
+        ++ofxOceanodeTimelineAssistant::contentSerial();
+        edits.stepRecorded = false;
+        edits.steps = 0;
     }
     void quickSend(const char* text) {
         std::snprintf(input, sizeof(input), "%s", text);
@@ -217,13 +227,19 @@ private:
 
     static std::string readFile(const std::string& path) { return ofxOceanodeTimelineAssistant::readTextFile(path); }
     void ensureTasteProfile() { ofxOceanodeTimelineAssistant::ensureTasteProfile(tasteProfilePath()); }
-    std::vector<std::string> collectKnowledge() { return ofxOceanodeTimelineAssistant::knowledgeFiles(); }
+    std::vector<std::string> collectKnowledge() {
+        auto files = ofxOceanodeTimelineAssistant::knowledgeFiles();
+        // Notes the user accepted from the assistant (this machine's).
+        std::error_code error;
+        if(std::filesystem::exists(learnedNotesPath(), error)) files.push_back(learnedNotesPath());
+        return files;
+    }
     std::string buildSystem() {
         ensureTasteProfile();
         knowledgeFiles = collectKnowledge();
         // (The sound tools need an audio addon's provider.)
-        return ofxOceanodeTimelineAssistant::systemPrompt(knowledgeFiles, tasteProfilePath(), true,
-                                                          ofxOceanodeTimelineAssistantProviders::provider() != nullptr);
+        const bool audio = ofxOceanodeTimelineAssistantProviders::provider() != nullptr;
+        return ofxOceanodeTimelineAssistant::systemPrompt(knowledgeFiles, tasteProfilePath(), true, audio, audio, true);
     }
     bool startConversation() {
         Agent::Config config;
@@ -237,12 +253,19 @@ private:
         config.tools = ofxOceanodeTimelineAssistant::toolDefinitions();
         for(const auto& tool : ofxOceanodeTimelineAssistant::editToolDefinitions()) config.tools.push_back(tool);
         if(ofxOceanodeTimelineAssistantProviders::provider() != nullptr)
+        {
             for(const auto& tool : ofxOceanodeTimelineAssistant::soundToolDefinitions()) config.tools.push_back(tool);
-        config.maxRounds = 24;
+            for(const auto& tool : ofxOceanodeTimelineAssistant::graphToolDefinitions()) config.tools.push_back(tool);
+        }
+        for(const auto& tool : ofxOceanodeTimelineAssistant::hearToolDefinitions(ofxOceanodeTimelineAssistantProviders::provider() != nullptr))
+            config.tools.push_back(tool);
+        hear.folder = ofToDataPath("assistant/renders", true);
+        config.maxRounds = 32;
         agent.reset(config);
         // An edit's first line is what the chat shows of it.
         agent.toolSummary = [](const std::string& name, const std::string& result) {
-            if(!ofxOceanodeTimelineAssistant::isEditTool(name) && !ofxOceanodeTimelineAssistant::isSoundTool(name)) return std::string();
+            if(!ofxOceanodeTimelineAssistant::isEditTool(name) && !ofxOceanodeTimelineAssistant::isSoundTool(name) &&
+               !ofxOceanodeTimelineAssistant::isGraphTool(name) && !ofxOceanodeTimelineAssistant::isHearTool(name)) return std::string();
             return result.substr(0, std::min<size_t>(result.find('\n'), 220));
         };
         shownItems = 0;
@@ -293,7 +316,7 @@ private:
         using namespace ofxOceanodeTimelineAssistant;
         const auto request = agent.requestCost();
         const auto session = agent.sessionCost();
-        ImGui::TextDisabled(edits.enabled ? "Claude Opus 5.5 · reads and edits the timeline, sounds and mix (Undo request takes a request back)"
+        ImGui::TextDisabled(edits.enabled ? "Claude Opus 5.5 · reads, edits, builds and measures (Undo request takes a request back)"
                                           : "Claude Opus 5.5 · reads the timeline, changes nothing");
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 210);
         ImGui::Text("request %s  session %s", dollarsText(request.dollars).c_str(), dollarsText(session.dollars).c_str());
@@ -343,6 +366,13 @@ private:
         ImGui::SameLine();
         ImGui::Checkbox("Allow edits", &edits.enabled);
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Off: the assistant only reads and suggests; its edit tools refuse.");
+        ImGui::SameLine();
+        ImGui::Checkbox("Allow renders", &hear.rendersAllowed);
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("A render stops playback for some seconds so the assistant can measure what plays.\nOff: it reasons from the notes and the patch only.");
+        if(!hear.proposals.empty()) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.35f, 1.0f), "%d to review (Taste / Knowledge)", static_cast<int>(hear.proposals.size()));
+        }
         // Input.
         const bool busy = agent.busy();
         ImGui::InputTextMultiline("##composerInput", input, sizeof(input), ImVec2(-1, 56), ImGuiInputTextFlags_WordWrap);
@@ -353,7 +383,14 @@ private:
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(!busy);
-        if(ImGui::Button("Stop")) agent.stop();
+        if(ImGui::Button("Stop")) {
+            agent.stop();
+            // A render it started gives the transport back at once.
+            if(hear.rendering) {
+                if(auto* provider = ofxOceanodeTimelineAssistantProviders::provider()) provider->cancelRender();
+                hear.rendering = false;
+            }
+        }
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(busy || !agent.hasConversation());
@@ -361,7 +398,7 @@ private:
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Approve the plan it just proposed.");
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::BeginDisabled(busy || (!edits.stepRecorded && sound.undo.empty()));
+        ImGui::BeginDisabled(busy || (edits.steps <= 0 && sound.undo.empty()));
         if(ImGui::Button("Undo request")) undoRequest();
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Takes back what the last request changed: its timeline step (also Cmd+Z in the timeline)\nand its sound and mixer changes (only here).");
@@ -396,6 +433,42 @@ private:
         }
     }
 
+    // What the assistant proposed to remember: accepted or dismissed here, never silently.
+    void drawProposals(ofxOceanodeTimelineAssistant::Proposal::Kind kind) {
+        using Kind = ofxOceanodeTimelineAssistant::Proposal::Kind;
+        int shown = 0;
+        for(size_t i = 0; i < hear.proposals.size();) {
+            auto& proposal = hear.proposals[i];
+            if(proposal.kind != kind) { ++i; continue; }
+            if(shown++ == 0) ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.35f, 1.0f), kind == Kind::Taste ? "The assistant proposes for your taste profile:" : "The assistant proposes these notes:");
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TextWrapped("%s%s", proposal.subject.empty() ? "" : (proposal.subject + ": ").c_str(), proposal.text.c_str());
+            bool gone = false;
+            if(ImGui::SmallButton("Accept")) {
+                std::error_code error;
+                if(kind == Kind::Taste) {
+                    ensureTasteProfile();
+                    std::ofstream file(tasteProfilePath(), std::ios::app);
+                    file << "\n- " << proposal.text << "\n";
+                    tasteLoaded = false;   // the editor reads the file again
+                } else {
+                    std::filesystem::create_directories(std::filesystem::path(learnedNotesPath()).parent_path(), error);
+                    const bool fresh = !std::filesystem::exists(learnedNotesPath(), error);
+                    std::ofstream file(learnedNotesPath(), std::ios::app);
+                    if(fresh) file << "# Learned notes\n\nFacts the assistant found and the user accepted on this machine. Edit or delete freely.\n";
+                    file << "\n- **" << (proposal.subject.empty() ? "General" : proposal.subject) << ":** " << proposal.text << "\n";
+                    knowledgeFiles.clear();
+                }
+                gone = true;
+            }
+            ImGui::SameLine();
+            if(ImGui::SmallButton("Dismiss")) gone = true;
+            ImGui::PopID();
+            if(gone) hear.proposals.erase(hear.proposals.begin() + static_cast<long>(i)); else ++i;
+        }
+        if(shown > 0) { ImGui::TextDisabled("Accepted lines apply from the next conversation."); ImGui::Separator(); }
+    }
+
     void drawTaste() {
         if(!tasteLoaded) {
             ensureTasteProfile();
@@ -405,6 +478,7 @@ private:
             tasteLoaded = true;
             tasteDirty = false;
         }
+        drawProposals(ofxOceanodeTimelineAssistant::Proposal::Kind::Taste);
         ImGui::TextWrapped("What you have told the assistant about your taste. It reads this at the start of every conversation; "
                            "it overrides recipes where they disagree. Saved in %s.", tasteProfilePath().c_str());
         if(ImGui::InputTextMultiline("##composerTaste", tasteBuffer.data(), tasteBuffer.size(), ImVec2(-1, -ImGui::GetFrameHeightWithSpacing() * 1.5f)))
@@ -423,6 +497,7 @@ private:
     }
 
     void drawKnowledge() {
+        drawProposals(ofxOceanodeTimelineAssistant::Proposal::Kind::Note);
         if(knowledgeFiles.empty()) knowledgeFiles = collectKnowledge();
         ImGui::TextWrapped("Files read at the start of a conversation (with the instructions in %s/prompt.md). "
                            "They are defaults and engine facts; the model's own musical knowledge leads.", addonFolder().c_str());

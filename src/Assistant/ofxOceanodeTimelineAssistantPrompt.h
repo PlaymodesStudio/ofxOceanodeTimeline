@@ -62,13 +62,26 @@ inline std::vector<std::string> knowledgeFiles() {
 
 // Instructions + knowledge files + taste profile: a conversation's frozen prefix.
 // `editing`: the edit tools are offered (their instructions, assistant/prompt_edit.md, follow the general ones).
-// `sound`: the sound tools too (assistant/prompt_sound.md).
-inline std::string systemPrompt(const std::vector<std::string>& files, const std::string& tasteProfilePath, bool editing = false, bool sound = false) {
+// `sound`: the sound tools too (assistant/prompt_sound.md); `graph`: the
+// graph tools (prompt_graph.md); `hear`: render, analysis and proposals (prompt_hear.md).
+inline std::string systemPrompt(const std::vector<std::string>& files, const std::string& tasteProfilePath, bool editing = false, bool sound = false,
+                                bool graph = false, bool hear = false) {
     std::string system = readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt.md").string());
     if(system.empty())
         system = "You are the composition assistant inside OceanAudio's timeline. Read the song with your tools and answer in musical terms.\n";
+    // What this build can do, said once from what it really offers (the
+    // sections below hold the how; none of them says what is missing).
+    system += "\n# In this build\n";
+    system += std::string("- Timeline edits (notes, drum rows, harmony, clips, loop, tempo): ") + (editing ? "yes, with your editing tools.\n" : "no; describe them as text.\n");
+    system += std::string("- Sound and mix (controls, pads, samples, routes, mixer strips): ") + (sound ? "yes, with set_controls, set_mod_route, set_mixer, load_sample.\n" : "no; give exact values as text.\n");
+    system += std::string("- Adding instruments, effects, returns, Mute and FX tracks: ") + (graph ? "yes, with your graph tools.\n" : "no; describe them as steps for the user.\n");
+    system += std::string("- Hearing: ") + (hear ? "a render tool measures what plays when the user has renders switched on; otherwise reason from the notes and the patch.\n"
+                                                   : "no measurement; reason from the notes and the patch.\n");
+    system += "Anything a tool does not cover is a suggestion in text, with exact values. Never claim a change no tool confirmed.\n";
     if(editing) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_edit.md").string());
     if(sound) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_sound.md").string());
+    if(graph) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_graph.md").string());
+    if(hear) system += "\n" + readTextFile((std::filesystem::path(addonAssistantFolder()) / "prompt_hear.md").string());
     system += "\n# Knowledge files\nCurated notes about OceanAudio and this user: engine facts and defaults, not rules for the music.\n";
     for(const auto& file : files) {
         const auto text = readTextFile(file);

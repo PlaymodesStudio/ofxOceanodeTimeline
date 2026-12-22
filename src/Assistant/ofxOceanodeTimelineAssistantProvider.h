@@ -77,6 +77,20 @@ public:
         return false;
     }
 
+    // ---- Hearing (phase 4): an offline render of a range, to measure ----
+    // Starts a render of [inBeat, outBeat) of the timeline to `path` (a .wav;
+    // with `stems`, each mixer strip beside it as <name>_<stem>.wav). It takes
+    // over the transport until it ends. False with `error`.
+    virtual bool startRender(const std::string& /*timelineName*/, double /*inBeat*/, double /*outBeat*/, double /*beatsPerBar*/,
+                             float /*bpm*/, bool /*stems*/, const std::string& /*path*/, std::string& error) {
+        error = "No audio addon renders in this build.";
+        return false;
+    }
+    // Whether the render ended; then `ok` and what it said.
+    virtual bool renderEnded(bool& ok, std::string& message) { ok = false; message = "No render."; return true; }
+    // Stops a running render and gives the transport back.
+    virtual void cancelRender() {}
+
     // Folders of sounds to search, best first (rank 0 first).
     struct LibraryRoot {
         std::string path;   // absolute

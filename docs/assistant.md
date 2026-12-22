@@ -1,14 +1,15 @@
-# Composition assistant (read, explain, edit the music, change sounds and mix)
+# Composition assistant (read, edit, build sound, hear and learn)
 
 The **Composer** panel is closed until you open it (Window menu > Composer);
 it then docks as a chat column to the right of the timeline (moved anywhere after that,
 ImGui keeps it there). It lets you talk about the song on the timeline with Claude Opus
 5.5. It reads and explains the song (phase 1) and edits its music (phase 2):
 notes, drum rows, swing, harmony and key, clips, loop, tempo and track mutes,
-live, one undo step per request. The first part of phase 3 lets it change
-sounds too: instrument and effect controls, a kit's pads and samples,
-modulation routes and mixer strips. Adding instruments, effects, returns and
-Mute or FX tracks is still text. Design: the "Timeline AI composition assistant
+live, one undo step per request. Phase 3 lets it build sound: instrument and
+effect controls, a kit's pads and samples, modulation routes, mixer strips,
+new instruments, effects, returns, Mute and FX tracks. Phase 4 lets it hear
+(an offline render measured into numbers) and learn (taste lines and notes
+it proposes, which you accept or dismiss). Design: the "Timeline AI composition assistant
 — design" doc (claude.ai).
 
 ## Using it
@@ -141,9 +142,60 @@ notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
 - Other Boxes and plain SynthDef nodes take `set_controls` on the parameters
   the node shows; a Box without `scAssistantControls` lists only those.
 
-Not built yet: adding instruments, effects, returns, Mute and FX tracks
-(they are made a frame later, which the agent loop does not wait for yet);
-"work on a copy" (saving a preset copy from code; today the
+## Graph tools (phase 3, second part)
+
+`add_instrument`, `add_effect`, `remove_effect`, `add_return`,
+`set_mute_track`, `set_fx_track`, `adopt_as_track`
+(`src/Assistant/ofxOceanodeTimelineAssistantGraph.h`).
+
+- Nothing is patched by hand: they call what the "+ Track" menu and the
+  track graph call (`requestChannel`, `requestInsertEffect`,
+  `requestAdoptChannel`, `createMuteTrack`, `createFxTrack`,
+  `requestFxEffect`), which build, wire and record their own undo steps.
+- Those run at the root's next update, so a tool hands the agent loop a
+  **poll** (`Agent::defer`): the loop asks it every frame, the tools after it
+  in the round wait, and it gives up after 30 s with a plain message.
+- A new track or return is a step the timeline records itself. A request
+  counts the steps it leaves (`EditSession::steps`: its own edits fold into
+  one, each new track is another) and **Undo request** steps back that many.
+  An effect added to a chain is a canvas edit: Cmd+Z in the canvas.
+- `set_mute_track` / `set_fx_track` make the track or update the one of that
+  name: targets ("all", "all except A", "only A, B"), gaps or blocks as beat
+  ranges. An FX track's effects are added by kind; their per-block values
+  stay the user's to set in the FX window.
+- `adopt_as_track` is the first step of converting a hand-patched project:
+  with no node it lists the instruments that are not tracks yet; with one it
+  gives it a track and, when it reaches no mixer, its own strip. Reading a
+  canvas sequencer's notes into clips is not built (see the design doc).
+
+## Hearing and learning (phase 4)
+
+`render`, `analyze`, `propose_taste`, `propose_note`
+(`src/Assistant/ofxOceanodeTimelineAssistantHear.h`, `...Analysis.h`).
+
+- **render** asks the audio addon for an offline render of a range of bars
+  (ofxOceanodeSuperCollider's Render Audio, started without its dialog): the
+  master and, with stems, each server's first stem source. It stops playback
+  while it runs, so **Allow renders** in the panel is off until you switch it
+  on; Stop cancels a running render and gives the transport back. The Render
+  Audio window's own settings are left as they were. A timeline on its own
+  clock is refused. When it
+  ends, every file is measured and the numbers go back to the model.
+- **The measurements** (pure C++, no audio addon needed; made off the main
+  thread; a 15 s stereo file takes about 70 ms): loudness in LUFS
+  (BS.1770), peak, RMS, crest; energy in six bands; the strongest low partial
+  as a note; left/right balance, correlation, side against mid; level per
+  bar; onsets against the 16th grid (on the grid, swung, strays in ms, a
+  steady lateness; on a full mix only the count, since parts cover each
+  other's attacks: timing is read from a stem); and across stems, who owns each band and who shares the
+  low end. No pitch track per note and no chord fit yet.
+- **Proposals.** `propose_taste` and `propose_note` queue a line; the Taste
+  and Knowledge tabs show them with Accept and Dismiss. An accepted taste
+  line is appended to the taste profile; an accepted note to
+  `bin/data/assistant/learned_notes.md`, which is read as a knowledge file.
+  Both apply from the next conversation. Nothing is learned silently.
+
+Not built yet: "work on a copy" (saving a preset copy from code; today the
 undo step is the safety net), a flash on changed tracks, A/B.
 
 ## Knowledge files
@@ -160,6 +212,12 @@ undo step is the safety net), a flash on changed tracks, A/B.
 
 ## Tests
 
+- `tests/assistant_graph_hear_regression.py`: Mute and FX tracks made and
+  updated in one step, render through its poll with a stand-in renderer,
+  analyze, proposals. Adding instruments and effects needs the audio addon:
+  only in the app.
+- `tests/assistant_analysis_test.py`: the measurements against synthesized
+  files with known answers (a few seconds, no openFrameworks).
 - `tests/assistant_sound_regression.py`: the sound tools on real core nodes
   with a stand-in provider (types, ranges, pads, routes, the request's undo).
   What the SC Boxes and Mixer Pro do with the calls runs only in the app.
