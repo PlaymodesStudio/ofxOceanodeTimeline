@@ -211,15 +211,23 @@ button.
     runs too): a melody wandering over the Harmony track's scale (or a named
     one), pulled to chord tones, with phrases, rests, motifs and trills. With
     seed 0 every repeat walks again. This one needs no audio addon.
+  - "arp", a Piano Roll clip (the roll's Arp tab, the ArpeggiatorBox engine):
+    the clip's notes are taken as chords and become their arpeggio; with
+    fromHarmony the chords come from the Harmony track.
   - "metro", a Drum Grid clip (the grid's Metro tab, `ui/scDrumGridMetro.h`,
     on the MetroBox engine): one row as a MetroBox lane. Row n is lane n of
     one engine, so a row can follow, avoid, answer, choke or duck under
     another. The clip is the transport: each repeat goes on where the last
     ended, so phrases, fills and Change move on as in the Box; the grid shows
     the first repeat.
-  They are how a canvas EuclideanBox or MetroBox comes onto the timeline with
-  the same rules (`get_node` prints a MetroBox's lanes in the names "metro"
-  takes), and how the model writes such parts when composing.
+  They are how a canvas EuclideanBox, MetroBox, ArpeggiatorBox or Jazz Walk
+  comes onto the timeline with the same rules, and how the model writes such
+  parts when composing. `get_node` prints a MetroBox's playing lanes in the
+  names "metro" takes, mutations included, so a lane carries over exactly;
+  and a ChordBox's progression as chord symbols with lengths, for
+  `set_harmony`. One MetroBox lane that plays several sounds is converted as
+  rows with the same values, seed and id (they then play the same hits), or
+  not at all.
 - **tidy_canvas** runs the app's Auto Layout on the root canvas (not part
   of the request's undo).
 
