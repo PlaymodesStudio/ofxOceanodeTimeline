@@ -2076,6 +2076,11 @@ private:
                      double fromBeat, double toBeat, std::vector<double>& beats) const;
     // The FX routes each timeline set ((mixer, slot) pairs), to clear when gone.
     std::map<const ofxOceanodeTimelineSequence*, std::set<std::pair<ofxOceanodeNodeModel*, int>>> fxRoutesSet;
+    // `mixer` is still in the patch (a pointer kept in fxRoutesSet may be gone).
+    bool fxMixerInPatch(const ofxOceanodeNodeModel* mixer) const;
+    // The routes of a timeline that is gone (deleted, or replaced by a load),
+    // or that has no FX track left: back to the master (serviceFxTracks).
+    void releaseStaleFxRoutes();
     struct FxRequest { TimelineRef ref; std::string trackId, model, name, effectId; bool remove = false; };
     std::vector<FxRequest> pendingFxRequests;
     std::set<std::string> fxMadeOnce;   // returns / effects made (again) since the last load (by key)

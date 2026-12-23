@@ -233,6 +233,9 @@ public:
     virtual bool setFxRoutes(ofxOceanodeNodeModel& /*mixer*/, int /*slot*/, const std::vector<std::pair<int, int>>& /*strips*/) {
         return false;
     }
+    // A number that changes each time `mixer` drops its routes by itself (a
+    // preset loaded into it): the FX tracks set theirs again.
+    virtual uint64_t fxRouteEpoch(ofxOceanodeNodeModel& /*mixer*/) { return 0; }
     // A strip's part in an FX track: 0 none, 1 dry, 2 an effect's.
     virtual bool setFxStripRole(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, int /*role*/) { return false; }
     virtual bool setMixerStripLook(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, const std::string& /*name*/,

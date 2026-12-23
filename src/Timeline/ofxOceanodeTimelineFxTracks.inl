@@ -464,6 +464,7 @@ int ofxOceanodeTimelineManager::fxTrackStripCount(const ofxOceanodeTimelineSeque
 void ofxOceanodeTimelineManager::serviceFxTracks() {
     auto* provider = ofxOceanodeTimelineAudioGraph::provider();
     if(container == nullptr) { pendingFxRequests.clear(); return; }
+    releaseStaleFxRoutes();
     auto requests = std::move(pendingFxRequests);
     pendingFxRequests.clear();
     // Makes `track`'s return in its timeline's canvas's Song mixer: true when there.
@@ -643,6 +644,8 @@ uint64_t ofxOceanodeTimelineManager::fxTracksSignature(const ofxOceanodeTimeline
         auto* mixer = provider == nullptr || bridge == nullptr ? nullptr : provider->channelMixer(*bridge);
         mixPointer(bridge);
         mixPointer(mixer);
+        // (A preset loaded into the mixer dropped the routes: set again.)
+        if(mixer != nullptr) mixNumber(static_cast<int64_t>(provider->fxRouteEpoch(*mixer)));
         if(provider != nullptr && bridge != nullptr) mixNumber(provider->channelStrip(*bridge));
         for(const auto& effect : track.fxEffects) {
             auto* node = fxEffectNode(track, effect);
@@ -766,15 +769,50 @@ void ofxOceanodeTimelineManager::bindFxTracks(ofxOceanodeTimelineSequence& copy,
         for(const auto& [mixer, slot] : ever) {
             if(routesNow.count({mixer, slot}) > 0) continue;
             // (Only a mixer still in the patch: the pointer may be gone.)
-            bool alive = false;
-            for(const auto& [ref, sequence] : allTimelineSequences())
-                for(const auto& track : sequence->tracks)
-                    if(auto* node = channelNode(track); node != nullptr && channelMixerOf(*node) == mixer) alive = true;
-            if(alive) provider->setFxRoutes(*mixer, slot, {});
+            if(fxMixerInPatch(mixer)) provider->setFxRoutes(*mixer, slot, {});
         }
     keep.insert(routesNow.begin(), routesNow.end());
     ever = std::move(keep);
     if(ever.empty()) fxRoutesSet.erase(&source);
+}
+
+bool ofxOceanodeTimelineManager::fxMixerInPatch(const ofxOceanodeNodeModel* mixer) const {
+    if(mixer == nullptr || container == nullptr) return false;
+    for(const auto& [ref, sequence] : allTimelineSequences())
+        for(const auto& track : sequence->tracks)
+            if(auto* node = channelNode(track); node != nullptr && channelMixerOf(*node) == mixer) return true;
+    return false;
+}
+
+// bindFxTracks clears the routes of a timeline that still plays. One that is
+// gone never binds again, and its routes would stay on a mixer that outlives
+// it (a preset loaded over the same nodes, a timeline deleted): the strips
+// writing into an FX output nothing reads.
+void ofxOceanodeTimelineManager::releaseStaleFxRoutes() {
+    if(fxRoutesSet.empty()) return;
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    // The timelines there are, and the ones the players play (the keys).
+    std::set<const ofxOceanodeTimelineSequence*> live;
+    for(const auto& [ref, sequence] : allTimelineSequences()) live.insert(sequence);
+    for(const auto& player : players)
+        if(player != nullptr)
+            if(auto* sequence = timelineFor(player->ref)) live.insert(sequence);
+    // (A new timeline may sit where a deleted one was: without an FX track
+    // it holds no routes either.)
+    auto holds = [&](const ofxOceanodeTimelineSequence* key) {
+        return live.count(key) > 0 &&
+               std::any_of(key->tracks.begin(), key->tracks.end(), [](const auto& track) { return track.isFxTrack; });
+    };
+    std::set<std::pair<ofxOceanodeNodeModel*, int>> held;   // timelines share the Song's mixer
+    for(const auto& [key, routes] : fxRoutesSet)
+        if(holds(key)) held.insert(routes.begin(), routes.end());
+    for(auto it = fxRoutesSet.begin(); it != fxRoutesSet.end();) {
+        if(holds(it->first)) { ++it; continue; }
+        if(provider != nullptr)
+            for(const auto& [mixer, slot] : it->second)
+                if(held.count({mixer, slot}) == 0 && fxMixerInPatch(mixer)) provider->setFxRoutes(*mixer, slot, {});
+        it = fxRoutesSet.erase(it);
+    }
 }
 
 // ---- Evaluation ----
