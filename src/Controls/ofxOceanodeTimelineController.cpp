@@ -6936,7 +6936,10 @@ void ofxOceanodeTimelineController::draw() {
                                         : ClipDragMode::Move;
                     clipDragStartMouseX = mouse.x;
                     clipDragStartMouseY = mouse.y;
-                    clipPressBeat = clipDragMode == ClipDragMode::Move ? std::max(0.0, clickedBeat) : -1.0;
+                    // (Its title band, as drawClip draws it, is the clip's handle:
+                    // a click there selects it and leaves the playhead alone.)
+                    const float titleBottom = std::min(max.y - 3.0f, min.y + 9.0f + ImGui::GetTextLineHeight());
+                    clipPressBeat = clipDragMode == ClipDragMode::Move && mouse.y >= titleBottom ? std::max(0.0, clickedBeat) : -1.0;
                     dragSourceBindingId = currentRowBindingId;
                     dragSourceLaneId = lane != nullptr ? lane->id : (clip.lanes.empty() ? std::string() : clip.lanes.front().id);
                     clipDragCommitted = false;
@@ -9847,8 +9850,8 @@ void ofxOceanodeTimelineController::draw() {
                         clipDragMode == ClipDragMode::RepeatStart ? ofxOceanodeTimelineEndEdit::Repeat
                                                                   : ofxOceanodeTimelineEndEdit::Trim);
             }
-            // A click on a clip's body, released without a drag: the playhead
-            // there, as a click on empty track space.
+            // A click on a clip's body (under its title band), released
+            // without a drag: the playhead there, as a click on empty track space.
             if(clipDragMode == ClipDragMode::Move && !clipDragCommitted && clipPressBeat >= 0.0)
                 seekShownTimeline(timeline, snapBeat(clipPressBeat));
             clipPressBeat = -1.0;
