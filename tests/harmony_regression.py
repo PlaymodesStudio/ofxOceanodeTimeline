@@ -431,8 +431,39 @@ int main(int, char**) {
         check(!overlap, "Placed: nothing overlaps");
     }
 
+    // ---- A key's tonic moved: its chords go with it, up to the next key.
+    {
+        theory::Data k;
+        k.keys = {{0.0, 5, 5}, {16.0, 0, 0}};   // F minor, C major from bar 5
+        for(const auto& chord : theory::typeChords(k, "Fm7 Bbm/Db | Cm7 Fm", 0.0, 4.0, nullptr)) theory::putChord(k, chord);
+        for(const auto& chord : theory::typeChords(k, "C | F dorian", 16.0, 4.0, nullptr)) theory::putChord(k, chord);
+        std::vector<std::string> before;
+        for(const auto& c : k.chords) before.push_back(theory::roman(c, theory::keyAt(k, c.beat)));
+        theory::moveKey(k, 0.0, 0);   // F minor -> C minor
+        const auto moved = theory::keyAt(k, 0.0);
+        check(moved.tonic == 0 && moved.mode == 5 && k.keys.size() == 2, "Key moved: C minor, the mode and the next key kept");
+        check(k.chords.size() == 6 && theory::symbol(k.chords[0], moved) == "Cm7" && theory::symbol(k.chords[1], moved) == "Fm/Ab" &&
+              theory::symbol(k.chords[2], moved) == "Gm7" && theory::symbol(k.chords[3], moved) == "Cm",
+              "Key moved: its chords with it (a slash bass too): " + theory::symbol(k.chords[0], moved) + " " +
+              theory::symbol(k.chords[1], moved) + " " + theory::symbol(k.chords[2], moved) + " " + theory::symbol(k.chords[3], moved));
+        bool numeralsKept = true;
+        for(size_t i = 0; i < k.chords.size(); ++i) numeralsKept &= theory::roman(k.chords[i], theory::keyAt(k, k.chords[i].beat)) == before[i];
+        check(numeralsKept, "Key moved: the numerals stay");
+        check(k.chords[4].root == 0 && k.chords[5].root == 5 && k.chords[5].scale, "Key moved: the chords of the next key stay");
+        theory::moveKey(k, 16.0, 2);   // the second key: C major -> D major, a scale region too
+        check(k.chords[4].root == 2 && k.chords[5].root == 7 && k.chords[5].scale && k.chords[0].root == 0,
+              "The second key moved: its regions only (a scale region too)");
+        theory::putKey(k, 0.0, 5, 5);   // renamed only
+        check(k.chords[0].root == 0, "putKey renames the key: the chords stay");
+        theory::Data none;   // no key set: C major's block
+        for(const auto& chord : theory::typeChords(none, "C G", 0.0, 4.0, nullptr)) theory::putChord(none, chord);
+        theory::moveKey(none, 0.0, 7);
+        check(none.keys.size() == 1 && none.keys[0].tonic == 7 && none.keys[0].mode == 0 && none.chords[0].root == 7 && none.chords[1].root == 2,
+              "No key set: moved from C major");
+    }
+
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Harmony passed: chord groups (moved, stretched, placed), piano tools follow with no roll open (one step), scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
+    std::cout << "Harmony passed: a key moved with its chords, chord groups (moved, stretched, placed), piano tools follow with no roll open (one step), scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
                  "save/load, undo, Global Pitch following.\n";
     return 0;
 }

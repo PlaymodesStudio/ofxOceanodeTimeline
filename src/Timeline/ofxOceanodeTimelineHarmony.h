@@ -420,6 +420,25 @@ inline void putKey(Data& h, double beat, int tonic, int mode) {
     std::sort(h.keys.begin(), h.keys.end(), [](const auto& x, const auto& y) { return x.beat < y.beat; });
 }
 
+// The key that starts at `beat` (or the one sounding there, begun at `beat`)
+// takes another tonic and its chords go with it: every region that starts
+// from `beat` up to the next key moves by the same interval, so the numerals
+// stay and the song is heard in the new key. The mode stays. putKey alone
+// renames the key under chords that stay where they are.
+inline void moveKey(Data& h, double beat, int tonic) {
+    const auto was = keyAt(h, beat);
+    const int delta = harmonybox::pc(tonic - was.tonic);
+    double until = 1e300;
+    for(const auto& k : h.keys) if(k.beat > beat + 1e-6) { until = k.beat; break; }
+    if(delta != 0)
+        for(auto& c : h.chords) {
+            if(c.beat < beat - 1e-6 || c.beat >= until - 1e-6) continue;
+            c.root = harmonybox::pc(c.root + delta);
+            if(c.bass >= 0) c.bass = harmonybox::pc(c.bass + delta);
+        }
+    putKey(h, beat, tonic, was.mode);
+}
+
 // The key's chords on its seven degrees (triads, or sevenths), for the palette.
 inline std::vector<harmonybox::Chord> diatonicChords(const harmonybox::Key& key, bool sevenths) {
     std::vector<harmonybox::Chord> out;

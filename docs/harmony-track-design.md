@@ -505,3 +505,16 @@ one-octave keyboard of the notes it sounds (the bass brighter).
   it (clamped to Global Pitch's 10 s). Off (right-click; the default), the
   followers keep their own glide, and a value set by hand stays. Follow lanes
   don't glide: their notes are re-pitched, which needs Retrigger/Glide (not built).
+
+## A key's tonic moves its chords (2026-12-23)
+
+- Changing the key had no audible effect where chords were written (they are
+  absolute; follow lanes and Global Pitch take the chord), which read as broken.
+- The key row's menu, on the key under the mouse: **Tonic** moves every region
+  that starts in that key (up to the next key) by the same interval, slash
+  basses and scale regions too, so the numerals stay and the song is heard in
+  the new key (`theory::moveKey`). **Tonic, chords stay** only renames the key
+  (`theory::putKey`, as before).
+- Still a rename: Mode, "A new key from here" (the chords are usually written
+  when a modulation is marked), and the assistant's key tool (it writes the
+  chords itself). A mode change that re-maps chords by degree is not built.

@@ -2663,16 +2663,29 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         for(const auto& k : harmony.keys) if(k.beat <= beatOf(mouse.x) + 1e-9) harmonyKeyBlockBeat = k.beat;
         ImGui::OpenPopup("##harmonyKeyMenu");
     }
-    if(overKeys && !ImGui::IsAnyItemActive()) ImGui::SetTooltip("Right-click: change this key, or a new key from here");
+    if(overKeys && !ImGui::IsAnyItemActive()) ImGui::SetTooltip("Right-click: change this key (its chords move with the tonic), or a new key from here");
     if(ImGui::BeginPopup("##harmonyKeyMenu")) {
-        auto keyMenus = [&](double at, const char* id) {
+        // carry: this key's chords move with its tonic (the song is heard in
+        // the new key); the second tonic menu only renames the key.
+        auto keyMenus = [&](double at, const char* id, bool carry) {
             const auto here = theory::keyAt(harmony, at);
-            if(ImGui::BeginMenu((std::string("Tonic##") + id).c_str())) {
+            auto tonicMenu = [&](const char* label, bool moving, const char* tip) {
+                const bool open = ImGui::BeginMenu((std::string(label) + "##" + id).c_str());
+                if(!open && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+                if(!open) return;
                 for(int t = 0; t < 12; ++t)
                     if(ImGui::MenuItem(harmonybox::pcName(t, here.flats()).c_str(), nullptr, here.tonic == t)) {
-                        edit(); theory::putKey(harmony, at, t, here.mode);
+                        edit();
+                        if(moving) theory::moveKey(harmony, at, t);
+                        else theory::putKey(harmony, at, t, here.mode);
                     }
                 ImGui::EndMenu();
+            };
+            if(carry) {
+                tonicMenu("Tonic", true, "This key's chords move with it: the song is heard in the new key");
+                tonicMenu("Tonic, chords stay", false, "Only the key's name changes (the numerals, the palette, the scale between chords)");
+            } else {
+                tonicMenu("Tonic", false, "The chords from here stay as written, read in the new key");
             }
             if(ImGui::BeginMenu((std::string("Mode##") + id).c_str())) {
                 for(int m = 0; m < harmonybox::NUM_MODES; ++m)
@@ -2685,7 +2698,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         // This key (the block under the mouse): changed where it starts.
         const double block = harmonyKeyBlockBeat < 0.0 ? 0.0 : harmonyKeyBlockBeat;
         ImGui::TextDisabled("This key (%s, from %s)", theory::keyName(theory::keyAt(harmony, block)).c_str(), barLabel(block).c_str());
-        keyMenus(block, "this");
+        keyMenus(block, "this", true);
         if(ImGui::MenuItem("Remove this key", nullptr, false, harmonyKeyBlockBeat > 1e-6)) {
             edit();
             harmony.keys.erase(std::remove_if(harmony.keys.begin(), harmony.keys.end(),
@@ -2697,7 +2710,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         if(std::abs(harmonyKeyBeat - block) > 1e-6) {
             ImGui::Separator();
             ImGui::TextDisabled("A new key from %s", barLabel(harmonyKeyBeat).c_str());
-            keyMenus(harmonyKeyBeat, "new");
+            keyMenus(harmonyKeyBeat, "new", false);
         }
         ImGui::EndPopup();
     }
