@@ -1520,7 +1520,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                 }
             }
             // Grid: click toggles; drag from an empty cell paints hits, from a
-            // hit moves it (horizontally, by grid steps; Alt: freely) or sets its
+            // hit moves it (horizontally, by grid steps with the magnet on; magnet off or Alt: freely) or sets its
             // velocity (vertically, or Shift); Cmd/Ctrl-drag erases. Double-click
             // a waveform hit: the hit editor.
             if(overGrid && !overHandle && edge == nullptr && drag != Drag::Length && drag != Drag::Stretch &&
@@ -1597,9 +1597,10 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                     step.pitch = std::max(0, std::min(count - 1, start + static_cast<int>(std::lround((dragStartY - mouse.y) / (12.0f * scale)))));
                     ImGui::SetTooltip("%s", variantLabel(*variantsOf(dragRow), step.pitch).c_str());
                 } else if(drag == Drag::Move && dragStep >= 0 && dragStep < static_cast<int>(row.steps.size())) {
-                    // By whole grid steps (keeping an off-grid hit's offset); Alt: freely.
+                    // By whole grid steps (keeping an off-grid hit's offset) while the timeline's
+                    // magnet is on; freely with it off, or with Alt.
                     double delta = pos - dragStartPos;
-                    if(!io.KeyAlt) delta = std::round(delta / grid) * grid;
+                    if(!io.KeyAlt && view.snapping()) delta = std::round(delta / grid) * grid;
                     double beat = std::fmod(dragStartBeat + delta, row.length);
                     if(beat < 0.0) beat += row.length;
                     auto moved = row.steps[static_cast<size_t>(dragStep)];

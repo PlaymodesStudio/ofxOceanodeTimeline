@@ -25,6 +25,7 @@ public:
     double pixelsToBeat(float pixels) const;
     static double snapBeat(double beat, bool enabled, double increment);
     double snapBeat(double beat) const { return snapBeat(beat, snapEnabled, snapBeats); }
+    bool snapping() const { return snapEnabled; }   // the timeline's magnet
     double displayGridBeats() const { return snapBeats > 0.0 ? snapBeats : 1.0; }
     double editIncrement() const { return snapBeats > 0.0 ? snapBeats : 1.0 / ppq; }
 
