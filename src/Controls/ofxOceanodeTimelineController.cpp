@@ -10972,8 +10972,9 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
 
         // Zoom: 1 fits the clip in the window.
         ImGui::SetNextItemWidth(160.0f);
-        ImGui::SliderFloat("##pianoWindowZoom", &pianoWindowZoom, 1.0f, 32.0f, "Zoom x%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Horizontal zoom: x1 fits the clip in the window.\nCmd/Ctrl + wheel zooms at the mouse, Shift + wheel scrolls.");
+        ImGui::SliderFloat("##pianoWindowZoom", &pianoWindowZoom, 1.0f, 64.0f, "Zoom x%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip(drumGrid ? "Horizontal zoom: x1 fits the clip in the window.\nThe wheel (or Cmd/Ctrl + wheel) zooms at the mouse; a sideways swipe or Shift + wheel scrolls."
+                                                    : "Horizontal zoom: x1 fits the clip in the window.\nCmd/Ctrl + wheel zooms at the mouse, Shift + wheel scrolls.");
         ImGui::SameLine();
         if(ImGui::SmallButton("Fit##pianoWindow")) { pianoWindowZoom = 1.0f; pianoWindowScrollX = 0.0f; }
         ImGui::SameLine();
@@ -11095,12 +11096,16 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         const bool canvasHovered = ImGui::IsItemHovered() && mouse.x >= zoneLeft;
         // (Over the keys, and with Alt over the notes, the wheel is the
         // roll's: up and down, Cmd/Ctrl to zoom the keys.)
+        // A drum grid has no keys to scroll: its wheel is the timeline's
+        // (vertical zooms at the mouse, horizontal or Shift scrolls).
         if(ImGui::IsItemHovered() && mouse.x >= zoneLeft && !ImGui::GetIO().KeyAlt) {
             const auto& io = ImGui::GetIO();
-            if(io.KeyCtrl && io.MouseWheel != 0.0f) {
+            const bool zoomKey = io.KeyCtrl || io.KeySuper;
+            const bool verticalMostly = std::abs(io.MouseWheel) > std::abs(io.MouseWheelH);
+            if(io.MouseWheel != 0.0f && !io.KeyShift && (zoomKey || (drumGrid && verticalMostly))) {
                 // Zoom keeping the beat under the mouse where it is.
                 const float before = pianoWindowZoom;
-                pianoWindowZoom = ofClamp(pianoWindowZoom * std::pow(1.2f, io.MouseWheel), 1.0f, 32.0f);
+                pianoWindowZoom = ofClamp(pianoWindowZoom * std::pow(1.2f, io.MouseWheel), 1.0f, 64.0f);
                 const float at = std::max(0.0f, mouse.x - zoneLeft);
                 pianoWindowScrollX = (pianoWindowScrollX + at) * (pianoWindowZoom / before) - at;
             } else {
@@ -11109,7 +11114,7 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
             }
         }
         // (A zoom this frame scrolls against the last frame's width: clamped again next frame.)
-        pianoWindowScrollX = ofClamp(pianoWindowScrollX, 0.0f, std::max(maxScroll, maxScroll * 32.0f));
+        pianoWindowScrollX = ofClamp(pianoWindowScrollX, 0.0f, std::max(maxScroll, maxScroll * 64.0f));
         const float scrollX = std::min(pianoWindowScrollX, maxScroll);
         const ImVec2 timelineMin(zoneLeft - scrollX - view.beatToPixels(clip->startBeat), canvasMin.y);
         const float clipX1 = zoneLeft - scrollX, clipX2 = clipX1 + contentPixels;
