@@ -945,7 +945,8 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                     {"slide", note.slide}
                 });
                 if(note.harmonyRelative)
-                    laneJson["pianoNotes"].back()["harmony"] = {note.harmonyDegree, note.harmonyOctave, note.harmonyOffset, note.harmonyPitch};
+                    laneJson["pianoNotes"].back()["harmony"] = {note.harmonyDegree, note.harmonyOctave, note.harmonyOffset, note.harmonyPitch,
+                                                                     note.harmonyAnchor >= 0 ? note.harmonyAnchor : note.harmonyPitch};
             }
             if(lane.pianoFollowAs != 0) laneJson["pianoFollowAs"] = lane.pianoFollowAs;
             laneJson["multiRowCount"] = lane.multiRowCount;
@@ -1859,12 +1860,19 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                                     std::clamp(noteJson.value("mutationGroup", 0), 0, kMaxMutationGroups - 1)
                                 });
                                 lane.pianoNotes.back().slide = noteJson.value("slide", false);
-                                if(noteJson.contains("harmony") && noteJson["harmony"].is_array() && noteJson["harmony"].size() == 4) {
+                                // (Not a Bass lane's: until 2026-12-25 its places counted
+                                // from the root, now from the chord's bass. Placed again
+                                // after load from the pitch it was saved at, which is
+                                // what it sounded, so nothing changes.)
+                                if(lane.pianoFollowAs != 2 && noteJson.contains("harmony") && noteJson["harmony"].is_array() && noteJson["harmony"].size() >= 4) {
                                     auto& note = lane.pianoNotes.back();
                                     const auto& h = noteJson["harmony"];
                                     note.harmonyRelative = true;
                                     note.harmonyDegree = h[0].get<int>(); note.harmonyOctave = h[1].get<int>();
                                     note.harmonyOffset = h[2].get<int>(); note.harmonyPitch = h[3].get<int>();
+                                    // (Its anchor, saved since 2026-12-25 (older builds read the first four);
+                                    // a file without it anchors where it sounded.)
+                                    note.harmonyAnchor = h.size() >= 5 && h[4].is_number_integer() ? h[4].get<int>() : note.harmonyPitch;
                                 }
                                 if(noteJson.contains("expression") && noteJson["expression"].is_object()) {
                                     const auto& fields=noteJson["expression"];

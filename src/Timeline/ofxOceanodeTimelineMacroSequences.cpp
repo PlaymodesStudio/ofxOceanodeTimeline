@@ -3788,6 +3788,7 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
                     mix(static_cast<uint64_t>(std::llround(note.startBeat * 960.0)));
                     mix(static_cast<uint64_t>(note.pitch * 4 + (note.harmonyRelative ? 1 : 0) + (note.slide ? 2 : 0)));
                     mix(static_cast<uint64_t>(note.harmonyPitch + 300));
+                    mix(static_cast<uint64_t>(note.harmonyAnchor + 300));
                 }
             }
     if(!anyFollowing) return 0;
@@ -3812,9 +3813,15 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
                         theory::placeOf(harmony, beat, lane.pianoFollowAs, note.pitch, note.harmonyDegree, note.harmonyOctave, note.harmonyOffset);
                         note.harmonyRelative = true;
                         note.harmonyPitch = note.pitch;
+                        note.harmonyAnchor = note.pitch;
                         continue;
                     }
-                    const int pitch = theory::pitchOf(harmony, beat, lane.pianoFollowAs, note.harmonyDegree, note.harmonyOctave, note.harmonyOffset);
+                    // (In the octave nearest where it was written: it keeps its
+                    // register, not climbing with a root that rose, and the same
+                    // chords always give the same notes, whatever came between.)
+                    int octave = note.harmonyOctave;
+                    const int anchor = note.harmonyAnchor >= 0 ? note.harmonyAnchor : note.harmonyPitch;
+                    const int pitch = theory::pitchNear(harmony, beat, lane.pianoFollowAs, note.harmonyDegree, octave, note.harmonyOffset, anchor);
                     if(pitch == note.pitch) continue;
                     ++changes;
                     if(!apply) continue;

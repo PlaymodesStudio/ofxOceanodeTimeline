@@ -184,7 +184,7 @@ int main(int, char**) {
         model.reharmonize(*seq);
         hh.chords[0] = theory::fromChord(g7, 0.0, 4.0);
         model.reharmonize(*seq);
-        check(pitches()[0] == 67 && pitches()[1] == 71, "F to G7: root and third follow (" + ofToString(pitches()[0]) + " " + ofToString(pitches()[1]) + ")");
+        check(pitches()[0] == 55 && pitches()[1] == 59, "F to G7: root and third follow, in the octave nearest C E G (" + ofToString(pitches()[0]) + " " + ofToString(pitches()[1]) + ")");
         check(pitches()[2] != 74, "The edited note kept its own place and moved too (" + ofToString(pitches()[2]) + ")");
         // One undo: the chord and the notes together.
         model.endTimelineEdit(*seq);
@@ -192,7 +192,7 @@ int main(int, char**) {
         hh.chords[0] = theory::fromChord(c, 0.0, 4.0);
         model.reharmonize(*seq);
         const auto inC = pitches();
-        check(model.endTimelineEdit(*seq) && model.undoTimelineEdit(*seq) && pitches()[0] == 67 && hh.chords[0].root == 7,
+        check(model.endTimelineEdit(*seq) && model.undoTimelineEdit(*seq) && pitches()[0] == 55 && hh.chords[0].root == 7,
               "Undo: back to G7, notes too");
         check(model.reharmonize(*seq, false) == 0, "Undone, nothing left to re-voice");
         check(inC[0] == 60, "(In C again before the undo)");
@@ -205,7 +205,7 @@ int main(int, char**) {
         check(model.endTimelineEdit(*seq), "The chord edit closed alone");
         model.serviceChannelRequests();
         check(!model.timelineEditOpen(*seq) && pitches()[0] == 60, "The update re-voiced the notes, folded into that step");
-        check(model.undoTimelineEdit(*seq) && hh.chords[0].root == 7 && pitches()[0] == 67, "One undo: the chord and the notes");
+        check(model.undoTimelineEdit(*seq) && hh.chords[0].root == 7 && pitches()[0] == 55, "One undo: the chord and the notes");
         model.serviceChannelRequests();
         check(model.reharmonize(*seq, false) == 0 && !model.timelineEditOpen(*seq), "Undone for good: nothing made again");
         check(model.redoTimelineEdit(*seq) && hh.chords[0].root == 0 && pitches()[0] == 60, "Redo: both again");

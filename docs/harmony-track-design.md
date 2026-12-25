@@ -518,3 +518,20 @@ one-octave keyboard of the notes it sounds (the bass brighter).
 - Still a rename: Mode, "A new key from here" (the chords are usually written
   when a modulation is marked), and the assistant's key tool (it writes the
   chords itself). A mode change that re-maps chords by degree is not built.
+
+## Follow: the short way, and bass from the bass (2026-12-25)
+
+- A chord change puts a following note in the octave nearest the pitch it
+  was written (or last edited) at (`harmonyAnchor`, saved as a fifth number in
+  the note's places; older files anchor where the note sounded): within a
+  tritone of it, not up from a root that rose. Under Db -> Bb a C5 melody note
+  became an Ab5 before, an Ab4 now. The same chords always give the same notes
+  (no drift over a cycle of edits); a tritone goes down. A pad moving C -> F
+  -> G7 keeps C E G's register: F A C above, G B below.
+- **Follow as Bass** counts from the chord's bass: a slash bass, or the tone the
+  Inv knob puts there, else the root. A C pedal under Db/C stays C when the
+  chord above becomes Bbm7/C (it became A before). So Inv now reaches Bass
+  lanes too.
+- Loading: a Bass lane's saved places (counted from the root before) are not
+  read; its notes are placed again from their saved pitch, which is what they
+  sounded, so an old file plays the same.

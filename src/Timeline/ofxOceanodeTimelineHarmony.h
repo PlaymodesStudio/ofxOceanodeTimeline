@@ -603,14 +603,18 @@ inline std::vector<HeldNote> partFromHarmony(const Data& h, double from, double 
 
 // The semitones above the root a following note counts its degrees in, at
 // `beat`: the chord's tones (0), its scale (1), or every semitone (2, bass
-// lines: the root and intervals above it). With no chord there, the key's
+// lines: from the chord's bass, a slash bass or else its root). With no chord there, the key's
 // scale from its tonic.
 inline std::vector<int> followSteps(const Data& h, double beat, int as, int& root) {
     std::vector<int> steps;
     const auto key = keyAt(h, beat);
     const auto* chord = chordAt(h, beat);
     if(as == 2) {
-        root = chord != nullptr ? harmonybox::pc(chord->root) : key.tonic;
+        // (From the chord's bass: a slash bass, or the tone an inversion puts
+        // there, else its root. A pedal under Db/C stays a C when the chord
+        // above it changes.)
+        root = chord == nullptr ? key.tonic
+             : harmonybox::pc(chord->bass >= 0 && !chord->scale ? chord->bass : chord->root);
         for(int s = 0; s < 12; ++s) steps.push_back(s);
         return steps;
     }
@@ -643,14 +647,28 @@ inline void placeOf(const Data& h, double beat, int as, int pitch, int& degree, 
 }
 // The pitch of a place at `beat` (a degree past the steps carries on into
 // the next octave).
-inline int pitchOf(const Data& h, double beat, int as, int degree, int octave, int offset) {
+inline int pitchOfUnclamped(const Data& h, double beat, int as, int degree, int octave, int offset) {
     int root = 0;
     const auto steps = followSteps(h, beat, as, root);
     const int n = static_cast<int>(steps.size());
-    if(n == 0) return std::clamp(root + 12 * octave + offset, 0, 127);
+    if(n == 0) return root + 12 * octave + offset;
     const int carry = degree >= 0 ? degree / n : -((-degree + n - 1) / n);
     const int d = degree - carry * n;
-    return std::clamp(root + 12 * (octave + carry) + steps[d] + offset, 0, 127);
+    return root + 12 * (octave + carry) + steps[d] + offset;
+}
+inline int pitchOf(const Data& h, double beat, int as, int degree, int octave, int offset) {
+    return std::clamp(pitchOfUnclamped(h, beat, as, degree, octave, offset), 0, 127);
+}
+// The place's pitch in the octave nearest `near` (the pitch the note was
+// written at): it stays within a tritone of it, not up to an octave up from a
+// root that rose. A tritone goes down. `octave` takes the octave it lands in.
+inline int pitchNear(const Data& h, double beat, int as, int degree, int& octave, int offset, int near) {
+    const int raw = pitchOfUnclamped(h, beat, as, degree, octave, offset);
+    int k = static_cast<int>(std::ceil((near - raw - 6) / 12.0));
+    while(raw + 12 * k > 127) --k;
+    while(raw + 12 * k < 0) ++k;
+    octave += k;
+    return std::clamp(raw + 12 * k, 0, 127);
 }
 // The chord sounding at `beat` voiced close upwards from near `pitch` (its
 // lowest note the chord's bass at or under it): the chord brush.

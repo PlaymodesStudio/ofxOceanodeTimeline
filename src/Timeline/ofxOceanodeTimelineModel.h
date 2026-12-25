@@ -299,8 +299,11 @@ struct ofxOceanodeTimelinePianoNote {
     // sits relative to it at its start (a degree of the chord or scale, the
     // octave, semitones off it), and the pitch that gave last. A pitch that
     // no longer equals harmonyPitch was edited: its place is read again.
+    // harmonyAnchor: the pitch it was placed at (written or edited); a chord
+    // change puts it in the octave nearest that, so it stays in its register
+    // whatever chords came between (-1: harmonyPitch).
     bool harmonyRelative = false;
-    int harmonyDegree = 0, harmonyOctave = 0, harmonyOffset = 0, harmonyPitch = -1;
+    int harmonyDegree = 0, harmonyOctave = 0, harmonyOffset = 0, harmonyPitch = -1, harmonyAnchor = -1;
 };
 
 // What changes in a piano note whose mutation roll passes. Each strength
