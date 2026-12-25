@@ -117,4 +117,8 @@ private:
     // The note whose properties menu (right-click on it) is open.
     int pianoMenuNoteIndex = -1;
     float pianoNumericValue = 0.0f;
+    // The places a roll is drawn in (0 inline, 1 its floating window): the
+    // frame each was last drawn, and the one input goes to while both are.
+    int placeDrawnFrame[2] = {-10, -10};
+    int inputPlace = 0;
 };

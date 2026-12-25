@@ -653,6 +653,225 @@ void ofxOceanodeTimelineDrumGridEditor::drawExtraTab(ofxOceanodeTimelineLaneEdit
 #endif
 }
 
+// ---- Mix tab ----------------------------------------------------------------
+namespace {
+// A toggle lit in `lit` while on (Mute, Solo).
+bool mixerFlag(const char* text, bool on, ImU32 lit, float width) {
+    if(on) ImGui::PushStyleColor(ImGuiCol_Button, lit);
+    const bool clicked = ImGui::Button(text, ImVec2(width, 0.0f));
+    if(on) ImGui::PopStyleColor();
+    return clicked;
+}
+// A gain fader (0..2, shown in dB; right-click: unity) and, right of it, a
+// peak meter (-60..+6 dB) when `meter` is not negative. True when changed.
+bool mixerFader(float& gain, float meter, ImU32 meterColor, float width, float height) {
+    const float scale = uiScale();
+    const float db = gain > 0.0001f ? 20.0f * std::log10(gain) : -INFINITY;
+    char text[16];
+    if(std::isinf(db)) std::snprintf(text, sizeof(text), "-inf");
+    else std::snprintf(text, sizeof(text), "%+.1f", db);
+    const bool metered = meter >= 0.0f;
+    const float faderWidth = metered ? std::max(8.0f, width * 0.6f) : width;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    bool changed = ImGui::VSliderFloat("##mixFader", ImVec2(faderWidth, height), &gain, 0.0f, 2.0f, text);
+    if(ImGui::IsItemClicked(ImGuiMouseButton_Right)) { gain = 1.0f; changed = true; }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s dB\nRight-click: 0 dB", text);
+    if(metered) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float mx = at.x + faderWidth + 3.0f * scale, mw = std::max(3.0f, width - faderWidth - 3.0f * scale);
+        dl->AddRectFilled(ImVec2(mx, at.y), ImVec2(mx + mw, at.y + height), IM_COL32(24, 24, 28, 255), 2.0f);
+        const float mdb = meter > 0.00001f ? 20.0f * std::log10(meter) : -80.0f;
+        const float k = ofClamp((mdb + 60.0f) / 66.0f, 0.0f, 1.0f);
+        const ImU32 color = mdb > 0.0f ? IM_COL32(230, 80, 60, 255) : mdb > -6.0f ? IM_COL32(230, 200, 80, 255) : meterColor;
+        if(k > 0.0f) dl->AddRectFilled(ImVec2(mx, at.y + height * (1.0f - k)), ImVec2(mx + mw, at.y + height), color, 2.0f);
+        const float zero = at.y + height * (1.0f - 60.0f / 66.0f);
+        dl->AddLine(ImVec2(mx - 1.0f, zero), ImVec2(mx + mw + 1.0f, zero), IM_COL32(150, 150, 160, 160));
+    }
+    return changed;
+}
+std::string panText(float pan) {
+    if(std::abs(pan) < 0.005f) return "C";
+    char text[16];
+    std::snprintf(text, sizeof(text), "%s%.0f", pan < 0.0f ? "L" : "R", std::abs(pan) * 100.0f);
+    return text;
+}
+}
+
+void ofxOceanodeTimelineDrumGridEditor::drawMixerTab(ofxOceanodeTimelineLaneEditorContext& context) {
+    auto& lane = context.lane;
+    const float scale = uiScale();
+    int voices = 0;
+    std::vector<std::string> names;
+    std::vector<ofColor> colors;
+    ofxOceanodeTimelineInstrument instrument;
+    const bool hasInstrument = context.timeline.drumGridInstrument(context.track, lane, voices, names, nullptr, &colors, &instrument);
+#ifdef OFXOCEANODE_HAS_TIMELINE_MIXER
+    const bool kitMixer = hasInstrument && !instrument.mixer.empty();
+    if(kitMixer && instrument.wantMeters) instrument.wantMeters();
+#else
+    const bool kitMixer = false;
+#endif
+    const int focused = focusedRow(lane);
+    auto rowOfSlot = [&](int slot) {
+        for(int r = 0; r < static_cast<int>(lane.drumRows.size()); ++r)
+            if(lane.drumRows[static_cast<size_t>(r)].slot == slot) return r;
+        return -1;
+    };
+
+    // One strip per pad (kit mixer) or per row, then the kit's master.
+    struct Strip {
+        std::string name;
+        ofColor color;
+        int row = -1;   // the lane row it plays, -1: none
+        float* level = nullptr; float* pan = nullptr; bool* mute = nullptr; bool* solo = nullptr;
+        float meter = -1.0f;
+    };
+    std::vector<Strip> strips;
+    // Values edited this frame, written back to their parameters after.
+    std::vector<float> levels, pans;
+    std::unique_ptr<bool[]> mutes, solos;
+#ifdef OFXOCEANODE_HAS_TIMELINE_MIXER
+    const size_t count = kitMixer ? instrument.mixer.size() : lane.drumRows.size();
+#else
+    const size_t count = lane.drumRows.size();
+#endif
+    levels.assign(count + 1, 1.0f); pans.assign(count, 0.0f);
+    mutes.reset(new bool[count + 1]()); solos.reset(new bool[count + 1]());
+    for(size_t i = 0; i < count; ++i) {
+        Strip s;
+#ifdef OFXOCEANODE_HAS_TIMELINE_MIXER
+        if(kitMixer) {
+            const auto& m = instrument.mixer[i];
+            s.name = m.name; s.color = m.color; s.row = rowOfSlot(m.row);
+            if(m.level) { levels[i] = m.level->get(); s.level = &levels[i]; s.meter = m.meter; }
+            if(m.pan) { pans[i] = m.pan->get(); s.pan = &pans[i]; }
+            if(m.mute) { mutes[i] = m.mute->get(); s.mute = &mutes[i]; }
+            if(m.solo) { solos[i] = m.solo->get(); s.solo = &solos[i]; }
+            strips.push_back(s);
+            continue;
+        }
+#endif
+        const auto& row = lane.drumRows[i];
+        s.name = row.name.empty() ? "Row " + ofToString(i + 1) : row.name;
+        s.color = DrumGrid::rowColor(colors, row, context.track.color);
+        s.row = static_cast<int>(i);
+        mutes[i] = row.mute; solos[i] = row.solo;
+        s.mute = &mutes[i];
+        s.solo = &solos[i];
+        strips.push_back(s);
+    }
+    float* master = nullptr;
+#ifdef OFXOCEANODE_HAS_TIMELINE_MIXER
+    if(kitMixer && instrument.mixerMaster) { levels[count] = instrument.mixerMaster->get(); master = &levels[count]; }
+#endif
+    if(strips.empty()) { ImGui::TextDisabled("No rows"); return; }
+
+    // Strip width: the panel shared out, within limits; past them it scrolls.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const int columns = static_cast<int>(strips.size()) + (master ? 1 : 0);
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float gap = 3.0f * scale;
+    const float stripWidth = ofClamp((available - gap * (columns - 1) - style.ScrollbarSize * 0.5f) / columns,
+                                     30.0f * scale, 58.0f * scale);
+    const float lineHeight = ImGui::GetFrameHeight();
+    const float faderHeight = ofClamp(ImGui::GetContentRegionAvail().y - lineHeight * 5.0f - style.ScrollbarSize,
+                                      80.0f * scale, 220.0f * scale);
+    const float childHeight = faderHeight + (kitMixer ? lineHeight * 3.0f : lineHeight * 2.0f) +
+                              style.ItemSpacing.y * 4.0f + style.ScrollbarSize + 4.0f * scale;
+
+    ImGui::BeginChild("##drumMixer", ImVec2(0.0f, childHeight), false, ImGuiWindowFlags_HorizontalScrollbar);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, style.ItemSpacing.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f * scale, style.FramePadding.y));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    // The name: a colour bar and as much of the name as fits (click: focus its row).
+    auto nameCell = [&](const std::string& name, const ofColor& color, bool isFocused, int row) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const ImVec2 size(stripWidth, lineHeight);
+        ImGui::InvisibleButton("##mixName", size);
+        const bool hovered = ImGui::IsItemHovered();
+        if(ImGui::IsItemClicked() && row >= 0) focusedRows[lane.id] = row;
+        if(hovered) ImGui::SetTooltip("%s%s", name.c_str(), row >= 0 ? "\nClick: edit this row" : "");
+        const ImU32 fill = IM_COL32(color.r, color.g, color.b, isFocused ? 255 : (hovered ? 200 : 150));
+        dl->AddRectFilled(at, ImVec2(at.x + size.x, at.y + 3.0f * scale), fill, 1.0f);
+        if(isFocused) dl->AddRectFilled(ImVec2(at.x, at.y + 3.0f * scale), ImVec2(at.x + size.x, at.y + size.y),
+                                        IM_COL32(color.r, color.g, color.b, 45), 2.0f);
+        // Trim to the cell.
+        std::string text = name;
+        while(text.size() > 1 && ImGui::CalcTextSize(text.c_str()).x > size.x - 4.0f * scale) text.pop_back();
+        const float tx = at.x + std::max(2.0f * scale, (size.x - ImGui::CalcTextSize(text.c_str()).x) * 0.5f);
+        dl->AddText(ImVec2(tx, at.y + (size.y - ImGui::GetTextLineHeight()) * 0.5f + 1.5f * scale),
+                    isFocused ? IM_COL32(255, 255, 255, 255) : IM_COL32(200, 200, 205, 255), text.c_str());
+    };
+    const float half = (stripWidth - gap) * 0.5f;
+    for(size_t i = 0; i < strips.size(); ++i) {
+        auto& s = strips[i];
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::BeginGroup();
+        nameCell(s.name, s.color, s.row >= 0 && s.row == focused, s.row);
+        if(kitMixer) {
+            if(s.pan) {
+                ImGui::SetNextItemWidth(stripWidth);
+                const std::string text = panText(*s.pan);
+                ImGui::SliderFloat("##mixPan", s.pan, -1.0f, 1.0f, text.c_str());
+                if(ImGui::IsItemClicked(ImGuiMouseButton_Right)) *s.pan = 0.0f;
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Pan %s\nRight-click: centre", text.c_str());
+            } else {
+                ImGui::Dummy(ImVec2(stripWidth, lineHeight));
+            }
+            if(s.level) mixerFader(*s.level, s.meter, IM_COL32(s.color.r, s.color.g, s.color.b, 230), stripWidth, faderHeight);
+            else ImGui::Dummy(ImVec2(stripWidth, faderHeight));
+        }
+        if(s.mute) {
+            if(mixerFlag("M", *s.mute, IM_COL32(190, 90, 70, 255), s.solo ? half : stripWidth)) *s.mute = !*s.mute;
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Mute");
+        }
+        if(s.solo) {
+            if(s.mute) ImGui::SameLine();
+            if(mixerFlag("S", *s.solo, IM_COL32(200, 170, 60, 255), s.mute ? half : stripWidth)) *s.solo = !*s.solo;
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Solo");
+        }
+        ImGui::EndGroup();
+        ImGui::PopID();
+        ImGui::SameLine();
+    }
+    if(master) {
+        ImGui::PushID("master");
+        ImGui::BeginGroup();
+        nameCell("Master", ofColor(200, 200, 205), false, -1);
+        ImGui::Dummy(ImVec2(stripWidth, lineHeight));
+        mixerFader(*master, -1.0f, 0, stripWidth, faderHeight);
+        ImGui::EndGroup();
+        ImGui::PopID();
+    } else {
+        ImGui::NewLine();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::EndChild();
+
+    // Back to the parameters (only what changed: the node's listeners send it).
+    for(size_t i = 0; i < count; ++i) {
+#ifdef OFXOCEANODE_HAS_TIMELINE_MIXER
+        if(kitMixer) {
+            const auto& m = instrument.mixer[i];
+            if(m.level && m.level->get() != levels[i]) m.level->set(levels[i]);
+            if(m.pan && m.pan->get() != pans[i]) m.pan->set(pans[i]);
+            if(m.mute && m.mute->get() != mutes[i]) m.mute->set(mutes[i]);
+            if(m.solo && m.solo->get() != solos[i]) m.solo->set(solos[i]);
+            continue;
+        }
+#endif
+        auto& row = lane.drumRows[i];
+        row.mute = mutes[i];
+        row.solo = solos[i];
+    }
+#ifdef OFXOCEANODE_HAS_TIMELINE_MIXER
+    if(master && instrument.mixerMaster->get() != *master) instrument.mixerMaster->set(*master);
+#endif
+    if(kitMixer) ImGui::TextDisabled("The kit's own mixer (saved with it).\nRow Mute / Solo: the grid's row headers.");
+    else ImGui::TextDisabled(hasInstrument ? "The instrument has no mixer: the rows' Mute / Solo."
+                                           : "No instrument on the Gate target: the rows' Mute / Solo.");
+}
+
 void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditorContext& context,
                                                    const ofxOceanodeTimelineLaneCanvas& canvas) {
     auto& lane = context.lane;
@@ -673,6 +892,10 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
     for(auto& row : lane.drumRows) DrumGrid::normalizeRow(row);
     const int rowCount = static_cast<int>(lane.drumRows.size());
     const int focused = focusedRow(lane);
+    // A drag belongs to the place it started in: the same lane can be edited
+    // inline and in its floating window, both drawn by this editor.
+    const std::string dragKey = lane.id + (canvas.floatingWindow ? "\x01window" : "");
+    const bool ownDrag = drag != Drag::None && dragLaneId == dragKey;
     StripMode mode = stripModes.count(lane.id) ? stripModes[lane.id] : StripMode::Velocity;
     const double grid = context.timeline.drumStepBeats(lane);
     // Each row in its pad's colour (the instrument's rowColors), else the track's.
@@ -1164,7 +1387,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
             if(row.length <= content + 1e-9) {
                 const float x = xOf(row.length, cycle);
                 if(x >= left - 4.0f && x <= right + 4.0f) {
-                    const bool active = drag == Drag::Length && dragLaneId == lane.id && dragRow == r;
+                    const bool active = drag == Drag::Length && dragLaneId == dragKey && dragRow == r;
                     dl->AddLine(ImVec2(x, y1), ImVec2(x, y2), rowAlpha(r, 255), 3.0f * scale);
                     const float handleHeight = std::min(y2 - y1, 14.0f * scale);
                     const float hy = (y1 + y2 - handleHeight) * 0.5f;
@@ -1272,13 +1495,13 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
     const bool inputAllowed = !canvas.displayOnly && !anyPopup && popupFramesClosed >= 2 && rowCount > 0;
     const bool windowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     const bool overHeader = windowHovered && hoverRect(ImVec2(headerLeft, top), ImVec2(headerRight, gridBottom));
-    const bool overGrid = (canvas.hovered || drag != Drag::None) && hoverRect(ImVec2(left, top), ImVec2(right, gridBottom));
+    const bool overGrid = (canvas.hovered || ownDrag) && hoverRect(ImVec2(left, top), ImVec2(right, gridBottom));
     int tabUnderMouse = -1;
     if(stripHeight > 0.0f && windowHovered)
         for(int t = 0; t < kModes; ++t)
             if(hoverRect(ImVec2(tabRects[static_cast<size_t>(t)].x1, stripTop), ImVec2(tabRects[static_cast<size_t>(t)].x2, stripTop + tabHeight)))
                 tabUnderMouse = t;
-    const bool overStrip = stripHeight > 0.0f && tabUnderMouse < 0 && (canvas.hovered || drag != Drag::None) &&
+    const bool overStrip = stripHeight > 0.0f && tabUnderMouse < 0 && (canvas.hovered || ownDrag) &&
                            hoverRect(ImVec2(left, barsTop), ImVec2(right, stripBottom));
     auto rowAtY = [&](float y) {
         if(rowHeight <= 0.0f) return -1;
@@ -1338,7 +1561,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
     };
 
     if(!canvas.displayOnly && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        if(drag == Drag::Pending && dragLaneId == lane.id && dragRow >= 0 && dragRow < rowCount) {
+        if(drag == Drag::Pending && dragLaneId == dragKey && dragRow >= 0 && dragRow < rowCount) {
             // A click: remove the grabbed hit, or add one on the pressed cell.
             auto& row = lane.drumRows[static_cast<size_t>(dragRow)];
             if(dragStep >= 0 && dragStep < static_cast<int>(row.steps.size())) {
@@ -1353,7 +1576,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                 if(removedLaneId == lane.id) removedLaneId.clear();
             }
         }
-        if(dragLaneId == lane.id) drag = Drag::None;
+        if(dragLaneId == dragKey) drag = Drag::None;
     }
 
     if(inputAllowed) {
@@ -1442,14 +1665,14 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                     DrumGrid::normalizeRow(row);
                 } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     drag = Drag::Length;
-                    dragLaneId = lane.id;
+                    dragLaneId = dragKey;
                     dragRow = handleRow;
                     dragLengthCycle = handleCycle;
                     focusedRows[lane.id] = handleRow;
                 } else ImGui::SetTooltip("End of the row's cycle: drag to change its length (Alt: free).\n"
                                          "Double-click: as long as the clip. Hits past it are kept, silent.");
             }
-            if(drag == Drag::Length && dragLaneId == lane.id && dragRow >= 0 && dragRow < rowCount) {
+            if(drag == Drag::Length && dragLaneId == dragKey && dragRow >= 0 && dragRow < rowCount) {
                 auto& row = lane.drumRows[static_cast<size_t>(dragRow)];
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
                 if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
@@ -1488,7 +1711,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                 if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     focusedRows[lane.id] = edge->row;
                     drag = Drag::Stretch;
-                    dragLaneId = lane.id;
+                    dragLaneId = dragKey;
                     dragRow = edge->row;
                     dragStep = edge->step;
                     dragLengthCycle = edge->cycle;
@@ -1497,7 +1720,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                 } else ImGui::SetTooltip("%s\nCmd-drag the end: stretch (longer = slower and lower; the end snaps to the grid, Alt: free)",
                                          stretchText(step.duration).c_str());
             }
-            if(drag == Drag::Stretch && dragLaneId == lane.id && dragRow >= 0 && dragRow < rowCount && hasSound(dragRow)) {
+            if(drag == Drag::Stretch && dragLaneId == dragKey && dragRow >= 0 && dragRow < rowCount && hasSound(dragRow)) {
                 auto& row = lane.drumRows[static_cast<size_t>(dragRow)];
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
                 if(ImGui::IsMouseDown(ImGuiMouseButton_Left) && dragStep >= 0 && dragStep < static_cast<int>(row.steps.size())) {
@@ -1530,7 +1753,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                 if(r >= 0 && sourceAtX(mouse.x, sourceBeat)) {
                     auto& row = lane.drumRows[static_cast<size_t>(r)];
                     focusedRows[lane.id] = r;
-                    dragLaneId = lane.id;
+                    dragLaneId = dragKey;
                     dragRow = r;
                     dragStartPos = patternPos(row, sourceBeat);
                     dragCellBeat = std::floor(dragStartPos / grid) * grid;
@@ -1562,7 +1785,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                     } else drag = Drag::Pending;
                 }
             }
-            if(dragLaneId == lane.id && ImGui::IsMouseDown(ImGuiMouseButton_Left) && dragRow >= 0 && dragRow < rowCount &&
+            if(dragLaneId == dragKey && ImGui::IsMouseDown(ImGuiMouseButton_Left) && dragRow >= 0 && dragRow < rowCount &&
                (drag == Drag::Pending || drag == Drag::Paint || drag == Drag::Erase || drag == Drag::Velocity || drag == Drag::Move ||
                 drag == Drag::Variant)) {
                 auto& row = lane.drumRows[static_cast<size_t>(dragRow)];
@@ -1687,7 +1910,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                 if(overStrip && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     const int index = barAt(mouse.x);
                     if(index >= 0) {
-                        dragLaneId = lane.id;
+                        dragLaneId = dragKey;
                         dragRow = focused;
                         dragStep = index;
                         dragStartY = mouse.y;
@@ -1699,7 +1922,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                         if(drag == Drag::Strip) setBar(row.steps[static_cast<size_t>(index)], valueAtY(mouse.y));
                     }
                 }
-                if(dragLaneId == lane.id && dragRow == focused && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+                if(dragLaneId == dragKey && dragRow == focused && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
                    (drag == Drag::Strip || drag == Drag::StripFine)) {
                     if(drag == Drag::StripFine && dragStep >= 0 && dragStep < static_cast<int>(row.steps.size())) {
                         auto& step = row.steps[static_cast<size_t>(dragStep)];

@@ -11029,6 +11029,12 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
                     ImGui::EndTabItem();
                 }
             }
+            if(const char* mixerTab = laneEditor.mixerTabLabel()) {
+                if(ImGui::BeginTabItem(mixerTab)) {
+                    laneEditor.drawMixerTab(context);
+                    ImGui::EndTabItem();
+                }
+            }
             if(const char* toolTab = laneEditor.toolTabLabel()) {
                 if(ImGui::BeginTabItem(toolTab)) {
                     laneEditor.drawToolTab(context);
@@ -11763,9 +11769,13 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
             editorRowClipId = clip->id;
         }
     };
-    // (A lane open in the floating piano roll is edited there: here it only shows.)
+    // A lane open in the floating window stays editable here too: a piano
+    // roll or Drum Grid keeps its drags apart per place. Other kinds are
+    // edited in the window only.
     const bool inPianoWindow = pianoRollWindowShows(lane->id);
-    const bool isFocused = focusedTrack && lane->id == editorState.editorLaneId && !inPianoWindow;
+    const bool editableBoth = lane->type == ofxOceanodeTimelineLaneType::PianoRoll ||
+                              lane->type == ofxOceanodeTimelineLaneType::DrumGrid;
+    const bool isFocused = focusedTrack && lane->id == editorState.editorLaneId && (!inPianoWindow || editableBoth);
     const auto view = editorView(timeline, fallbackBpm, endBeat);
     ofxOceanodeTimelineLaneEditorContext context{timeline, *container, scope(timeline), track, *clip, *lane,
                                                view, editorState.editorLaneId, isFocused, {}, targets.paths, targets.groups};
@@ -12308,6 +12318,12 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
                 ImGui::EndTabItem();
             }
         }
+        if(const char* mixerTab = laneEditor.mixerTabLabel()) {
+            if(ImGui::BeginTabItem(mixerTab)) {
+                laneEditor.drawMixerTab(context);
+                ImGui::EndTabItem();
+            }
+        }
         if(const char* toolTab = laneEditor.toolTabLabel()) {
             if(ImGui::BeginTabItem(toolTab)) {
                 laneEditor.drawToolTab(context);
@@ -12351,7 +12367,9 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
     {
         ofxOceanodeTimelineLaneCanvas canvas{editorMin, editorMax, timelineMin,
                                              zoneLeft, left, right, editorCanvasHovered, beatPosition};
-        canvas.displayOnly = inPianoWindow;
+        // A Drum Grid stays editable here while its floating window is open
+        // (both edit the same lane; its drags are kept per place).
+        canvas.displayOnly = inPianoWindow && lane->type != ofxOceanodeTimelineLaneType::DrumGrid;
         laneEditor.drawCanvas(context, canvas);
     }
     canvasHoverBlocked = false;

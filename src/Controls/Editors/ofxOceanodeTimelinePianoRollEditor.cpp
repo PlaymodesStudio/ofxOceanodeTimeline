@@ -654,8 +654,20 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     auto* lane = &context.lane;
     const auto& view = context.view;
     auto& editorLaneId = context.focusedLaneId;
-    const bool isFocused = context.focused;
-    updateMonitoring(timeline, sequence, context.focusedLaneId);
+    // A lane shown both inline and in its floating window is drawn twice a
+    // frame by this one editor, with one drag state: only the place pressed
+    // in last takes input while the other is shown too (both show the notes
+    // and the selection).
+    const int place = canvas.floatingWindow ? 1 : 0;
+    const int frame = ImGui::GetFrameCount();
+    placeDrawnFrame[place] = frame;
+    if((ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) &&
+       hoverRect(canvas.min, canvas.max))
+        inputPlace = place;
+    const bool otherPlaceShown = placeDrawnFrame[1 - place] >= frame - 1;
+    const bool laneFocused = context.focused;
+    const bool isFocused = laneFocused && (!otherPlaceShown || inputPlace == place);
+    if(!otherPlaceShown || inputPlace == place) updateMonitoring(timeline, sequence, context.focusedLaneId);
     // The tools keep the lane's notes in step (an arpeggio follows its chords
     // and curves), whichever tab is shown.
     for(const auto& tool : ofxOceanodeTimelinePianoTools()) {
@@ -1188,7 +1200,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             const bool shown = soundingPitch >= lowPitch && soundingPitch <= highPitch;
             const float y2 = rollBottom - (soundingPitch - lowPitch) * pitchHeight;
             const float y1 = y2 - pitchHeight + noteInset;
-            const bool selected = isFocused && pianoSelectedNoteIndices.count(static_cast<int>(noteIndex)) > 0;
+            const bool selected = laneFocused && pianoSelectionLaneId == lane->id && pianoSelectedNoteIndices.count(static_cast<int>(noteIndex)) > 0;
             if(soundingPitch != note.pitch && note.pitch >= lowPitch && note.pitch <= highPitch) {
                 // the ghost: where the note is stored
                 const float gy2 = rollBottom - (note.pitch - lowPitch) * pitchHeight;

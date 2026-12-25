@@ -147,6 +147,9 @@ public:
     // An optional extra properties tab of the lane type (nullptr: none).
     virtual const char* extraTabLabel() const { return nullptr; }
     virtual void drawExtraTab(ofxOceanodeTimelineLaneEditorContext& context) {}
+    // A further tab after it (Drum Grid: "Mix", the kit's mixer); null: none.
+    virtual const char* mixerTabLabel() const { return nullptr; }
+    virtual void drawMixerTab(ofxOceanodeTimelineLaneEditorContext& context) {}
     // A tab for generators other addons registered for the lane type, when
     // the type has its extra tab taken (the Drum Grid's Row tab).
     virtual const char* toolTabLabel() const { return nullptr; }

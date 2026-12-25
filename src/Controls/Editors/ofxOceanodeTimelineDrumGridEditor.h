@@ -23,6 +23,10 @@ public:
     // "Row" tab: the focused row's settings and which parameter the strip edits.
     const char* extraTabLabel() const override { return "Row"; }
     void drawExtraTab(ofxOceanodeTimelineLaneEditorContext& context) override;
+    // "Mix" tab: a small mixer, a strip per kit pad (the instrument's own
+    // level, pan, mute, solo and meter), or the rows' mute / solo without one.
+    const char* mixerTabLabel() const override { return "Mix"; }
+    void drawMixerTab(ofxOceanodeTimelineLaneEditorContext& context) override;
     // Generators other addons registered (ofxOceanodeTimelineDrumTools): a tab of their own.
     const char* toolTabLabel() const override;
     void drawToolTab(ofxOceanodeTimelineLaneEditorContext& context) override;
