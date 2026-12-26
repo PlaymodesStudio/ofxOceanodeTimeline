@@ -10929,8 +10929,22 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
     const ImVec2 windowMouse = ImGui::GetIO().MousePos;
     const bool overHeaders = drumGrid && windowMouse.x >= pianoWindowHeaderMin.x && windowMouse.x < pianoWindowHeaderMax.x &&
                              windowMouse.y >= pianoWindowHeaderMin.y && windowMouse.y < pianoWindowHeaderMax.y;
+    // Cmd+Z / Shift+Cmd+Z in this window: the timeline window's keys only
+    // reach it while that one has focus, which a docked roll takes from it.
+    // Stepped after End: undo replaces the clip and lane drawn here.
+    bool historyRequested = false;
+    bool historyRedo = false;
     if(ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                                           (overHeaders ? ImGuiWindowFlags_NoMove : ImGuiWindowFlags_None))) {
+        const auto& historyIO = ImGui::GetIO();
+        if(!timeline.isEditLocked() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+           !historyIO.WantTextInput && !ImGui::IsAnyItemActive() &&
+           !ImGui::IsMouseDown(0) && !ImGui::IsMouseDown(1) && !historyIO.KeyAlt &&
+           !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+           (historyIO.KeyCtrl || historyIO.KeySuper) && ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+            historyRequested = true;
+            historyRedo = historyIO.KeyShift;
+        }
         // Space plays the clip's range in a loop, from its start; again, it
         // pauses and the timeline's loop is back as it was. (Before the edit
         // lock's guard, which hides the keys: a locked timeline still plays.)
@@ -11145,6 +11159,7 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         ImGui::Dummy(ImVec2(canvasWidth, scrollbarHeight));
     }
     ImGui::End();
+    if(historyRequested) restoreHistory(timeline, historyRedo);
     if(!open) close();
 }
 
