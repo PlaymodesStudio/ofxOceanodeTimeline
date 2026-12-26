@@ -1415,7 +1415,11 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     const double timelineBeat = beatAtOffset(mouse.x - timelineMin.x);
     double sourceBeat = timelineToSourceBeat(*clip, timelineBeat);
     const int pitch = ofClamp(highPitch - static_cast<int>((mouse.y - rollTop) / pitchHeight), lowPitch, highPitch);
-    const double snappedSource = lane->pianoSnapToGrid ? std::round(sourceBeat / grid) * grid : sourceBeat;
+    // Notes snap when the lane's Snap and the timeline's magnet are both on (Alt: free),
+    // so a docked roll, which has no Snap checkbox in view, still follows the magnet.
+    const bool pianoSnap = lane->pianoSnapToGrid && view.snapping() && !ImGui::GetIO().KeyAlt;
+    const double minNoteBeats = pianoSnap ? grid : 1.0 / kPPQ;
+    const double snappedSource = pianoSnap ? std::round(sourceBeat / grid) * grid : sourceBeat;
     auto hitPianoValueHandle = [&]() {
         int result = -1;
         float nearestDistance = 8.0f;
@@ -1840,8 +1844,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     if(pianoDragNoteIndex >= 0 && pianoDragNoteIndex < static_cast<int>(lane->pianoNotes.size()) && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         auto& note = lane->pianoNotes[pianoDragNoteIndex];
         if(pianoDragMode == PianoDragMode::Resize) {
-            const double end = lane->pianoSnapToGrid ? std::round(sourceBeat / grid) * grid : sourceBeat;
-            const double anchorDuration = std::max(grid, end - note.startBeat);
+            const double end = pianoSnap ? std::round(sourceBeat / grid) * grid : sourceBeat;
+            const double anchorDuration = std::max(minNoteBeats, end - note.startBeat);
             const auto anchorEntry = std::find_if(pianoDragSnapshot.begin(), pianoDragSnapshot.end(),
                 [&](const auto& entry) { return entry.index == pianoDragNoteIndex; });
             if(pianoInsertionDrag || pianoDragSnapshot.size() <= 1 || anchorEntry == pianoDragSnapshot.end()) {
@@ -1859,7 +1863,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             // to the mouse -- that's what keeps a multi-note selection's
             // shape intact while dragging it.
             const double newAnchorStart = sourceBeat - pianoDragBeatOffset;
-            const double snappedAnchorStart = std::max(0.0, lane->pianoSnapToGrid
+            const double snappedAnchorStart = std::max(0.0, pianoSnap
                 ? std::round(newAnchorStart / grid) * grid : newAnchorStart);
             const double deltaBeat = snappedAnchorStart - pianoDragAnchorStartBeat;
             const int deltaPitch = pitch - pianoDragAnchorPitch;

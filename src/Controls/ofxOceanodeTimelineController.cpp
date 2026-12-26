@@ -2646,7 +2646,7 @@ void ofxOceanodeTimelineController::draw() {
     // ---- Grid and snap | right edge tool | view | output timing | tracks ----
     groupSeparator();
     if(iconButton("##tbSnapToggle", ToolIcon::Magnet,
-                  snapEnabled ? "Snap to grid: on (clips, markers, loop, playhead)" : "Snap to grid: off",
+                  snapEnabled ? "Snap to grid: on (clips, markers, loop, playhead, notes)" : "Snap to grid: off",
                   snapEnabled, IM_COL32(235, 95, 95, 255)))
         snapEnabled = !snapEnabled;
     ImGui::SameLine(0.0f, 4.0f);
