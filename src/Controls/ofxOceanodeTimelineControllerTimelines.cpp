@@ -573,6 +573,26 @@ void ofxOceanodeTimelineController::drawTimelineActions(ofxOceanodeTimelineManag
         }
     }
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("New, duplicate, rename, color, playback settings, timebase, sync, delete, load a clip, open in a window, render audio");
+    // The render's hooks, set whenever this toolbar is drawn: a render can be
+    // started without this menu (Render Audio's window, a debug trigger).
+    if(ofxOceanodeTimelineRender::menuProvider() && timeline.timelineExists(shown)) {
+        auto& host = ofxOceanodeTimelineRender::host();
+        std::weak_ptr<ofxOceanodeContainer> root = container;
+        host.globalBeat = [root]() {
+            auto locked = root.lock();
+            return locked != nullptr ? locked->getTransportState().beatPosition : 0.0;
+        };
+        host.suspendLoops = [root, manager = &timeline](bool suspended) {
+            ofxOceanodeTimelineManager::setLoopsSuspended(suspended);
+            // The nodes' loop views too, before the render's first frame.
+            if(root.lock() != nullptr) manager->publishLoopViews();
+        };
+        host.seekGlobalBeat = [root](double beat) {
+            auto locked = root.lock();
+            if(locked == nullptr) return;
+            if(auto transport = locked->getTransport()) transport->seekToBeat(std::max(0.0, beat));
+        };
+    }
     if(ImGui::BeginPopup("##timelineActionsMenu")) {
         const std::string canvas = rootCanvas(shown.canvas) ? std::string() : shown.canvas;
         // Both through the New Timeline dialog (name, colour, owner), shown in this window.
@@ -734,22 +754,6 @@ void ofxOceanodeTimelineController::drawTimelineActions(ofxOceanodeTimelineManag
         if(ImGui::MenuItem("Open in a new window", nullptr, false, timeline.timelineExists(shown))) timeline.openTimelineWindow(shown);
         // Render Audio... (an audio addon's, when one is there)
         if(ofxOceanodeTimelineRender::menuProvider() && timeline.timelineExists(shown)) {
-            auto& host = ofxOceanodeTimelineRender::host();
-            std::weak_ptr<ofxOceanodeContainer> root = container;
-            host.globalBeat = [root]() {
-                auto locked = root.lock();
-                return locked != nullptr ? locked->getTransportState().beatPosition : 0.0;
-            };
-            host.suspendLoops = [root, manager = &timeline](bool suspended) {
-                ofxOceanodeTimelineManager::setLoopsSuspended(suspended);
-                // The nodes' loop views too, before the render's first frame.
-                if(root.lock() != nullptr) manager->publishLoopViews();
-            };
-            host.seekGlobalBeat = [root](double beat) {
-                auto locked = root.lock();
-                if(locked == nullptr) return;
-                if(auto transport = locked->getTransport()) transport->seekToBeat(std::max(0.0, beat));
-            };
             ofxOceanodeTimelineRenderRange range;
             range.timelineName = timeline.timelineName(shown);
             if(const auto* play = timeline.playSettings(shown)) {
