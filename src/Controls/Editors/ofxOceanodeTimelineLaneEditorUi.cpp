@@ -125,8 +125,10 @@ ImU32 mutedTrackColor(const ofColor& color, float brightness, float saturation) 
 }
 
 bool hoverRect(const ImVec2& min, const ImVec2& max) {
+    // (Not through a popup opened from the canvas: a menu over a clip takes its own clicks.)
     return !canvasHoverBlocked &&
-           ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+           ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem |
+                                  ImGuiHoveredFlags_NoPopupHierarchy) &&
            ImGui::IsMouseHoveringRect(min, max);
 }
 

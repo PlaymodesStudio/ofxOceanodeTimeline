@@ -8811,6 +8811,8 @@ void ofxOceanodeTimelineController::draw() {
     // selection-based editor. Gated to this child window so it doesn't fire
     // for the Group/Ungroup toolbar buttons above it (those are outside
     // "##TimelineViewport" and handle the click themselves).
+    // A click in a menu opened from here (a clip's Group / Merge) is not
+    // one: it would empty the selection the menu item acts on.
     // A click inside the clip editor is editing that clip, not empty space:
     // keep the selection so S / Delete / Group still act on it.
     const bool clickInEditor = std::any_of(editorScreenSpans.begin(), editorScreenSpans.end(), [&](const auto& span) {
@@ -8820,7 +8822,7 @@ void ofxOceanodeTimelineController::draw() {
        ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
         lastClickInEditor = clickInEditor;
     if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !anyClipInteractionClaimedThisFrame && !clickInEditor &&
-       !ImGui::GetIO().KeyShift && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
+       !ImGui::GetIO().KeyShift && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_NoPopupHierarchy)) {
         selectedClips.clear();
         if(!trackPadClickedThisFrame) {
             selectedTracks.clear();
