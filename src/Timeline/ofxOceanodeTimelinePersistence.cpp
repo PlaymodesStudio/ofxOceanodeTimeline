@@ -865,7 +865,7 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                                       {"snap", lane.pianoScaleSnap}};
             if(lane.pianoHarmony != 0) laneJson["pianoHarmony"] = lane.pianoHarmony;
             laneJson["randomDeviation"] = {{"octave", lane.randomOctave}, {"octaveRange", lane.randomOctaveRange},
-                                           {"octaveDirection", lane.randomOctaveDirection},
+                                           {"octaveDirection", lane.randomOctaveDirection}, {"inRange", lane.randomInRange}, {"rangeLow", lane.randomRangeLow}, {"rangeHigh", lane.randomRangeHigh},
                                            {"pitch", lane.randomPitch}, {"pitchRange", lane.randomPitchRange},
                                            {"pitchDirection", lane.randomPitchDirection},
                                            {"offset", lane.randomOffset}, {"offsetRange", lane.randomOffsetRange},
@@ -1705,6 +1705,9 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             lane.randomOctave = ofClamp(random.value("octave", 0.0f), 0.0f, 1.0f);
                             lane.randomOctaveRange = std::clamp(random.value("octaveRange", 1), 1, 4);
                             lane.randomOctaveDirection = std::clamp(random.value("octaveDirection", 0), 0, 2);
+                            lane.randomInRange = random.value("inRange", false);
+                            lane.randomRangeLow = std::clamp(random.value("rangeLow", 40), 0, 127);
+                            lane.randomRangeHigh = std::clamp(random.value("rangeHigh", 84), 0, 127);
                             lane.randomPitch = ofClamp(random.value("pitch", 0.0f), 0.0f, 1.0f);
                             lane.randomPitchRange = std::clamp(random.value("pitchRange", 2), 1, 24);
                             lane.randomPitchDirection = std::clamp(random.value("pitchDirection", 0), 0, 2);

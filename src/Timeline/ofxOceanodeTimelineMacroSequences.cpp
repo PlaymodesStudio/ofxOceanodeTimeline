@@ -3822,7 +3822,7 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
                     // chords always give the same notes, whatever came between.)
                     int octave = note.harmonyOctave;
                     const int anchor = note.harmonyAnchor >= 0 ? note.harmonyAnchor : note.harmonyPitch;
-                    const int pitch = theory::pitchNear(harmony, beat, lane.pianoFollowAs, note.harmonyDegree, octave, note.harmonyOffset, anchor);
+                    const int pitch = lane.keptInRange(theory::pitchNear(harmony, beat, lane.pianoFollowAs, note.harmonyDegree, octave, note.harmonyOffset, anchor));
                     if(pitch == note.pitch) continue;
                     ++changes;
                     if(!apply) continue;

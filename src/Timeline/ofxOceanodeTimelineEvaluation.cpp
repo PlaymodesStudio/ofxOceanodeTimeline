@@ -273,6 +273,7 @@ ofxOceanodeTimelinePianoNote mutatedPianoNote(const ofxOceanodeTimelinePianoNote
             for(int k = -steps; k <= steps; ++k) {
                 if(k == 0 || (rules.pitchDirection == 1 && k < 0) || (rules.pitchDirection == 2 && k > 0)) continue;
                 const int pitch = theory::pitchOf(*harmony, beat, as, degree + k, octave, 0);
+                if(lane.randomInRange && (pitch < lane.rangeLow() || pitch > lane.rangeHigh())) continue;
                 if(pitch != note.pitch && std::find(candidates.begin(), candidates.end(), pitch) == candidates.end())
                     candidates.push_back(pitch);
             }
@@ -283,8 +284,9 @@ ofxOceanodeTimelinePianoNote mutatedPianoNote(const ofxOceanodeTimelinePianoNote
         const int highest = rules.pitchDirection == 2 ? note.pitch : note.pitch + range;
         // Drifting pitch stays on the keys the roll shows.
         const bool drifting = lane.mutationDrift > 0.0f;
-        const int floor = drifting ? std::clamp(lane.pianoLowPitch, 0, 127) : 0;
-        const int ceiling = drifting ? std::clamp(lane.pianoHighPitch, floor, 127) : 127;
+        int floor = drifting ? std::clamp(lane.pianoLowPitch, 0, 127) : 0;
+        int ceiling = drifting ? std::clamp(lane.pianoHighPitch, floor, 127) : 127;
+        if(lane.randomInRange) { floor = std::max(floor, lane.rangeLow()); ceiling = std::min(ceiling, lane.rangeHigh()); }
         for(int pitch = std::max(floor, lowest); pitch <= std::min(ceiling, highest); ++pitch)
             if(pitch != note.pitch && (rules.scaleMask >> (pitch % 12)) & 1) candidates.push_back(pitch);
         if(!candidates.empty())
@@ -326,6 +328,9 @@ void deviatePianoNotes(const ofxOceanodeTimelineLane& lane, std::vector<ofxOcean
     const double grid = std::max(1.0 / 96.0, lane.beatsPerStep);
     constexpr double shortest = 1.0 / 96.0;
     const bool onScale = lane.pianoScaleEnabled && lane.pianoScaleSnap && (lane.pianoScaleMask & 0xFFF) != 0;
+    // Where moved notes may go: anywhere, or the keys the roll shows.
+    const int lowest = lane.randomInRange ? lane.rangeLow() : 0;
+    const int highest = lane.randomInRange ? lane.rangeHigh() : 127;
     for(size_t n = 0; n < notes.size(); ++n) {
         auto& note = notes[n];
         // splitmix64 stream, keyed on the note and the repeat being played.
@@ -343,16 +348,23 @@ void deviatePianoNotes(const ofxOceanodeTimelineLane& lane, std::vector<ofxOcean
             const int range = std::min(lane.randomOctaveRange, 4);
             const int octaves = 1 + std::min(range - 1, static_cast<int>(unit() * range));
             int sign = lane.randomOctaveDirection == 1 ? 1 : lane.randomOctaveDirection == 2 ? -1 : (unit() < 0.5 ? -1 : 1);
-            int pitch = note.pitch + sign * octaves * 12;
-            if((pitch < 0 || pitch > 127) && lane.randomOctaveDirection == 0) pitch = note.pitch - sign * octaves * 12;
-            if(pitch >= 0 && pitch <= 127) note.pitch = pitch;
+            auto fits = [&](int pitch) { return pitch >= lowest && pitch <= highest; };
+            // The move drawn; else the other way when both are allowed; else
+            // fewer octaves (on the keys the roll shows, when it stays on them).
+            int pitch = -1;
+            for(int o = octaves; o >= 1 && pitch < 0; --o) {
+                if(fits(note.pitch + sign * o * 12)) pitch = note.pitch + sign * o * 12;
+                else if(lane.randomOctaveDirection == 0 && fits(note.pitch - sign * o * 12)) pitch = note.pitch - sign * o * 12;
+                if(!lane.randomInRange) break;
+            }
+            if(pitch >= 0) note.pitch = pitch;
         }
         if(unit() < lane.randomPitch && lane.randomPitchRange > 0) {
             const int range = std::min(lane.randomPitchRange, 24);
-            const int lowest = lane.randomPitchDirection == 1 ? note.pitch : note.pitch - range;
-            const int highest = lane.randomPitchDirection == 2 ? note.pitch : note.pitch + range;
+            const int from = lane.randomPitchDirection == 1 ? note.pitch : note.pitch - range;
+            const int to = lane.randomPitchDirection == 2 ? note.pitch : note.pitch + range;
             std::vector<int> candidates;
-            for(int pitch = std::max(0, lowest); pitch <= std::min(127, highest); ++pitch)
+            for(int pitch = std::max(lowest, from); pitch <= std::min(highest, to); ++pitch)
                 if(pitch != note.pitch && (!onScale || (lane.pianoScaleMask >> (pitch % 12)) & 1)) candidates.push_back(pitch);
             if(!candidates.empty())
                 note.pitch = candidates[std::min(candidates.size() - 1, static_cast<size_t>(unit() * candidates.size()))];
@@ -1773,8 +1785,8 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
             const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, note.startBeat, repeat);
             int octave = note.harmonyOctave;
             const int anchor = note.harmonyAnchor >= 0 ? note.harmonyAnchor : note.harmonyPitch;
-            note.pitch = ofxOceanodeTimelineHarmonyTheory::pitchNear(*harmony, beat, lane.pianoFollowAs, note.harmonyDegree, octave,
-                                                                     note.harmonyOffset, anchor);
+            note.pitch = lane.keptInRange(ofxOceanodeTimelineHarmonyTheory::pitchNear(*harmony, beat, lane.pianoFollowAs, note.harmonyDegree, octave,
+                                                                                      note.harmonyOffset, anchor));
         }
     }
     const auto& written = repitched.empty() ? asWritten : repitched;
@@ -2921,7 +2933,7 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     hash.add(lane.drumDurationBindingId); hash.add(lane.drumFilterBindingId); hash.add(lane.drumStutterBindingId);
     hash.add(lane.pianoMonophonic); hash.add(lane.probabilitySeed); hash.add(lane.mutationMonophonic); hash.add(lane.mutationDrift); hash.add(lane.mutationStrength);
     hash.add(lane.pianoScaleEnabled); hash.add(lane.pianoScaleMask); hash.add(lane.pianoScaleSnap);
-    hash.add(lane.randomOctave); hash.add(lane.randomOctaveRange); hash.add(lane.randomOctaveDirection);
+    hash.add(lane.randomOctave); hash.add(lane.randomOctaveRange); hash.add(lane.randomOctaveDirection); hash.add(lane.randomInRange); hash.add(lane.randomRangeLow); hash.add(lane.randomRangeHigh);
     hash.add(lane.randomPitch); hash.add(lane.randomPitchRange); hash.add(lane.randomPitchDirection);
     hash.add(lane.randomOffset); hash.add(lane.randomOffsetRange); hash.add(lane.randomOffsetDirection);
     hash.add(lane.randomLength); hash.add(lane.randomLengthRange); hash.add(lane.randomLengthDirection);

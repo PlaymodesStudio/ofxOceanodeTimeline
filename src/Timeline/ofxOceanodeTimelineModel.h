@@ -626,6 +626,25 @@ struct ofxOceanodeTimelineLane {
     float randomOctave = 0.0f;
     int randomOctaveRange = 1;
     int randomOctaveDirection = 0;
+    // Keep in range: moved notes stay between randomRangeLow and
+    // randomRangeHigh (MIDI notes: an instrument's register). An octave or
+    // pitch move that would leave it is taken the other way or a shorter
+    // way, or not at all; pitch mutation picks only inside it; a note that
+    // follows the harmony is moved by octaves back into it.
+    bool randomInRange = false;
+    int randomRangeLow = 40, randomRangeHigh = 84;
+    int rangeLow() const { return std::clamp(randomRangeLow, 0, 127); }
+    int rangeHigh() const { return std::clamp(randomRangeHigh, rangeLow(), 127); }
+    // A pitch moved by octaves into the range when the option is on and the
+    // range holds an octave (else as it is).
+    int keptInRange(int pitch) const {
+        if(!randomInRange) return pitch;
+        const int lo = rangeLow(), hi = rangeHigh();
+        if(hi - lo < 11) return pitch;
+        while(pitch > hi) pitch -= 12;
+        while(pitch < lo) pitch += 12;
+        return pitch;
+    }
     float randomPitch = 0.0f;
     int randomPitchRange = 2;
     int randomPitchDirection = 0;

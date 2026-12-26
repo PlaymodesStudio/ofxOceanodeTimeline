@@ -416,6 +416,27 @@ void ofxOceanodeTimelinePianoRollEditor::drawRandomDeviation(ofxOceanodeTimeline
     deviation("Pitch", "randomPitch", lane->randomPitch, lane->randomPitchRange, lane->randomPitchDirection,
               24, "st", "The chance each note plays semitones away\n(onto scale keys when the lane snaps to its scale)",
               pitchNames, "Up to how far a note moves");
+    {
+        // The register moved notes keep to (MIDI notes, C4 = 60).
+        auto noteName = [](int pitch) {
+            static const char* const names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+            return std::string(names[pitch % 12]) + std::to_string(pitch / 12 - 1);
+        };
+        ImGui::Checkbox("Keep in range##randomInRange", &lane->randomInRange);
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("Octave and pitch moves, pitch mutations and notes following the harmony\n"
+                              "stay between Low and High (MIDI notes: the instrument's register).");
+        ImGui::BeginDisabled(!lane->randomInRange);
+        const float field = ImGui::GetFontSize() * 4.0f;
+        ImGui::SetNextItemWidth(field);
+        if(ImGui::DragInt("##randomRangeLow", &lane->randomRangeLow, 0.2f, 0, 127, ("Low " + noteName(std::clamp(lane->randomRangeLow, 0, 127)) + " (%d)").c_str()))
+            lane->randomRangeLow = std::clamp(lane->randomRangeLow, 0, 127);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(field);
+        if(ImGui::DragInt("##randomRangeHigh", &lane->randomRangeHigh, 0.2f, 0, 127, ("High " + noteName(std::clamp(lane->randomRangeHigh, 0, 127)) + " (%d)").c_str()))
+            lane->randomRangeHigh = std::clamp(lane->randomRangeHigh, 0, 127);
+        ImGui::EndDisabled();
+    }
     deviation("Position", "randomOffset", lane->randomOffset, lane->randomOffsetRange, lane->randomOffsetDirection,
               400, "%% step", "The chance each note starts earlier or later", offsetNames,
               "Up to how far a note's start moves, in percent of a grid step");
