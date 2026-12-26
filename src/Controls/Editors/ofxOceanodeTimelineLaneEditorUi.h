@@ -97,9 +97,13 @@ void eraseCurvePointKeepingTensions(ofxOceanodeTimelineLane& lane, size_t pointI
 // The chosen notes of a lane, their starts counted from the earliest one.
 std::vector<ofxOceanodeTimelinePianoNote> copyPianoNotes(const ofxOceanodeTimelineLane& lane, const std::set<int>& indices);
 // Adds the notes with the earliest at atBeat (pitches kept) and returns
-// their indices. A monophonic lane first drops the notes they overlap.
+// their indices. A monophonic lane first makes room for them (makeMonoRoom).
 std::set<int> pastePianoNotes(ofxOceanodeTimelineLane& lane, const std::vector<ofxOceanodeTimelinePianoNote>& notes, double atBeat);
 std::vector<ofxOceanodeTimelinePianoNote>& pianoNoteClipboard();
+// A monophonic lane's room for a note from start to end: a note sounding
+// into it from before is cut short where it starts; one starting inside it
+// is replaced. (Notes elsewhere, and other indices, may move.)
+void makeMonoRoom(ofxOceanodeTimelineLane& lane, double start, double end);
 // Lane-pad property row: the label in a left column, then sizes the next
 // widget to fill the row (less reserveRight for a trailing button).
 // Give the widget a "##id" label.

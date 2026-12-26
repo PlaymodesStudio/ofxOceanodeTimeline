@@ -317,20 +317,22 @@ std::set<int> pastePianoNotes(ofxOceanodeTimelineLane& lane, const std::vector<o
     std::set<int> pasted;
     if(notes.empty()) return pasted;
     atBeat = std::max(0.0, atBeat);
-    if(lane.pianoMonophonic) {
-        lane.pianoNotes.erase(std::remove_if(lane.pianoNotes.begin(), lane.pianoNotes.end(), [&](const auto& existing) {
-            return std::any_of(notes.begin(), notes.end(), [&](const auto& note) {
-                const double start = atBeat + note.startBeat;
-                return existing.startBeat < start + note.durationBeats && existing.startBeat + existing.durationBeats > start;
-            });
-        }), lane.pianoNotes.end());
-    }
+    if(lane.pianoMonophonic)
+        for(const auto& note : notes) makeMonoRoom(lane, atBeat + note.startBeat, atBeat + note.startBeat + note.durationBeats);
     for(auto note : notes) {
         note.startBeat += atBeat;
         lane.pianoNotes.push_back(note);
         pasted.insert(static_cast<int>(lane.pianoNotes.size()) - 1);
     }
     return pasted;
+}
+void makeMonoRoom(ofxOceanodeTimelineLane& lane, double start, double end) {
+    auto& notes = lane.pianoNotes;
+    notes.erase(std::remove_if(notes.begin(), notes.end(), [&](const auto& note) {
+        return note.startBeat >= start && note.startBeat < end;
+    }), notes.end());
+    for(auto& note : notes)
+        if(note.startBeat < start && note.startBeat + note.durationBeats > start) note.durationBeats = start - note.startBeat;
 }
 std::vector<ofxOceanodeTimelinePianoNote>& pianoNoteClipboard() {
     static std::vector<ofxOceanodeTimelinePianoNote> clipboard;

@@ -1616,11 +1616,8 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         } else {
             pianoSelectedNoteIndices.clear();
             const double duration = grid;
-            if(lane->pianoMonophonic) {
-                lane->pianoNotes.erase(std::remove_if(lane->pianoNotes.begin(), lane->pianoNotes.end(), [&](const auto& note) {
-                    return note.startBeat < snappedSource + duration && note.startBeat + note.durationBeats > snappedSource;
-                }), lane->pianoNotes.end());
-            }
+            // Mono: a note sounding here from before ends here, one starting here is replaced.
+            if(lane->pianoMonophonic) makeMonoRoom(*lane, std::max(0.0, snappedSource), std::max(0.0, snappedSource) + duration);
             // The chord brush (C held): the chord sounding there, as a stack.
             const auto stack = harmonyShown && ImGui::IsKeyDown(ImGuiKey_C)
                 ? ofxOceanodeTimelineHarmonyTheory::chordStack(harmony, ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, snappedSource, 0), pitch)
@@ -1854,7 +1851,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 const double delta = anchorDuration - anchorEntry->durationBeats;
                 for(const auto& entry : pianoDragSnapshot) {
                     if(entry.index < 0 || entry.index >= static_cast<int>(lane->pianoNotes.size())) continue;
-                    lane->pianoNotes[entry.index].durationBeats = std::max(grid, entry.durationBeats + delta);
+                    lane->pianoNotes[entry.index].durationBeats = std::max(minNoteBeats, entry.durationBeats + delta);
                 }
             }
         } else if(pianoDragMode == PianoDragMode::Move) {
