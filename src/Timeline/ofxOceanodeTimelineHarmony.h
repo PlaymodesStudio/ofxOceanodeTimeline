@@ -637,11 +637,60 @@ inline std::vector<int> followSteps(const Data& h, double beat, int as, int& roo
     if(steps.empty() || steps.front() != 0) steps.insert(steps.begin(), 0);
     return steps;
 }
+// A chord's tones as places count them: root, third, fifth, seventh (a
+// triad: three), each found whatever extensions the chord adds -- so a
+// note's degree means the same function in every chord. (Sorted pitch
+// classes would put a 9th under the third: a third written over Cm7 would
+// land on the D of a Cm9.) No third: a sus fourth or second; no fifth: a
+// flat or sharp one, else the fifth it implies; a sixth stands in for the
+// seventh (m6, dim7). Extensions (9, 11, 13) are no place.
+inline std::vector<int> chordSlots(const harmonybox::Chord& c) {
+    auto find = [&](std::initializer_list<int> wanted) {
+        for(int w : wanted) for(int v : c.iv) if(v == w) return w;   // as voiced, within the octave
+        for(int w : wanted) for(int v : c.iv) if(harmonybox::pc(v) == w) return w;
+        return -1;
+    };
+    std::vector<int> slots{0};
+    int third = find({3, 4});
+    if(third < 0) third = find({5, 2});
+    if(third >= 0) slots.push_back(third);
+    const int fifth = find({7, 6, 8});
+    slots.push_back(fifth >= 0 ? fifth : 7);
+    const int seventh = find({10, 11, 9});
+    if(seventh >= 0) slots.push_back(seventh);
+    std::sort(slots.begin(), slots.end());
+    slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
+    return slots;
+}
+// The steps a following note's place counts (placeOf / pitchOf), from
+// `root`: the chord's tones as slots (as 0), its scale (1), or, for a bass
+// line (2), the chord's scale counted from the chord's bass -- a written
+// third stays a third whatever the chord's quality; what is between steps
+// stays as the semitones above the step under it. With no chord, the key's
+// scale from its tonic.
+inline std::vector<int> placeSteps(const Data& h, double beat, int as, int& root) {
+    const auto* chord = chordAt(h, beat);
+    if(as == 1 || chord == nullptr) return followSteps(h, beat, 1, root);
+    if(as == 0) {
+        const auto c = toChord(*chord);
+        root = c.root;
+        return chordSlots(c);
+    }
+    int scaleRoot = 0;
+    const auto scale = followSteps(h, beat, 1, scaleRoot);
+    const int bass = harmonybox::pc(chord->bass >= 0 && !chord->scale ? chord->bass : chord->root);
+    std::vector<int> steps{0};
+    for(int st : scale) steps.push_back(harmonybox::pc(scaleRoot + st - bass));
+    std::sort(steps.begin(), steps.end());
+    steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+    root = bass;
+    return steps;
+}
 // `pitch` at `beat` as a place: the step at or under it, the octave (from
 // the root's pitch class) and the semitones above that step.
 inline void placeOf(const Data& h, double beat, int as, int pitch, int& degree, int& octave, int& offset) {
     int root = 0;
-    const auto steps = followSteps(h, beat, as, root);
+    const auto steps = placeSteps(h, beat, as, root);
     const int rel = pitch - root;
     octave = static_cast<int>(std::floor(rel / 12.0));
     const int within = rel - 12 * octave;
@@ -653,7 +702,7 @@ inline void placeOf(const Data& h, double beat, int as, int pitch, int& degree, 
 // the next octave).
 inline int pitchOfUnclamped(const Data& h, double beat, int as, int degree, int octave, int offset) {
     int root = 0;
-    const auto steps = followSteps(h, beat, as, root);
+    const auto steps = placeSteps(h, beat, as, root);
     const int n = static_cast<int>(steps.size());
     if(n == 0) return root + 12 * octave + offset;
     const int carry = degree >= 0 ? degree / n : -((-degree + n - 1) / n);

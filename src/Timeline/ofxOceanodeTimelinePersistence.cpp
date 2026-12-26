@@ -950,6 +950,10 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                                                                      note.harmonyAnchor >= 0 ? note.harmonyAnchor : note.harmonyPitch};
             }
             if(lane.pianoFollowAs != 0) laneJson["pianoFollowAs"] = lane.pianoFollowAs;
+            // What the notes' places count (theory::placeSteps): 2 since
+            // 2026-12-26, chord tones as root/third/fifth/seventh and a bass
+            // line along the chord's scale from its bass.
+            if(lane.pianoHarmony != 0) laneJson["followPlaces"] = 2;
             laneJson["multiRowCount"] = lane.multiRowCount;
             laneJson["multiValueRows"] = ofJson::array();
             for(const auto& row : lane.multiValueRows) {
@@ -1932,11 +1936,14 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                                     std::clamp(noteJson.value("mutationGroup", 0), 0, kMaxMutationGroups - 1)
                                 });
                                 lane.pianoNotes.back().slide = noteJson.value("slide", false);
-                                // (Not a Bass lane's: until 2026-12-25 its places counted
-                                // from the root, now from the chord's bass. Placed again
-                                // after load from the pitch it was saved at, which is
-                                // what it sounded, so nothing changes.)
-                                if(lane.pianoFollowAs != 2 && noteJson.contains("harmony") && noteJson["harmony"].is_array() && noteJson["harmony"].size() >= 4) {
+                                // Places saved before followPlaces 2 counted chord tones
+                                // as sorted pitch classes (a 9th under the third) and a
+                                // Bass lane in plain semitones: those are placed again
+                                // after load from the pitch they were saved at, which is
+                                // what they sounded, so nothing changes. (A scale's
+                                // places counted the same then.)
+                                const bool placesCurrent = lane.pianoFollowAs == 1 || laneJson.value("followPlaces", 0) >= 2;
+                                if(placesCurrent && noteJson.contains("harmony") && noteJson["harmony"].is_array() && noteJson["harmony"].size() >= 4) {
                                     auto& note = lane.pianoNotes.back();
                                     const auto& h = noteJson["harmony"];
                                     note.harmonyRelative = true;
