@@ -1137,6 +1137,10 @@ private:
     char harmonyText[256] = "";
     double harmonyTypeBeat = 0.0, harmonyKeyBeat = 0.0, harmonyKeyBlockBeat = -1.0;
     int harmonyMenuIndex = -1;
+    // The Markov region the editor shows (by its start beat; -1 none), and
+    // a request to open it (from a menu: opened outside that popup).
+    double harmonyMarkovBeat = -1.0;
+    bool openHarmonyMarkov = false;
     std::string harmonyTypeError;   // the words the type popup (or a region's text) could not read
     int harmonyWheelFrame = -10;   // the last frame the mouse was over a Harmony region: the wheel is its own then
     ofxOceanodeTimelineHarmonyChord harmonyPick;   // the type popup's picked chord or scale (Insert writes it)

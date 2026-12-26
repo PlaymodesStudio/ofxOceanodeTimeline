@@ -160,10 +160,14 @@ inline ChordData fromChord(const harmonybox::Chord& chord, double beat, double l
 }
 
 inline std::string symbol(const ChordData& c, const harmonybox::Key& key) {
+    if(c.isMarkov()) return "Markov";
     if(c.scale) return harmonybox::pcName(harmonybox::pc(c.root), key.flats()) + " " + scaleName(scaleSteps(c));
     return toChord(c).name(key.flats());
 }
-inline std::string roman(const ChordData& c, const harmonybox::Key& key) { return harmonybox::roman(toChord(c), key); }
+inline std::string roman(const ChordData& c, const harmonybox::Key& key) {
+    if(c.isMarkov()) return std::to_string(c.markov.front().states.size()) + " states";
+    return harmonybox::roman(toChord(c), key);
+}
 inline std::string keyName(const harmonybox::Key& key) {
     return harmonybox::pcName(key.tonic, key.flats()) + " " + harmonybox::modeNames()[std::clamp(key.mode, 0, harmonybox::NUM_MODES - 1)];
 }
@@ -799,6 +803,235 @@ inline ChordData soundingChord(const ChordData& written, const harmonybox::Key& 
     out.quality = chord.quality;
     return out;
 }
+// ---- Drawn as it plays: Markov regions and Variation ----
+// What a draw depends on besides the harmony: the loop pass, the transport's
+// generation (a play or a seek) and the session's salt, as the timeline's
+// other rolls (ofxOceanodeTimelinePlayContext). Roll{}: the reference draw
+// that edits read (reharmonize, the tools): pass 0 of generation 0.
+struct Roll { uint64_t pass = 0, generation = 0, salt = 0; };
+inline Roll rollOf(const ofxOceanodeTimelinePlayContext& context) { return {context.pass, context.generation, context.salt}; }
+
+inline uint64_t mixHash(uint64_t x) {
+    x += 0x9e3779b97f4a7c15ULL;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+inline uint64_t mixHash(uint64_t a, uint64_t b, uint64_t c = 0, uint64_t d = 0) {
+    return mixHash(mixHash(mixHash(mixHash(a) ^ b) ^ (c * 0x9e3779b97f4a7c15ULL)) ^ (d * 0xc2b2ae3d27d4eb4fULL));
+}
+inline double unitOf(uint64_t h) { return static_cast<double>(h >> 11) * (1.0 / 9007199254740992.0); }
+// Whether a Variation part counts in passes.
+inline bool countsPasses(const Data& h) {
+    const auto& v = h.variation;
+    return (v.transposes() && v.transposeUnit == 2) || (v.inverts() && v.inversionUnit == 2) || (v.sequences() && v.sequenceUnit == 2);
+}
+// The key draws start from. Seed above 0: the seed (the same draws every
+// pass); 0: the salt and the generation, and the pass when perPass (each
+// pass draws anew).
+inline uint64_t drawBase(const Data& h, const Roll& roll, bool perPass) {
+    if(h.seed > 0) return mixHash(static_cast<uint64_t>(h.seed), 0x5EEDULL);
+    return mixHash(roll.salt ^ 0xA11CEULL, roll.generation, perPass ? roll.pass + 1 : 0);
+}
+// A signed move of 1..range/quantize quantize-steps (0 when none fits).
+inline int signedDraw(int range, int quantize, uint64_t h) {
+    quantize = std::max(1, quantize);
+    const int most = std::max(0, range) / quantize;
+    if(most <= 0) return 0;
+    const int m = 1 + std::min(most - 1, static_cast<int>(unitOf(h) * most));
+    return ((h >> 7) & 1ULL) ? m * quantize : -m * quantize;
+}
+// A state's text as a numeral or a function of the key (moved in steps
+// along the key's scale), not an absolute chord or scale.
+inline bool numeralText(const std::string& textIn) {
+    std::string text;
+    for(char ch : textIn) if(!std::isspace(static_cast<unsigned char>(ch))) text += ch;
+    if(text.empty()) return false;
+    std::string lower;
+    for(char ch : text) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if(lower.rfind("ton", 0) == 0 || lower.rfind("sub", 0) == 0 || lower.rfind("dom", 0) == 0) return true;
+    size_t i = 0;
+    while(i < text.size() && (text[i] == 'b' || text[i] == '#')) ++i;
+    return i < text.size() && std::string("IiVv").find(text[i]) != std::string::npos;
+}
+// A state's chord at `beat` in `key` (a function draws one of the key's
+// chords for it with `h`). False when the text reads as nothing.
+inline bool stateChord(const std::string& textIn, const harmonybox::Key& key, double beat, double length, uint64_t h, ChordData& out) {
+    std::string text;
+    for(char ch : textIn) if(!std::isspace(static_cast<unsigned char>(ch)) || !text.empty()) text += ch;
+    while(!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.pop_back();
+    if(text.empty()) return false;
+    std::string lower;
+    for(char ch : text) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const bool sevenths = !lower.empty() && lower.back() == '7';
+    const std::string base = sevenths ? lower.substr(0, lower.size() - 1) : lower;
+    std::vector<int> degrees;
+    if(base == "ton" || base == "tonic") degrees = {0, 2, 5};
+    else if(base == "sub" || base == "subdominant") degrees = {1, 3};
+    else if(base == "dom" || base == "dominant") degrees = {4, 6};
+    if(!degrees.empty()) {
+        const int degree = degrees[std::min(degrees.size() - 1, static_cast<size_t>(unitOf(h) * degrees.size()))];
+        out = fromChord(harmonybox::diatonic(key.tonic, harmonybox::modeScale(key.mode), degree, sevenths ? 4 : 3), beat, length);
+        return true;
+    }
+    return parseRegion(text, key, beat, length, out);
+}
+// A weighted pick among weights (a row), -1 when they are all 0.
+inline int weightedPick(const std::vector<float>& weights, size_t count, uint64_t h) {
+    double sum = 0.0;
+    for(size_t i = 0; i < count && i < weights.size(); ++i) sum += std::max(0.0f, weights[i]);
+    if(sum <= 1e-9) return -1;
+    const double threshold = unitOf(h) * sum;
+    double acc = 0.0;
+    for(size_t i = 0; i < count && i < weights.size(); ++i) {
+        acc += std::max(0.0f, weights[i]);
+        if(threshold < acc) return static_cast<int>(i);
+    }
+    return static_cast<int>(std::min(count, weights.size())) - 1;
+}
+// The chords Markov region `index` of `h` draws (as written: no Variation,
+// no knobs), each a state's chord moved and inverted by its chances.
+inline std::vector<ChordData> drawRegion(const Data& h, size_t index, const Roll& roll) {
+    std::vector<ChordData> out;
+    if(index >= h.chords.size() || !h.chords[index].isMarkov()) return out;
+    const auto& region = h.chords[index];
+    const auto& m = region.markov.front();
+    const size_t n = m.states.size();
+    if(n == 0) return out;
+    const uint64_t base = mixHash(drawBase(h, roll, true), static_cast<uint64_t>(std::llround(region.beat * 960.0)), 0x4D4BULL);
+    std::vector<float> starts;
+    for(const auto& st : m.states) starts.push_back(st.start);
+    int s = weightedPick(starts, n, mixHash(base, 0x57A7ULL));
+    if(s < 0) s = 0;
+    const double end = region.beat + region.length;
+    double t = region.beat;
+    for(uint64_t k = 0; t < end - 1e-9 && k < 4096; ++k) {
+        const auto& st = m.states[static_cast<size_t>(s)];
+        const double length = std::min(std::max(1.0 / 24.0, st.length > 0.0 ? st.length : m.step), end - t);
+        const auto key = keyAt(h, t);
+        ChordData chord;
+        if(stateChord(st.text, key, t, length, mixHash(base, k, 0xF0ULL), chord)) {
+            Data moves;   // (soundingChord's knobs, for this chord alone)
+            if(st.transposeChance > 0.0f && st.transposeRange > 0 && unitOf(mixHash(base, k, 0x71ULL)) < st.transposeChance) {
+                const int amount = signedDraw(st.transposeRange, st.transposeQuantize, mixHash(base, k, 0x72ULL));
+                if(numeralText(st.text)) moves.degreeShift = std::clamp(amount, -14, 14);
+                else moves.transpose = amount;
+            }
+            if(st.inversionChance > 0.0f && st.inversionRange > 0 && unitOf(mixHash(base, k, 0x1AULL)) < st.inversionChance)
+                moves.inversion = 1 + std::min(st.inversionRange - 1, static_cast<int>(unitOf(mixHash(base, k, 0x1BULL)) * st.inversionRange));
+            if(moves.transformed()) chord = soundingChord(chord, key, moves);
+            chord.beat = t;
+            chord.length = length;
+            chord.drawnFrom = static_cast<int>(index);
+            out.push_back(chord);
+        }
+        int next = weightedPick(st.weights, n, mixHash(base, k, 0x3CULL));
+        if(next < 0) next = (s + 1) % static_cast<int>(n);
+        s = next;
+        t += length;
+    }
+    return out;
+}
+// The written chords with each Markov region drawn: a region's first chord
+// in its place (same index), the rest after the written ones. A region that
+// draws nothing leaves an empty chord-less span (a zero-length entry).
+inline Data drawnCopy(const Data& h, const Roll& roll) {
+    Data out = h;
+    std::vector<ChordData> extra;
+    for(size_t i = 0; i < h.chords.size(); ++i) {
+        if(!h.chords[i].isMarkov()) continue;
+        auto drawn = drawRegion(h, i, roll);
+        if(drawn.empty()) {
+            ChordData none = h.chords[i];
+            none.markov.clear();
+            none.length = 0.0;   // (chordAt finds nothing in it)
+            none.drawnFrom = static_cast<int>(i);
+            out.chords[i] = none;
+            continue;
+        }
+        out.chords[i] = drawn.front();
+        extra.insert(extra.end(), drawn.begin() + 1, drawn.end());
+    }
+    out.chords.insert(out.chords.end(), extra.begin(), extra.end());
+    return out;
+}
+// Variation over `d` (written and drawn chords; its keys `h`'s): each chord
+// moved and inverted by what its period drew, plus the sequencer's sum. A
+// chromatic move takes the keys with it (a key begins wherever the move
+// changes), so the numerals stay; a diatonic one moves along the key.
+inline void applyVariation(Data& d, const Data& h, const Roll& roll) {
+    const auto& v = h.variation;
+    if(!v.on()) return;
+    std::vector<size_t> order;
+    for(size_t i = 0; i < d.chords.size(); ++i) if(d.chords[i].length > 1e-9) order.push_back(i);
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return d.chords[a].beat < d.chords[b].beat; });
+    auto period = [&](int unit, double every, size_t ordinal, double beat) -> int64_t {
+        every = std::max(1.0 / 24.0, every);
+        if(unit == 0) return static_cast<int64_t>(std::floor(static_cast<double>(ordinal) / std::max(1.0, std::round(every)) + 1e-9));
+        if(unit == 1) return static_cast<int64_t>(std::floor(beat / every + 1e-9));
+        return static_cast<int64_t>(std::floor(static_cast<double>(roll.pass) / std::max(1.0, std::round(every)) + 1e-9));
+    };
+    auto baseFor = [&](int unit) { return drawBase(h, roll, unit != 2); };
+    const Data keysOnly = h;   // (the written keys: what the moves read)
+    std::vector<std::pair<double, int>> chromaticFrom;   // (beat, semitones) at each chord, in order
+    for(size_t ordinal = 0; ordinal < order.size(); ++ordinal) {
+        auto& chord = d.chords[order[ordinal]];
+        int chromatic = 0, diatonic = 0, invert = 0;
+        if(v.transposes()) {
+            const int64_t p = period(v.transposeUnit, v.transposeEvery, ordinal, chord.beat);
+            const uint64_t b = mixHash(baseFor(v.transposeUnit), static_cast<uint64_t>(p), 0x7A0ULL);
+            if(unitOf(b) < v.transposeChance) {
+                const int amount = signedDraw(v.transposeRange, v.transposeQuantize, mixHash(b, 0x7A1ULL));
+                (v.transposeDiatonic ? diatonic : chromatic) += amount;
+            }
+        }
+        if(v.sequences()) {
+            const int64_t advances = std::max<int64_t>(0, period(v.sequenceUnit, v.sequenceEvery, ordinal, chord.beat));
+            const int64_t n = static_cast<int64_t>(v.sequence.size());
+            int64_t full = 0;
+            for(int x : v.sequence) full += x;
+            int64_t sum = (advances / n) * full;
+            for(int64_t i = 0; i < advances % n; ++i) sum += v.sequence[static_cast<size_t>(i)];
+            if(v.sequenceModulo > 0) { sum %= v.sequenceModulo; if(sum < 0) sum += v.sequenceModulo; }
+            (v.sequenceDiatonic ? diatonic : chromatic) += static_cast<int>(sum);
+        }
+        if(v.inverts()) {
+            const int64_t p = period(v.inversionUnit, v.inversionEvery, ordinal, chord.beat);
+            const uint64_t b = mixHash(baseFor(v.inversionUnit), static_cast<uint64_t>(p), 0x1A0ULL);
+            if(unitOf(b) < v.inversionChance)
+                invert = 1 + std::min(v.inversionRange - 1, static_cast<int>(unitOf(mixHash(b, 0x1A1ULL)) * v.inversionRange));
+        }
+        chromaticFrom.emplace_back(chord.beat, chromatic);
+        if(chromatic == 0 && diatonic == 0 && invert == 0) continue;
+        Data moves;
+        moves.transpose = chromatic;
+        moves.degreeShift = std::clamp(diatonic, -14, 14);
+        moves.inversion = invert;
+        const double beat = chord.beat, length = chord.length;
+        const int from = chord.drawnFrom;
+        chord = soundingChord(chord, keyAt(keysOnly, beat), moves);
+        chord.beat = beat; chord.length = length; chord.drawnFrom = from;
+    }
+    // The keys, moved with the chromatic moves: at each written key and each
+    // chord, the key there moved by the chord's (or the last one's) move.
+    if(std::none_of(chromaticFrom.begin(), chromaticFrom.end(), [](const auto& x) { return x.second != 0; })) return;
+    std::vector<double> marks{0.0};
+    for(const auto& k : h.keys) marks.push_back(k.beat);
+    for(const auto& x : chromaticFrom) marks.push_back(x.first);
+    std::sort(marks.begin(), marks.end());
+    marks.erase(std::unique(marks.begin(), marks.end(), [](double a, double b) { return std::abs(a - b) < 1e-9; }), marks.end());
+    std::vector<ofxOceanodeTimelineHarmonyKey> keys;
+    for(double mark : marks) {
+        int move = 0;
+        for(const auto& x : chromaticFrom) { if(x.first > mark + 1e-9) break; move = x.second; }
+        const auto key = keyAt(keysOnly, mark);
+        ofxOceanodeTimelineHarmonyKey moved{mark, harmonybox::pc(key.tonic + move), key.mode};
+        if(!keys.empty() && keys.back().tonic == moved.tonic && keys.back().mode == moved.mode) continue;
+        keys.push_back(moved);
+    }
+    d.keys = std::move(keys);
+}
+
 // The whole harmony as it sounds (its own knobs back at 0: not applied twice).
 inline Data soundingCopy(const Data& h) {
     Data out = h;
@@ -830,31 +1063,66 @@ inline uint64_t soundingHash(const Data& h) {
     mix(static_cast<uint64_t>(h.transpose + 100)); mix(static_cast<uint64_t>(h.degreeShift + 100));
     mix(static_cast<uint64_t>(h.inversion + 100)); mix(h.negative ? 2 : 1);
     for(const auto& k : h.keys) { mix(static_cast<uint64_t>(std::llround(k.beat * 960.0))); mix(static_cast<uint64_t>(k.tonic * 16 + k.mode + 7)); }
+    auto mixFloat = [&mix](double x) { mix(static_cast<uint64_t>(std::llround(x * 960000.0))); };
     for(const auto& c : h.chords) {
         mix(static_cast<uint64_t>(std::llround(c.beat * 960.0)));
         mix(static_cast<uint64_t>(std::llround(c.length * 960.0)));
         mix(static_cast<uint64_t>(c.root * 31 + c.bass + 7 + (c.scale ? 1000 : 0)));
         for(int v : c.intervals) mix(static_cast<uint64_t>(v + 101));
         for(char ch : c.quality) mix(static_cast<uint64_t>(static_cast<unsigned char>(ch)));
+        for(const auto& m : c.markov) {
+            mix(0x4D4BULL); mixFloat(m.step);
+            for(const auto& st : m.states) {
+                for(char ch : st.text) mix(static_cast<uint64_t>(static_cast<unsigned char>(ch)));
+                mix(0xFFULL); mixFloat(st.length); mixFloat(st.start);
+                for(float w : st.weights) mixFloat(w);
+                mixFloat(st.transposeChance); mix(static_cast<uint64_t>(st.transposeRange * 64 + st.transposeQuantize));
+                mixFloat(st.inversionChance); mix(static_cast<uint64_t>(st.inversionRange + 11));
+            }
+        }
     }
+    const auto& v = h.variation;
+    if(v.on()) {
+        mix(static_cast<uint64_t>(h.seed) + 0x5EEDULL);
+        mixFloat(v.transposeChance); mix(static_cast<uint64_t>(v.transposeRange * 64 + v.transposeQuantize));
+        mix(static_cast<uint64_t>(v.transposeDiatonic ? 2 : 1) + static_cast<uint64_t>(v.transposeUnit) * 8); mixFloat(v.transposeEvery);
+        mixFloat(v.inversionChance); mix(static_cast<uint64_t>(v.inversionRange + 11 + v.inversionUnit * 64)); mixFloat(v.inversionEvery);
+        for(int x : v.sequence) mix(static_cast<uint64_t>(x + 100));
+        mix(static_cast<uint64_t>(v.sequenceUnit + 8 * v.sequenceModulo) + (v.sequenceDiatonic ? 4096 : 0)); mixFloat(v.sequenceEvery);
+    } else if(h.hasMarkov()) mix(static_cast<uint64_t>(h.seed) + 0x5EEDULL);
     return r;
 }
-// `h` itself when no knob is turned, else its sounding copy in `scratch`
-// (which must outlive what reads it). Each frame asks several times (the
-// followers, the Follow lanes, the tools, the row, each roll): the theory
-// runs once per change, the others copy what it found (per thread: an
-// arp's engine reads it too).
-inline const Data& sounding(const Data& h, Data& scratch) {
-    if(!h.transformed()) return h;
+// What of a Roll changes what a live harmony plays (0: nothing).
+inline uint64_t rollKey(const Data& h, const Roll& roll) {
+    if(!h.live()) return 0;
+    if(h.seed > 0) return countsPasses(h) ? mixHash(roll.pass + 1, 0x9A55ULL) : 0;
+    return mixHash(roll.salt ^ 0xA11CEULL, roll.generation, roll.pass + 1);
+}
+// `h` itself when nothing changes how it sounds, else its sounding copy in
+// `scratch` (which must outlive what reads it): Markov regions drawn,
+// Variation applied (for the pass `roll` says), then the knobs. Each frame
+// asks several times (the followers, the Follow lanes, the tools, the row,
+// each roll): the theory runs once per change, the others copy what it found
+// (per thread: an arp's engine reads it too).
+inline const Data& soundingAt(const Data& h, Data& scratch, const Roll& roll) {
+    if(!h.transformed() && !h.live()) return h;
     struct Cached { uint64_t hash = 0; Data data; };
     thread_local std::vector<Cached> cache;
-    const uint64_t hash = soundingHash(h);
+    const uint64_t hash = soundingHash(h) ^ (rollKey(h, roll) * 0x9E3779B97F4A7C15ULL);
     for(const auto& c : cache)
         if(c.hash == hash) { scratch = c.data; return scratch; }
-    scratch = soundingCopy(h);
+    if(h.live()) {
+        Data drawn = drawnCopy(h, roll);
+        applyVariation(drawn, h, roll);
+        scratch = soundingCopy(drawn);
+        scratch.variation = {};   // (applied: a copy read again stays as it is)
+    } else scratch = soundingCopy(h);
     if(cache.size() >= 16) cache.erase(cache.begin());
     cache.push_back({hash, scratch});
     return scratch;
 }
+// The reference: what edits read (pass 0 of generation 0). With a seed above
+// 0 and nothing counted in passes, what every pass plays.
+inline const Data& sounding(const Data& h, Data& scratch) { return soundingAt(h, scratch, Roll{}); }
 
 } // namespace ofxOceanodeTimelineHarmonyTheory

@@ -208,10 +208,23 @@ bool pianoProbabilityPasses(const ofxOceanodeTimelinePianoNote& note, double cyc
     return static_cast<float>(hash & 0xffffULL) / 65535.0f < probability;
 }
 
+// A lane whose notes follow a harmony drawn as it plays (Markov regions,
+// Variation): re-pitched in each pass from their places (repeatNotes), so it
+// plays through the per-repeat path. (Not a lane a tool writes: the Arp
+// follows the reference draw.)
+bool followsLiveHarmony(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineSequence* sequence) {
+    if(sequence == nullptr || lane.type != ofxOceanodeTimelineLaneType::PianoRoll || lane.pianoHarmony != 3 || !sequence->harmony.live())
+        return false;
+    if(lane.pianoToolState.is_object())
+        for(const auto& [name, state] : lane.pianoToolState.items())
+            if(state.is_object() && state.value("on", false)) return false;
+    return true;
+}
+
 // Some note of the lane can actually change: the lane deviates at random, or
 // a note has a mutation amount and its group's rules can change something.
-bool pianoLaneMutates(const ofxOceanodeTimelineLane& lane) {
-    return lane.randomDeviates() || ofxOceanodeTimelinePianoToolRerolls(lane) || std::any_of(lane.pianoNotes.begin(), lane.pianoNotes.end(), [&](const auto& note) {
+bool pianoLaneMutates(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineSequence* sequence = nullptr) {
+    return followsLiveHarmony(lane, sequence) || lane.randomDeviates() || ofxOceanodeTimelinePianoToolRerolls(lane) || std::any_of(lane.pianoNotes.begin(), lane.pianoNotes.end(), [&](const auto& note) {
         return note.mutation > 0.0f && lane.mutationStrength > 0.0f && ofxOceanodeTimelineMutationRulesFor(lane, note.mutationGroup).active();
     });
 }
@@ -737,6 +750,19 @@ std::vector<ofxOceanodeTimelineCurveChaseSegment> ofxOceanodeTimelineCurveChaseS
             segments.push_back({latestEnd, gapTo, clips[latest].first, clips[latest].second, value});
     }
     return segments;
+}
+
+ofxOceanodeTimelinePlayContext ofxOceanodeTimelineManager::playContextOf(const TimelineRef& ref) const {
+    // The pass its engine plays (its transport wrapped in the timeline's own
+    // loop): what its Follow lanes are drawn for.
+    if(const auto* engine = engineFor(ref)) return engine->playContext;
+    const auto transport = transportFor(ref);
+    if(transport == nullptr) {
+        ofxOceanodeTimelinePlayContext context;
+        context.salt = clipChanceSalt;
+        return context;
+    }
+    return playContextFor(transport->getState());
 }
 
 ofxOceanodeTimelinePlayContext ofxOceanodeTimelineManager::playContextFor(
@@ -1340,6 +1366,7 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
                 if(rolePaths.size() > 1) pianoRoleGroupsCache.push_back(std::move(rolePaths));
                 auto& voicing = trackIt->second.pianoVoicing[&lane];
                 computeLaneVoicing(track, clip, lane, voicing);
+                if(followsLiveHarmony(lane, sequence)) voicing.chance = true;
                 if(const auto* binding = bindingFor(lane.pianoPitchBindingId); binding != nullptr && !voicing.kit) {
                     auto& range = pianoPitchRangesCache[binding->parameterPath];
                     range.valueType = binding->valueType;
@@ -1403,7 +1430,7 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
                                     held.empty() ? nullptr : &held);
                 for(const auto* part : entry.second)
                     if(part->randomDeviates() || part->chance < 1.0f || ofxOceanodeTimelineHasPianoChanceCurve(*part) ||
-                       ofxOceanodeTimelinePianoToolRerolls(*part))
+                       ofxOceanodeTimelinePianoToolRerolls(*part) || followsLiveHarmony(*part, sequence))
                         playback->voicing.chance = true;
                 playback->voicing.outputWidth = std::max(playback->voicing.width, instrumentVoices);
                 playback->voicing.instrument = instrumentVoices > 0;
@@ -1595,10 +1622,12 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
     }
     const double cycle = static_cast<double>(repeat);
     const double sourceLength = ofxOceanodeTimelineClipTime::sourceDuration(clip);
-    // The harmony as it sounds, for mutation in harmony steps.
+    // The harmony as it sounds in this pass, for mutation in harmony steps
+    // and the notes that follow a harmony drawn as it plays.
     ofxOceanodeTimelineHarmony harmonyScratch;
     const ofxOceanodeTimelineHarmony* harmony = sequence != nullptr
-        ? &ofxOceanodeTimelineHarmonyTheory::sounding(sequence->harmony, harmonyScratch) : nullptr;
+        ? &ofxOceanodeTimelineHarmonyTheory::soundingAt(sequence->harmony, harmonyScratch, ofxOceanodeTimelineHarmonyTheory::rollOf(context))
+        : nullptr;
     // Rolls use the notes as written; voices follow the notes as they play.
     // (`notes`: the part's written notes, or this repeat's own when a tool
     // drew another number of them.)
@@ -1615,7 +1644,7 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
     // the written notes, so there the written ones play).
     auto mutate = [&](const ofxOceanodeTimelineLane& part, bool& changed, bool resize) {
         ofxOceanodeTimelineLane copy = part;
-        copy.pianoNotes = repeatNotes(context, part, repeat, sourceLength, harmony, &clip);
+        copy.pianoNotes = repeatNotes(context, part, repeat, sourceLength, harmony, &clip, followsLiveHarmony(part, sequence));
         if(copy.pianoNotes.size() != part.pianoNotes.size()) {
             if(resize) { changed = true; return copy; }
             copy.pianoNotes = part.pianoNotes;
@@ -1708,18 +1737,20 @@ bool ofxOceanodeTimelineManager::pianoRepeatNotesIn(const ofxOceanodeTimelineSeq
                                                     std::vector<ofxOceanodeTimelinePianoNote>& out) const {
     const auto* clip = getClip(sequence, trackId, clipId);
     const auto* lane = getLane(sequence, trackId, clipId, laneId);
-    if(clip == nullptr || lane == nullptr || !pianoLaneMutates(*lane)) return false;
+    if(clip == nullptr || lane == nullptr || !pianoLaneMutates(*lane, &sequence)) return false;
     const double sourceLength = ofxOceanodeTimelineClipTime::sourceDuration(*clip);
     ofxOceanodeTimelineHarmony harmonyScratch;
     out = repeatNotes(playContext, *lane, repeat, sourceLength,
-                      &ofxOceanodeTimelineHarmonyTheory::sounding(sequence.harmony, harmonyScratch), clip);
+                      &ofxOceanodeTimelineHarmonyTheory::soundingAt(sequence.harmony, harmonyScratch,
+                                                                     ofxOceanodeTimelineHarmonyTheory::rollOf(playContext)),
+                      clip, followsLiveHarmony(*lane, &sequence));
     return true;
 }
 
 std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNotes(
         const ofxOceanodeTimelinePlayContext& context,
         const ofxOceanodeTimelineLane& lane, int64_t repeat, double sourceLength,
-        const ofxOceanodeTimelineHarmony* harmony, const ofxOceanodeTimelineClip* clip) const {
+        const ofxOceanodeTimelineHarmony* harmony, const ofxOceanodeTimelineClip* clip, bool repitch) const {
     const uint64_t mutationEpoch = context.epoch();
     // Random deviation goes on top: drift builds on the mutated notes only.
     auto deviated = [&](std::vector<ofxOceanodeTimelinePianoNote> notes) {
@@ -1730,7 +1761,23 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
     // "each loop" boxes): those notes are this repeat's written ones.
     std::vector<ofxOceanodeTimelinePianoNote> rolled;
     const uint64_t rollSalt = (mutationEpoch * 0x9e3779b97f4a7c15ULL) ^ (static_cast<uint64_t>(repeat) * 0xbf58476d1ce4e5b9ULL) ^ 0x7A11ULL;
-    const auto& written = ofxOceanodeTimelinePianoToolRepeatNotes(lane, rollSalt, rolled) ? rolled : lane.pianoNotes;
+    const auto& asWritten = ofxOceanodeTimelinePianoToolRepeatNotes(lane, rollSalt, rolled) ? rolled : lane.pianoNotes;
+    // Following a harmony drawn as it plays: each note from its place in
+    // the harmony of this pass (stored pitches follow the reference draw),
+    // in the octave nearest where it was written, as reharmonize places it.
+    std::vector<ofxOceanodeTimelinePianoNote> repitched;
+    if(repitch && harmony != nullptr && clip != nullptr) {
+        repitched = asWritten;
+        for(auto& note : repitched) {
+            if(note.slide || !note.harmonyRelative || note.pitch != note.harmonyPitch) continue;
+            const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, note.startBeat, repeat);
+            int octave = note.harmonyOctave;
+            const int anchor = note.harmonyAnchor >= 0 ? note.harmonyAnchor : note.harmonyPitch;
+            note.pitch = ofxOceanodeTimelineHarmonyTheory::pitchNear(*harmony, beat, lane.pianoFollowAs, note.harmonyDegree, octave,
+                                                                     note.harmonyOffset, anchor);
+        }
+    }
+    const auto& written = repitched.empty() ? asWritten : repitched;
     if(lane.mutationDrift <= 0.0f) return deviated(mutatedPianoNotes(lane, written, repeat, mutationEpoch, sourceLength, harmony, clip));
     // Repeats are asked for in play order (the scheduler's lookahead first, then
     // the frame's), so a new one drifts from the latest; known ones are kept.
@@ -2420,6 +2467,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                         if(voicing == nullptr) {
                             // Notes edited since the indexes were built.
                             computeLaneVoicing(track, clip, lane, localVoicing);
+                            if(followsLiveHarmony(lane, placement.sequence)) localVoicing.chance = true;
                             voicing = &localVoicing;
                         }
                         const int64_t pianoRepeat = ofxOceanodeTimelineClipTime::cycleIndex(clip, beat);
@@ -3006,6 +3054,9 @@ uint64_t ofxOceanodeTimelineManager::sequenceSignature(const ofxOceanodeTimeline
         for(const auto& tension : play.bpmTensions) { hash.add(tension.inflection); hash.add(tension.steepness); }
         hash.add(play.timeSignatureNumerator); hash.add(play.timeSignatureDenominator);
     }
+    // Its harmony: played copies read it as it plays (Follow lanes drawn
+    // anew each pass, the scheduler's look ahead), so an edit reaches them.
+    hash.word(ofxOceanodeTimelineHarmonyTheory::soundingHash(sequence.harmony));
     hash.add(sequence.tracks.data()); hash.add(sequence.tracks.size());
     for(const auto& track : sequence.tracks) {
         hash.add(track.id); hash.add(track.macroCanvas); hash.add(track.macroTimeline); hash.add(track.latencyOffsetMs); hash.add(track.isWaveTrack); hash.add(track.isGlobalTrack); hash.add(track.muted);

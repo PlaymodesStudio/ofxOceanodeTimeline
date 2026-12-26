@@ -1021,6 +1021,34 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
             harmony["chords"].push_back({{"beat", chord.beat}, {"length", chord.length}, {"root", chord.root},
                                          {"bass", chord.bass}, {"iv", chord.intervals}, {"quality", chord.quality}});
             if(chord.scale) harmony["chords"].back()["scale"] = true;
+            if(chord.isMarkov()) {
+                const auto& m = chord.markov.front();
+                ofJson states = ofJson::array();
+                for(const auto& st : m.states) {
+                    ofJson state = {{"text", st.text}, {"weights", st.weights}, {"start", st.start}};
+                    if(st.length > 0.0) state["length"] = st.length;
+                    if(st.transposeChance > 0.0f || st.transposeRange != 0) {
+                        state["transposeChance"] = st.transposeChance; state["transposeRange"] = st.transposeRange;
+                        state["transposeQuantize"] = st.transposeQuantize;
+                    }
+                    if(st.inversionChance > 0.0f || st.inversionRange != 0) {
+                        state["inversionChance"] = st.inversionChance; state["inversionRange"] = st.inversionRange;
+                    }
+                    states.push_back(std::move(state));
+                }
+                harmony["chords"].back()["markov"] = {{"step", m.step}, {"states", std::move(states)}};
+            }
+        }
+        if(h.seed != 0) harmony["seed"] = h.seed;
+        if(!h.variation.defaults()) {
+            const auto& v = h.variation;
+            harmony["variation"] = {{"transposeChance", v.transposeChance}, {"transposeRange", v.transposeRange},
+                                    {"transposeQuantize", v.transposeQuantize}, {"transposeDiatonic", v.transposeDiatonic},
+                                    {"transposeUnit", v.transposeUnit}, {"transposeEvery", v.transposeEvery},
+                                    {"inversionChance", v.inversionChance}, {"inversionRange", v.inversionRange},
+                                    {"inversionUnit", v.inversionUnit}, {"inversionEvery", v.inversionEvery},
+                                    {"sequence", v.sequence}, {"sequenceUnit", v.sequenceUnit}, {"sequenceEvery", v.sequenceEvery},
+                                    {"sequenceModulo", v.sequenceModulo}, {"sequenceDiatonic", v.sequenceDiatonic}};
         }
         json["harmony"] = std::move(harmony);
     }
@@ -1228,8 +1256,51 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                     chord.intervals.clear();
                     for(const auto& v : c["iv"]) if(v.is_number()) chord.intervals.push_back(v.get<int>());
                 }
+                if(c.contains("markov") && c["markov"].is_object()) {
+                    const auto& mj = c["markov"];
+                    ofxOceanodeTimelineHarmonyMarkov m;
+                    m.step = std::max(1.0 / 24.0, mj.value("step", 4.0));
+                    if(mj.contains("states") && mj["states"].is_array())
+                        for(const auto& sj : mj["states"]) {
+                            if(!sj.is_object()) continue;
+                            ofxOceanodeTimelineHarmonyMarkovState st;
+                            st.text = sj.value("text", std::string("I"));
+                            st.length = std::max(0.0, sj.value("length", 0.0));
+                            st.start = std::max(0.0f, sj.value("start", 1.0f));
+                            if(sj.contains("weights") && sj["weights"].is_array())
+                                for(const auto& w : sj["weights"]) if(w.is_number()) st.weights.push_back(std::max(0.0f, w.get<float>()));
+                            st.transposeChance = std::clamp(sj.value("transposeChance", 0.0f), 0.0f, 1.0f);
+                            st.transposeRange = std::clamp(sj.value("transposeRange", 0), 0, 24);
+                            st.transposeQuantize = std::clamp(sj.value("transposeQuantize", 1), 1, 12);
+                            st.inversionChance = std::clamp(sj.value("inversionChance", 0.0f), 0.0f, 1.0f);
+                            st.inversionRange = std::clamp(sj.value("inversionRange", 0), 0, 6);
+                            m.states.push_back(std::move(st));
+                        }
+                    chord.markov.push_back(std::move(m));
+                }
                 harmony.chords.push_back(chord);
             }
+        harmony.seed = std::max(0, h.value("seed", 0));
+        if(h.contains("variation") && h["variation"].is_object()) {
+            const auto& vj = h["variation"];
+            auto& v = harmony.variation;
+            v.transposeChance = std::clamp(vj.value("transposeChance", 0.0f), 0.0f, 1.0f);
+            v.transposeRange = std::clamp(vj.value("transposeRange", 0), 0, 24);
+            v.transposeQuantize = std::clamp(vj.value("transposeQuantize", 1), 1, 12);
+            v.transposeDiatonic = vj.value("transposeDiatonic", false);
+            v.transposeUnit = std::clamp(vj.value("transposeUnit", 0), 0, 2);
+            v.transposeEvery = std::max(1.0 / 24.0, vj.value("transposeEvery", 1.0));
+            v.inversionChance = std::clamp(vj.value("inversionChance", 0.0f), 0.0f, 1.0f);
+            v.inversionRange = std::clamp(vj.value("inversionRange", 0), 0, 6);
+            v.inversionUnit = std::clamp(vj.value("inversionUnit", 0), 0, 2);
+            v.inversionEvery = std::max(1.0 / 24.0, vj.value("inversionEvery", 1.0));
+            if(vj.contains("sequence") && vj["sequence"].is_array())
+                for(const auto& x : vj["sequence"]) if(x.is_number()) v.sequence.push_back(std::clamp(x.get<int>(), -24, 24));
+            v.sequenceUnit = std::clamp(vj.value("sequenceUnit", 2), 0, 2);
+            v.sequenceEvery = std::max(1.0 / 24.0, vj.value("sequenceEvery", 1.0));
+            v.sequenceModulo = std::clamp(vj.value("sequenceModulo", 12), 0, 48);
+            v.sequenceDiatonic = vj.value("sequenceDiatonic", false);
+        }
     }
     sequence.nextTrackNumber = 1;
     sequence.nextBindingNumber = 1;

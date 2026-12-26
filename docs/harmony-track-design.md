@@ -535,3 +535,61 @@ one-octave keyboard of the notes it sounds (the bass brighter).
 - Loading: a Bass lane's saved places (counted from the root before) are not
   read; its notes are placed again from their saved pitch, which is what they
   sounded, so an old file plays the same.
+
+## Markov regions and Variation (2026-12-26)
+
+The harmony can be drawn as it plays: a Markov region draws its chords from
+weighted states, and Variation moves whatever chords play (written or drawn).
+Both are theory functions of the harmony and the pass being played, so the
+frame, the scheduler's look ahead and an engine all get the same chords.
+
+- **Markov region**: a region of the chord row (`markov` on the region; moved,
+  resized, cut and written over as any region). Each state is text as the row
+  reads it: a chord (`Dm7`, absolute), a numeral in the key there (`ii7`,
+  `bVII`, follows the key), a scale (`C dorian`, `ii:phrygian`), or a function
+  of the key (`Ton`, `Sub`, `Dom`; `Dom7` with sevenths: one of the key's
+  chords for it, drawn). A state has its length (0: the region's step), its
+  weight as the first state, a row of weights to every state (all 0: the next
+  one), a transpose chance, range and quantize (steps along the key for a
+  numeral or a function, semitones for a chord or a scale), and an inversion
+  chance and range (a chord tone as the bass). The chain starts again at the
+  region's start each pass; the last chord is cut at the region's end.
+- Made from the chord menu: "Make a Markov region" of the selected chords
+  (their span; those chords as states, any to any other) or of one chord (the
+  key's seven chords, a bar each). Double-click or "Edit its states..." opens
+  its editor (step, a row per state, presets: even, in order, stay or go on,
+  functional). "Write it out" writes the pass's draw as ordinary chords.
+- **Variation** (the "Var" button): random transpose (chance, range,
+  quantize, along the key or by semitones), random inversion (chance, up to
+  which chord tone), and a transposition sequencer (intervals added one per
+  period, cycling, wrapped at a modulo), each every N chords, bars or loop
+  passes. A chromatic move takes the keys with it (a key begins wherever the
+  move changes), so the numerals stay; along the key, keys stay. It applies
+  after the Markov draw and before the knobs (Sh, Neg, Tr, Inv).
+- **Seed** (in Var, shared by both): 0, the default, draws anew each loop
+  pass and on a seek (the transport's generation); above 0 the same draws
+  every pass, while what counts in passes still moves on.
+- **Two views of the harmony**: `theory::soundingAt(h, scratch, roll)` is the
+  harmony as a pass plays it (`rollOf(playContext)`: pass, generation,
+  session salt); `theory::sounding(h, scratch)` is the reference draw (pass 0
+  of generation 0). Edits read the reference: `reharmonize` (a Follow lane's
+  stored notes), note placement, the piano tools (the Arp), Fill, a roll's
+  shading. What plays reads the pass: a Follow lane is re-pitched from its
+  notes' places in `repeatNotes` (it goes through the per-repeat path,
+  `voicing.chance`), so its stored notes, the undo and the file stay as they
+  are; Global Pitch followers and the Timeline Harmony node take the pass at
+  the playhead (`playContextOf(ref)`: the pass of the engine playing the
+  timeline, its transport wrapped in the timeline's loop); the row shows it.
+- In the sounding copy a region's first drawn chord keeps the region's index
+  (the row edits chord i and shows how chord i sounds) and the rest come
+  after the written chords, `drawnFrom` naming their region.
+- Engines copy the timeline when its signature changes: the harmony is in it
+  now (`soundingHash`), so a harmony edit reaches what plays.
+- Not done: an Arp's "Chords from" follows the reference draw, not each pass;
+  a mode change still renames the key; the assistant does not write Markov
+  regions or Variation; a region is made from a chord's menu, not from empty
+  space; a key's Tonic moves numeral states, not a region's absolute ones.
+  With seed 0 the row shows the pass playing while a roll's shading and the
+  stored notes show the reference draw. Tests:
+  `tests/harmony_markov_regression.py`, `tests/harmony_markov_engine_regression.py`
+  (on an engine, across a loop wrap).

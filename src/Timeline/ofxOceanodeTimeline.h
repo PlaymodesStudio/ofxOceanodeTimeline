@@ -733,6 +733,10 @@ public:
     // Its transport: the root's while it is linked to the global transport,
     // its own when free or dependent; nullptr before its player runs.
     std::shared_ptr<ofxOceanodeTransport> transportFor(const TimelineRef& ref) const;
+    // The pass a timeline plays now (its transport's loop pass and
+    // generation, the session's salt): what a harmony drawn as it plays is
+    // drawn for (theory::soundingAt). Stopped or unknown: pass 0.
+    ofxOceanodeTimelinePlayContext playContextOf(const TimelineRef& ref) const;
     // Play, stop (pause, or back to the start) and seek it, at the next
     // beat or bar of its quantize setting when quantized (the root
     // timeline's grid while it plays, else the clock's). A timeline linked
@@ -2567,7 +2571,8 @@ private:
                                                           const ofxOceanodeTimelineLane& lane, int64_t repeat,
                                                           double sourceLength,
                                                           const ofxOceanodeTimelineHarmony* harmony = nullptr,
-                                                          const ofxOceanodeTimelineClip* clip = nullptr) const;
+                                                          const ofxOceanodeTimelineClip* clip = nullptr,
+                                                          bool repitch = false) const;
     // Drift: per lane, the last few repeats played (epoch, repeat) in order.
     using PianoDriftStep = std::pair<std::pair<uint64_t, int64_t>, std::vector<ofxOceanodeTimelinePianoNote>>;
     // Where content plays: the copy (PlayContext::instanceKey) and the id of

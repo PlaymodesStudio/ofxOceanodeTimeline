@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <sstream>
 #include <map>
 #include <set>
 #include <cctype>
@@ -2461,7 +2462,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                                                                   : "Unfold: Transpose, Shift, Inversion, Negative, and a keyboard under each chord");
     ImGui::SameLine(0.0f, 3.0f * scale);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(harmony.transformed() && !unfolded ? "Harmony*" : "Harmony");
+    ImGui::TextUnformatted((harmony.transformed() && !unfolded) || harmony.variation.on() ? "Harmony*" : "Harmony");
     ImGui::SameLine();
     if(ImGui::SmallButton("Type##harmonyType")) {
         harmonyTypeBeat = writeBeat;
@@ -2562,6 +2563,110 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         if(!any) ImGui::TextDisabled("No instrument track in this timeline.");
         ImGui::EndPopup();
     }
+    ImGui::SameLine();
+    {
+        const bool varOn = harmony.variation.on();
+        if(varOn) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(170, 120, 60, 255));
+        if(ImGui::SmallButton("Var##harmonyVariation")) ImGui::OpenPopup("##harmonyVarMenu");
+        if(varOn) ImGui::PopStyleColor();
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("Variation: random transpose, random inversion and a transposition sequencer over the chords as they play\n"
+                              "(written or drawn by a Markov region). And the seed of every draw (%s).",
+                              harmony.seed > 0 ? ("seed " + std::to_string(harmony.seed)).c_str() : "live: anew each pass");
+    }
+    if(ImGui::BeginPopup("##harmonyVarMenu")) {
+        auto& v = harmony.variation;
+        // Every N chords, bars or loop passes (bars kept as beats).
+        auto every = [&](const char* id, int& unit, double& value) {
+            static const char* units[3] = {"chords", "bars", "passes"};
+            ImGui::TextUnformatted("every");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(56.0f * scale);
+            float shown = unit == 1 ? static_cast<float>(value / bar) : static_cast<float>(value);
+            if(ImGui::DragFloat((std::string("##every") + id).c_str(), &shown, 0.05f, unit == 1 ? 0.25f : 1.0f, 64.0f,
+                                unit == 1 ? "%g" : "%.0f", ImGuiSliderFlags_AlwaysClamp)) {
+                edit();
+                value = unit == 1 ? std::max(1.0 / 24.0, static_cast<double>(shown) * bar) : std::max(1.0, std::round(static_cast<double>(shown)));
+            }
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(80.0f * scale);
+            int u = unit;
+            if(ImGui::Combo((std::string("##unit") + id).c_str(), &u, units, 3) && u != unit) {
+                edit();
+                // (The same span in the new unit where it reads: bars <-> beats.)
+                value = u == 1 ? std::max(1.0, std::round(value)) * bar : std::max(1.0, std::round(unit == 1 ? value / bar : value));
+                unit = u;
+            }
+        };
+        auto percent = [&](const char* id, float& chance) {
+            ImGui::SetNextItemWidth(90.0f * scale);
+            float p = chance * 100.0f;
+            if(ImGui::SliderFloat(id, &p, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) { edit(); chance = p / 100.0f; }
+        };
+        auto integer = [&](const char* id, int& value, int lo, int hi, const char* format) {
+            ImGui::SetNextItemWidth(70.0f * scale);
+            int x = value;
+            if(ImGui::DragInt(id, &x, 0.1f, lo, hi, format, ImGuiSliderFlags_AlwaysClamp) && x != value) { edit(); value = x; }
+        };
+        // The seed of every draw (here and in Markov regions).
+        ImGui::TextDisabled("Seed of every draw (Variation, Markov regions):");
+        integer("##harmonySeed", harmony.seed, 0, 99999, harmony.seed > 0 ? "seed %d" : "live");
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("0 (live): drawn anew each loop pass and on a seek.\nAbove 0: the same draws every pass (what counts in passes still moves on).");
+        ImGui::SameLine();
+        if(ImGui::SmallButton("Another##harmonySeed")) { edit(); harmony.seed = harmony.seed + 1; }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("The next seed: other draws, the same every pass");
+        ImGui::SameLine();
+        if(ImGui::SmallButton("Live##harmonySeed") && harmony.seed != 0) { edit(); harmony.seed = 0; }
+        ImGui::Separator();
+        ImGui::TextUnformatted("Random transpose");
+        percent("chance##varTr", v.transposeChance);
+        ImGui::SameLine(); integer("##varTrRange", v.transposeRange, 0, 24, "+-%d");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("How far: up to this many semitones (or steps along the key) up or down");
+        ImGui::SameLine(); integer("##varTrQuant", v.transposeQuantize, 1, 12, "by %d");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("In steps of this many (5 or 7: by fourths or fifths)");
+        if(bool along = v.transposeDiatonic; ImGui::Checkbox("Along the key##varTr", &along)) { edit(); v.transposeDiatonic = along; }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Steps along the key's scale (I becomes ii); off: semitones, and the keys move with the chords");
+        ImGui::SameLine(); every("Tr", v.transposeUnit, v.transposeEvery);
+        ImGui::Separator();
+        ImGui::TextUnformatted("Random inversion");
+        percent("chance##varInv", v.inversionChance);
+        ImGui::SameLine(); integer("##varInvRange", v.inversionRange, 0, 3, "up to %d");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Which chord tone the bass may be: 1 the third, 2 the fifth, 3 the seventh (chords with no slash bass)");
+        ImGui::SameLine(); every("Inv", v.inversionUnit, v.inversionEvery);
+        ImGui::Separator();
+        ImGui::TextUnformatted("Transposition sequencer");
+        {
+            std::string text;
+            for(int x : v.sequence) text += (text.empty() ? "" : " ") + std::to_string(x);
+            char buffer[128];
+            std::snprintf(buffer, sizeof(buffer), "%s", text.c_str());
+            ImGui::SetNextItemWidth(160.0f * scale);
+            if(ImGui::InputTextWithHint("##varSequence", "5   or   0 5 7 -2", buffer, sizeof(buffer))) {
+                std::vector<int> steps;
+                std::stringstream in(buffer);
+                std::string word;
+                while(in >> word) {
+                    char* end = nullptr;
+                    const long x = std::strtol(word.c_str(), &end, 10);
+                    if(end != word.c_str()) steps.push_back(static_cast<int>(std::clamp(x, -24L, 24L)));
+                }
+                if(steps != v.sequence) { edit(); v.sequence = steps; }
+            }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Intervals added one at a time, each period, cycling (5: up a fourth every period)");
+        }
+        ImGui::SameLine(); integer("##varSeqMod", v.sequenceModulo, 0, 48, v.sequenceModulo > 0 ? "wrap %d" : "no wrap");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("The sum wraps at this (12: back round the octave); 0: it keeps growing");
+        if(bool along = v.sequenceDiatonic; ImGui::Checkbox("Along the key##varSeq", &along)) { edit(); v.sequenceDiatonic = along; }
+        ImGui::SameLine(); every("Seq", v.sequenceUnit, v.sequenceEvery);
+        ImGui::Separator();
+        if(ImGui::SmallButton("Reset##harmonyVariation") && !v.defaults()) { edit(); v = {}; }
+        ImGui::SameLine();
+        ImGui::TextDisabled(v.on() ? "On: the row shows the pass playing." : "Off.");
+        ImGui::TextDisabled("Followers hear it: Global Pitch, Follow lanes (re-pitched each pass), the Harmony node.\n"
+                            "A lane an Arp writes follows the reference draw (pass 0).");
+        ImGui::EndPopup();
+    }
     // The palette: the key's chords at the playhead, written for a bar at the playhead's bar.
     ImGui::SetCursorScreenPos(ImVec2(min.x + 5.0f, chordTop + 2.0f * scale));
     const auto key = theory::keyAt(harmony, writeBeat);
@@ -2627,8 +2732,10 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     ImGui::PopClipRect();
     // The harmony as it sounds (what the blocks name and the keyboards show):
     // chord i of it is how chord i sounds. (After the column: its edits are in.)
+    // (Drawn for the pass playing now: Markov regions and Variation move with it.)
     theory::Data heardScratch;
-    const auto& heard = theory::sounding(harmony, heardScratch);
+    const auto heardRoll = theory::rollOf(timeline.playContextOf(scopeRef()));
+    const auto& heard = theory::soundingAt(harmony, heardScratch, heardRoll);
 
     // ---- The timeline side: keys, then chords ----
     ImGui::PushClipRect(ImVec2(zoneLeft, min.y), max, true);
@@ -2742,6 +2849,39 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     int hovered = -1, hoveredEdge = 0;
     const float edgeGrab = 5.0f * scale;
     for(size_t i = 0; i < harmony.chords.size(); ++i) {
+        // A Markov region: its chords as drawn for this pass, inside it.
+        if(harmony.chords[i].isMarkov()) {
+            const auto& region = harmony.chords[i];
+            const float x0 = xOf(region.beat), x1 = xOf(region.beat + region.length);
+            if(x1 < zoneLeft || x0 > max.x) continue;
+            const bool picked = isSelected(static_cast<int>(i));
+            const bool dragged = !harmonyDrag.group && harmonyDrag.index == static_cast<int>(i);
+            dl->AddRectFilled(ImVec2(x0 + 1.0f, chordTop), ImVec2(x1 - 1.0f, chordTop + chordHeight), IM_COL32(78, 58, 112, 255), 3.0f);
+            dl->AddRectFilled(ImVec2(x0 + 1.0f, chordTop + chordHeight - 3.0f * scale), ImVec2(x1 - 1.0f, chordTop + chordHeight),
+                              IM_COL32(190, 140, 255, 230), 2.0f);
+            if(picked) dl->AddRectFilled(ImVec2(x0 + 1.0f, chordTop), ImVec2(x1 - 1.0f, chordTop + chordHeight), IM_COL32(255, 255, 255, 28), 3.0f);
+            dl->AddRect(ImVec2(x0 + 1.0f, chordTop), ImVec2(x1 - 1.0f, chordTop + chordHeight),
+                        picked || dragged ? IM_COL32(255, 255, 255, 220) : IM_COL32(190, 140, 255, 160), 3.0f, 0, picked ? 2.0f * scale : 1.0f);
+            dl->PushClipRect(ImVec2(x0, chordTop), ImVec2(x1 - 2.0f, chordTop + chordHeight), true);
+            bool any = false;
+            for(const auto& drawn : heard.chords) {
+                if(drawn.drawnFrom != static_cast<int>(i) || drawn.length <= 1e-9) continue;
+                any = true;
+                const float sx0 = xOf(drawn.beat);
+                if(drawn.beat > region.beat + 1e-6)
+                    dl->AddLine(ImVec2(sx0, chordTop + 3.0f * scale), ImVec2(sx0, chordTop + chordHeight - 4.0f * scale), IM_COL32(190, 140, 255, 140));
+                const auto dk = theory::keyAt(heard, drawn.beat);
+                dl->AddText(ImVec2(sx0 + 4.0f, chordTop + 2.0f), IM_COL32(245, 240, 255, 255), theory::symbol(drawn, dk).c_str());
+                dl->AddText(ImVec2(sx0 + 4.0f, chordTop + chordHeight * 0.5f + 1.0f), IM_COL32(205, 190, 230, 200), theory::roman(drawn, dk).c_str());
+            }
+            if(!any) dl->AddText(ImVec2(x0 + 5.0f, chordTop + 2.0f), IM_COL32(230, 200, 255, 220), "Markov (no state reads)");
+            dl->PopClipRect();
+            if(hoverZone && mouse.y >= chordTop && mouse.x >= x0 && mouse.x < x1) {
+                hovered = static_cast<int>(i);
+                hoveredEdge = mouse.x < x0 + edgeGrab ? 1 : mouse.x > x1 - edgeGrab ? 2 : 0;
+            }
+            continue;
+        }
         // (Named, coloured and shown as it sounds; edited as written.)
         const auto& chord = i < heard.chords.size() ? heard.chords[i] : harmony.chords[i];
         const float x0 = xOf(chord.beat), x1 = xOf(chord.beat + chord.length);
@@ -2812,7 +2952,13 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         }
     }
     const bool overChords = hoverZone && mouse.y >= chordTop;
-    if(hovered >= 0 && harmonyDrag.index < 0 && !ImGui::IsAnyItemActive()) {
+    if(hovered >= 0 && harmonyDrag.index < 0 && !ImGui::IsAnyItemActive() && harmony.chords[hovered].isMarkov()) {
+        if(hoveredEdge != 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        ImGui::SetTooltip("A Markov region: its chords are drawn from its states as it plays (%s).\n"
+                          "Shown here as this pass draws them. Drag to move, its edges to resize.\n"
+                          "Double-click or right-click > Edit: its states, their weights and chances. Right-click > Write it out: these chords, as written ones.",
+                          harmony.seed > 0 ? "seed set: the same every pass" : "live: anew each pass");
+    } else if(hovered >= 0 && harmonyDrag.index < 0 && !ImGui::IsAnyItemActive()) {
         if(hoveredEdge != 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         ImGui::SetTooltip("Click to hear it (on the Hear track, else the selected instrument track). Drag to move, its edges to resize.\n"
                           "Shift/Cmd+click: add to or take from the selection; drag over empty space: select a span.\n"
@@ -2828,6 +2974,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     // the selection before it ends), else the first whose rolls show the
     // harmony, else the first instrument track.
     auto hear = [&](const theory::ChordData& chord) {
+        if(chord.isMarkov()) return;   // (its chords change: nothing to hear as one)
         const std::string target = harmonyHearTarget(timeline, sequence);
         if(target.empty()) return;
         theory::Data alone;
@@ -2968,7 +3115,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     if(hovered >= 0) harmonyWheelFrame = ImGui::GetFrameCount();
     if(hovered >= 0 && ImGui::GetIO().KeyShift && std::abs(ImGui::GetIO().MouseWheel) < 0.001f)
         ImGui::GetIO().MouseWheel = ImGui::GetIO().MouseWheelH;
-    if(hovered >= 0 && std::abs(ImGui::GetIO().MouseWheel) > 0.001f) {
+    if(hovered >= 0 && !harmony.chords[hovered].isMarkov() && std::abs(ImGui::GetIO().MouseWheel) > 0.001f) {
         static const char* qualities[] = {"", "m", "7", "maj7", "m7", "sus4", "sus2", "dim", "m7b5", "add9", "m9", "9"};
         constexpr int count = sizeof(qualities) / sizeof(qualities[0]);
         edit();
@@ -3134,6 +3281,72 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         }
         return changed;
     };
+    // A Markov region from chords (their span): its states those chords (as
+    // numerals where they read back the same), any to any other; from one
+    // chord, the key's chords on its seven degrees, a step each.
+    auto makeMarkov = [&](std::vector<int> members) {
+        members.erase(std::remove_if(members.begin(), members.end(), [&](int m) {
+            return m < 0 || m >= static_cast<int>(harmony.chords.size()) || harmony.chords[m].isMarkov(); }), members.end());
+        if(members.empty()) return;
+        std::sort(members.begin(), members.end());
+        double from = harmony.chords[members.front()].beat, to = from;
+        for(int m : members) { from = std::min(from, harmony.chords[m].beat); to = std::max(to, harmony.chords[m].beat + harmony.chords[m].length); }
+        const auto k = theory::keyAt(harmony, from);
+        auto textOf = [&](const theory::ChordData& c) {
+            if(c.scale) return theory::symbol(c, k);
+            const std::string numeral = theory::roman(c, k);
+            theory::ChordData back;
+            if(theory::parseRegion(numeral, k, 0.0, 1.0, back) && !back.scale && back.root == c.root && back.intervals == c.intervals &&
+               back.bass == c.bass) return numeral;
+            return theory::symbol(c, k);
+        };
+        ofxOceanodeTimelineHarmonyMarkov m;
+        if(members.size() == 1) {
+            m.step = std::min(bar, to - from);
+            for(const auto& c : theory::diatonicChords(k, harmonySevenths)) {
+                ofxOceanodeTimelineHarmonyMarkovState st;
+                st.text = harmonybox::roman(c, k);
+                m.states.push_back(st);
+            }
+        } else {
+            m.step = harmony.chords[members.front()].length;
+            for(int i : members) {
+                const auto& c = harmony.chords[i];
+                ofxOceanodeTimelineHarmonyMarkovState st;
+                st.text = textOf(c);
+                st.length = std::abs(c.length - m.step) < 1e-6 ? 0.0 : c.length;
+                if(std::any_of(m.states.begin(), m.states.end(), [&](const auto& x) { return x.text == st.text && x.length == st.length; })) continue;
+                m.states.push_back(st);
+            }
+        }
+        const size_t n = m.states.size();
+        for(size_t a = 0; a < n; ++a) {
+            m.states[a].weights.assign(n, 1.0f);
+            if(n > 1) m.states[a].weights[a] = 0.0f;
+        }
+        edit();
+        theory::ChordData region;
+        region.beat = from;
+        region.length = to - from;
+        region.root = k.tonic;
+        region.markov = {m};
+        for(auto it = members.rbegin(); it != members.rend(); ++it) harmony.chords.erase(harmony.chords.begin() + *it);
+        theory::putChord(harmony, region);
+        harmonySelection = {from};
+    };
+    // A Markov region's chords as this pass draws them, written in its place.
+    auto writeOut = [&](int index) {
+        if(index < 0 || index >= static_cast<int>(harmony.chords.size()) || !harmony.chords[index].isMarkov()) return;
+        auto drawn = theory::drawRegion(harmony, static_cast<size_t>(index), heardRoll);
+        edit();
+        harmony.chords.erase(harmony.chords.begin() + index);
+        for(auto c : drawn) { c.drawnFrom = -1; theory::putChord(harmony, c); }
+    };
+    // Double-click a Markov region: its editor.
+    if(hovered >= 0 && harmony.chords[hovered].isMarkov() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        harmonyMarkovBeat = harmony.chords[hovered].beat;
+        openHarmonyMarkov = true;
+    }
     // Right-click a chord: change it, delete it.
     if(hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         harmonyMenuIndex = hovered;
@@ -3141,7 +3354,21 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         ImGui::OpenPopup("##harmonyChordMenu");
     }
     if(ImGui::BeginPopup("##harmonyChordMenu")) {
-        if(harmonyMenuIndex >= 0 && harmonyMenuIndex < static_cast<int>(harmony.chords.size())) {
+        if(harmonyMenuIndex >= 0 && harmonyMenuIndex < static_cast<int>(harmony.chords.size()) && harmony.chords[harmonyMenuIndex].isMarkov()) {
+            const auto& region = harmony.chords[harmonyMenuIndex];
+            ImGui::TextDisabled("Markov region (%d states)", static_cast<int>(region.markov.front().states.size()));
+            if(ImGui::MenuItem("Edit its states...")) {
+                harmonyMarkovBeat = region.beat;
+                openHarmonyMarkov = true;
+            }
+            if(ImGui::MenuItem("Write it out")) { writeOut(harmonyMenuIndex); harmonyMenuIndex = -1; }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its chords as this pass draws them (shown in it), as written chords in its place");
+            if(harmonyMenuIndex >= 0 && ImGui::MenuItem("Delete")) {
+                edit();
+                harmony.chords.erase(harmony.chords.begin() + harmonyMenuIndex);
+                harmonyMenuIndex = -1;
+            }
+        } else if(harmonyMenuIndex >= 0 && harmonyMenuIndex < static_cast<int>(harmony.chords.size())) {
             auto& chord = harmony.chords[harmonyMenuIndex];
             {
                 const auto k = theory::keyAt(harmony, chord.beat);
@@ -3222,6 +3449,20 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                 }
                 ImGui::EndMenu();
             }
+            if(harmonyMenuIndex >= 0) {
+                std::vector<int> members = isSelected(harmonyMenuIndex) && selected.size() > 1 ? selected : std::vector<int>{harmonyMenuIndex};
+                const std::string label = members.size() > 1 ? "Make a Markov region of the " + std::to_string(members.size()) + " selected"
+                                                             : std::string("Make a Markov region here");
+                if(ImGui::MenuItem(label.c_str())) {
+                    makeMarkov(members);
+                    harmonyMarkovBeat = harmony.chords.empty() ? -1.0 : harmonySelection.empty() ? -1.0 : harmonySelection.front();
+                    openHarmonyMarkov = harmonyMarkovBeat >= 0.0;
+                    harmonyMenuIndex = -1;
+                }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip(members.size() > 1 ? "Their span, drawn as it plays: these chords as its states, any to any other (edit the weights)"
+                                                         : "Its span, drawn as it plays: the key's seven chords as its states, a bar each (edit them)");
+            }
             if(harmonyMenuIndex >= 0 && ImGui::MenuItem("Delete")) {
                 edit();
                 harmony.chords.erase(harmony.chords.begin() + harmonyMenuIndex);
@@ -3290,6 +3531,191 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             ImGui::EndMenu();
         }
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("A common progression in the key there, one chord a bar, from beat %.2f", harmonyTypeBeat);
+        ImGui::EndPopup();
+    }
+    // ---- The Markov region editor: its step, its states (what each plays,
+    // its length, its chances) and their weights (a row each: to which next).
+    if(std::exchange(openHarmonyMarkov, false)) ImGui::OpenPopup("##harmonyMarkovEditor");
+    if(ImGui::BeginPopup("##harmonyMarkovEditor")) {
+        int index = -1;
+        for(size_t i = 0; i < harmony.chords.size(); ++i)
+            if(harmony.chords[i].isMarkov() && std::abs(harmony.chords[i].beat - harmonyMarkovBeat) < 1e-6) index = static_cast<int>(i);
+        if(index < 0) {
+            ImGui::TextDisabled("That Markov region is gone.");
+            if(ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+        } else {
+            auto& region = harmony.chords[index];
+            auto& m = region.markov.front();
+            const auto k = theory::keyAt(harmony, region.beat);
+            const int n = static_cast<int>(m.states.size());
+            ImGui::Text("Markov region from %s, %g bars, in %s", barLabel(region.beat).c_str(),
+                        std::round(region.length / bar * 100.0) / 100.0, theory::keyName(k).c_str());
+            static const char* stepNames[] = {"1 beat", "1/2 bar", "1 bar", "2 bars", "4 bars"};
+            auto stepBeats = [&](int i) { return i == 0 ? 1.0 : i == 1 ? bar * 0.5 : bar * std::pow(2.0, i - 2); };
+            int current = -1;
+            for(int i = 0; i < 5; ++i) if(std::abs(stepBeats(i) - m.step) < 1e-6) current = i;
+            char custom[32];
+            std::snprintf(custom, sizeof(custom), "%g beats", m.step);
+            ImGui::SetNextItemWidth(90.0f * scale);
+            if(ImGui::BeginCombo("Step##markov", current >= 0 ? stepNames[current] : custom)) {
+                for(int i = 0; i < 5; ++i)
+                    if(ImGui::Selectable(stepNames[i], i == current)) { edit(); m.step = stepBeats(i); }
+                ImGui::EndCombo();
+            }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("How long a state lasts when its own length is 0 (step)");
+            // Weights at once.
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(150.0f * scale);
+            if(ImGui::BeginCombo("##markovPreset", "Set the weights...")) {
+                auto fill = [&](const std::function<float(int, int)>& weight) {
+                    edit();
+                    for(int a = 0; a < n; ++a) {
+                        m.states[a].weights.assign(n, 0.0f);
+                        for(int b = 0; b < n; ++b) m.states[a].weights[b] = weight(a, b);
+                    }
+                };
+                if(ImGui::Selectable("Even: any to any other")) fill([&](int a, int b) { return n == 1 || a != b ? 1.0f : 0.0f; });
+                if(ImGui::Selectable("In order: each to the next")) fill([&](int a, int b) { return b == (a + 1) % std::max(1, n) ? 1.0f : 0.0f; });
+                if(ImGui::Selectable("Stay or go on")) fill([&](int a, int b) { return a == b || b == (a + 1) % std::max(1, n) ? 1.0f : 0.0f; });
+                if(ImGui::Selectable("Functional: tonic, subdominant, dominant")) {
+                    // Each state's function in the key (-1: none: even to all).
+                    std::vector<int> function(n, -1);
+                    for(int a = 0; a < n; ++a) {
+                        std::string lower;
+                        for(char ch : m.states[a].text) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if(lower.rfind("ton", 0) == 0) { function[a] = 0; continue; }
+                        if(lower.rfind("sub", 0) == 0) { function[a] = 1; continue; }
+                        if(lower.rfind("dom", 0) == 0) { function[a] = 2; continue; }
+                        theory::ChordData c;
+                        if(!theory::stateChord(m.states[a].text, k, region.beat, 1.0, 0, c)) continue;
+                        const auto& steps = harmonybox::modeScale(k.mode);
+                        for(int d = 0; d < 7; ++d)
+                            if(harmonybox::pc(k.tonic + steps[d]) == harmonybox::pc(c.root))
+                                function[a] = (d == 0 || d == 2 || d == 5) ? 0 : (d == 1 || d == 3) ? 1 : 2;
+                    }
+                    static const float pull[3][3] = {{0.5f, 2.0f, 1.0f}, {0.5f, 0.5f, 2.0f}, {3.0f, 0.3f, 0.3f}};
+                    fill([&](int a, int b) {
+                        if(function[a] < 0 || function[b] < 0) return 1.0f;
+                        return pull[function[a]][function[b]] * (a == b ? 0.5f : 1.0f);
+                    });
+                }
+                ImGui::EndCombo();
+            }
+            int removeAt = -1;
+            const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
+            if(ImGui::BeginTable("##markovStates", 9 + n, flags)) {
+                ImGui::TableSetupColumn("");
+                ImGui::TableSetupColumn("Plays");
+                ImGui::TableSetupColumn("Length");
+                ImGui::TableSetupColumn("First");
+                ImGui::TableSetupColumn("Tr %");
+                ImGui::TableSetupColumn("Tr +-");
+                ImGui::TableSetupColumn("by");
+                ImGui::TableSetupColumn("Inv %");
+                ImGui::TableSetupColumn("Inv");
+                for(int t = 0; t < n; ++t) ImGui::TableSetupColumn(("to " + std::to_string(t + 1)).c_str());
+                ImGui::TableHeadersRow();
+                for(int r = 0; r < n; ++r) {
+                    auto& st = m.states[r];
+                    ImGui::PushID(r);
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%d", r + 1);
+                    if(n > 1) {
+                        ImGui::SameLine();
+                        if(ImGui::SmallButton("x")) removeAt = r;
+                        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this state");
+                    }
+                    ImGui::TableNextColumn();
+                    theory::ChordData probe;
+                    const bool reads = theory::stateChord(st.text, k, region.beat, 1.0, 0, probe);
+                    char buffer[64];
+                    std::snprintf(buffer, sizeof(buffer), "%s", st.text.c_str());
+                    ImGui::SetNextItemWidth(96.0f * scale);
+                    if(!reads) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 120, 110, 255));
+                    if(ImGui::InputText("##text", buffer, sizeof(buffer)) && st.text != buffer) { edit(); st.text = buffer; }
+                    if(!reads) ImGui::PopStyleColor();
+                    if(ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s\nA chord (Dm7, absolute), a numeral in the key (ii7, bVII: follows the key),\n"
+                                          "a scale (C dorian, ii:phrygian), or a function: Ton, Sub, Dom (Dom7: sevenths), one of the key's chords for it.",
+                                          reads ? ("Now: " + theory::symbol(probe, k)).c_str() : "Does not read as a chord or a scale");
+                    ImGui::TableNextColumn();
+                    float length = static_cast<float>(st.length);
+                    ImGui::SetNextItemWidth(64.0f * scale);
+                    if(ImGui::DragFloat("##length", &length, 0.05f, 0.0f, 64.0f, length <= 0.0f ? "step" : "%g beats", ImGuiSliderFlags_AlwaysClamp)) {
+                        edit(); st.length = std::max(0.0, static_cast<double>(length));
+                    }
+                    if(ImGui::IsItemClicked(ImGuiMouseButton_Right) && st.length > 0.0) { edit(); st.length = 0.0; }
+                    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its length in beats; 0 (right-click): the region's step");
+                    ImGui::TableNextColumn();
+                    ImGui::SetNextItemWidth(44.0f * scale);
+                    if(float first = st.start; ImGui::DragFloat("##start", &first, 0.02f, 0.0f, 10.0f, "%.2g", ImGuiSliderFlags_AlwaysClamp)) {
+                        edit(); st.start = first;
+                    }
+                    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its weight as the region's first chord");
+                    auto percentCell = [&](const char* id, float& chance, const char* tip) {
+                        ImGui::TableNextColumn();
+                        float p = chance * 100.0f;
+                        ImGui::SetNextItemWidth(46.0f * scale);
+                        if(ImGui::DragFloat(id, &p, 0.5f, 0.0f, 100.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp)) { edit(); chance = p / 100.0f; }
+                        if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+                    };
+                    auto intCell = [&](const char* id, int& value, int lo, int hi, const char* tip) {
+                        ImGui::TableNextColumn();
+                        ImGui::SetNextItemWidth(38.0f * scale);
+                        int x = value;
+                        if(ImGui::DragInt(id, &x, 0.08f, lo, hi, "%d", ImGuiSliderFlags_AlwaysClamp) && x != value) { edit(); value = x; }
+                        if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+                    };
+                    const bool steps = theory::numeralText(st.text);
+                    percentCell("##trChance", st.transposeChance, "The chance it is moved when drawn");
+                    intCell("##trRange", st.transposeRange, 0, 12, steps ? "Up to this many steps along the key, up or down (a numeral moves along the key)"
+                                                                         : "Up to this many semitones, up or down (an absolute chord moves by semitones)");
+                    intCell("##trQuant", st.transposeQuantize, 1, 12, "In steps of this many (5 or 7 semitones: fourths or fifths)");
+                    percentCell("##invChance", st.inversionChance, "The chance its bass is a chord tone when drawn");
+                    intCell("##invRange", st.inversionRange, 0, 3, "Which: up to 1 the third, 2 the fifth, 3 the seventh");
+                    for(int t = 0; t < n; ++t) {
+                        ImGui::TableNextColumn();
+                        float w = t < static_cast<int>(st.weights.size()) ? st.weights[t] : 0.0f;
+                        ImGui::SetNextItemWidth(40.0f * scale);
+                        ImGui::PushID(1000 + t);
+                        if(w <= 0.0f) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+                        if(ImGui::DragFloat("##w", &w, 0.02f, 0.0f, 10.0f, "%.2g", ImGuiSliderFlags_AlwaysClamp)) {
+                            edit();
+                            if(static_cast<int>(st.weights.size()) < n) st.weights.resize(n, 0.0f);
+                            st.weights[t] = w;
+                        }
+                        if(w <= 0.0f) ImGui::PopStyleVar();
+                        if(ImGui::IsItemHovered())
+                            ImGui::SetTooltip("How likely %s goes to %s next (weights of a row are shared out; all 0: to the next state)",
+                                              st.text.c_str(), m.states[t].text.c_str());
+                        ImGui::PopID();
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndTable();
+            }
+            if(removeAt >= 0) {
+                edit();
+                m.states.erase(m.states.begin() + removeAt);
+                for(auto& st : m.states) if(static_cast<int>(st.weights.size()) > removeAt) st.weights.erase(st.weights.begin() + removeAt);
+            } else if(ImGui::SmallButton("+ State")) {
+                edit();
+                for(auto& st : m.states) { st.weights.resize(n, 0.0f); st.weights.push_back(1.0f); }
+                ofxOceanodeTimelineHarmonyMarkovState added;
+                added.text = "I";
+                added.weights.assign(n + 1, 1.0f);
+                added.weights[n] = 0.0f;
+                m.states.push_back(added);
+            }
+            ImGui::SameLine();
+            if(ImGui::SmallButton("Write it out")) { writeOut(index); ImGui::CloseCurrentPopup(); }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its chords as this pass draws them, as written chords in its place");
+            ImGui::SameLine();
+            ImGui::TextDisabled("Seed: %s (the Var button)", harmony.seed > 0 ? std::to_string(harmony.seed).c_str() : "live, anew each pass");
+            ImGui::TextDisabled("Each step the state drawn plays (for its length), then a row's weights draw the next.\n"
+                                "Numerals and functions follow the key there; chords and scales stay as written.");
+        }
         ImGui::EndPopup();
     }
     // The playhead.

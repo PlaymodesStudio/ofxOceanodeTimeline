@@ -2099,6 +2099,28 @@ struct ofxOceanodeTimelineHarmonyKey {
     int tonic = 0;          // pitch class
     int mode = 0;           // harmonybox::Mode (0 major ... 5 minor ...)
 };
+// A state of a Markov region (docs/harmony-track-design.md, "Markov regions
+// and Variation"): what it plays, written as the Harmony row reads text: a
+// chord ("Dm7", absolute), a numeral in the key there ("ii7", "bVII"), a
+// scale ("C dorian", "ii:phrygian"), or a function of the key ("Ton", "Sub",
+// "Dom"; "Dom7": with sevenths): one of the key's chords for it, drawn.
+struct ofxOceanodeTimelineHarmonyMarkovState {
+    std::string text = "I";
+    double length = 0.0;            // beats; 0: the region's step
+    std::vector<float> weights;     // to each state of the region (its row)
+    float start = 1.0f;             // weight as the region's first state
+    // Moved by chance when drawn: in steps along the key's scale (a
+    // numeral or a function), else semitones; within +-range, by quantize.
+    float transposeChance = 0.0f;
+    int transposeRange = 0, transposeQuantize = 1;
+    // Its bass a chord tone (1..range: the third, the fifth...), by chance.
+    float inversionChance = 0.0f;
+    int inversionRange = 0;
+};
+struct ofxOceanodeTimelineHarmonyMarkov {
+    double step = 4.0;              // a state's length when its own is 0
+    std::vector<ofxOceanodeTimelineHarmonyMarkovState> states;
+};
 struct ofxOceanodeTimelineHarmonyChord {
     double beat = 0.0, length = 4.0;
     int root = 0;           // pitch class
@@ -2109,6 +2131,41 @@ struct ofxOceanodeTimelineHarmonyChord {
     // intervals are its steps above the root (0 first). What plays it as a
     // chord takes its 1-3-5(-7); what follows a scale takes all of it.
     bool scale = false;
+    // A Markov region (one element) instead of a chord: its chords are drawn
+    // from its states when it plays (theory::soundingAt); root and intervals
+    // are unused. Moved, cut and written over as any region.
+    std::vector<ofxOceanodeTimelineHarmonyMarkov> markov;
+    // In a sounding copy: the region (its index) a drawn chord came from;
+    // -1 written. Not saved.
+    int drawnFrom = -1;
+    bool isMarkov() const { return !markov.empty(); }
+};
+// Variation: random transpose, random inversion and a transposition
+// sequencer over whatever chords play (written or drawn). Each counts in a
+// unit: 0 chords (every N chords), 1 beats (every N beats), 2 loop passes.
+struct ofxOceanodeTimelineHarmonyVariation {
+    float transposeChance = 0.0f;   // 0..1, per period
+    int transposeRange = 0, transposeQuantize = 1;
+    bool transposeDiatonic = false; // steps along the key, else semitones (keys move too)
+    int transposeUnit = 0;
+    double transposeEvery = 1.0;
+    float inversionChance = 0.0f;
+    int inversionRange = 0;
+    int inversionUnit = 0;
+    double inversionEvery = 1.0;
+    // The sequencer: each period adds its next interval (cycling); the sum
+    // wraps at modulo (0: never).
+    std::vector<int> sequence;
+    int sequenceUnit = 2;
+    double sequenceEvery = 1.0;
+    int sequenceModulo = 12;
+    bool sequenceDiatonic = false;
+    bool transposes() const { return transposeChance > 0.0f && transposeRange > 0 && transposeRange >= std::max(1, transposeQuantize); }
+    bool inverts() const { return inversionChance > 0.0f && inversionRange > 0; }
+    bool sequences() const { return std::any_of(sequence.begin(), sequence.end(), [](int v) { return v != 0; }); }
+    bool on() const { return transposes() || inverts() || sequences(); }
+    bool defaults() const { return !on() && transposeChance == 0.0f && transposeRange == 0 && inversionChance == 0.0f &&
+                                   inversionRange == 0 && sequence.empty(); }
 };
 struct ofxOceanodeTimelineHarmony {
     bool shown = false;     // the timeline has its Harmony track (one at most)
@@ -2133,8 +2190,17 @@ struct ofxOceanodeTimelineHarmony {
     // the notes its Global Pitch followers hold (set as their Shift Glide, in
     // seconds at the timeline's tempo). < 0: off, they keep their own.
     float glide = -1.0f;
+    // Variation and the seed of every draw (Markov regions, Variation):
+    // 0 draws anew each loop pass (and on a seek); above 0 the same draws
+    // every pass (a pass count still moves what counts in passes).
+    ofxOceanodeTimelineHarmonyVariation variation;
+    int seed = 0;
     bool transformed() const { return transpose != 0 || degreeShift != 0 || inversion != 0 || negative; }
-    bool empty() const { return !shown && keys.empty() && chords.empty() && followers.empty() && !transformed() && glide < 0.0f; }
+    bool hasMarkov() const { return std::any_of(chords.begin(), chords.end(), [](const auto& c) { return c.isMarkov(); }); }
+    // Drawn as it plays: what plays depends on the pass (theory::soundingAt).
+    bool live() const { return variation.on() || hasMarkov(); }
+    bool empty() const { return !shown && keys.empty() && chords.empty() && followers.empty() && !transformed() && glide < 0.0f &&
+                                variation.defaults() && seed == 0; }
 };
 
 class ofxOceanodeTimelineSequence {

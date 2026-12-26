@@ -3502,13 +3502,14 @@ void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
     std::set<std::string> listed;
     for(auto& [ref, sequence] : allTimelineSequences()) {
         if(sequence->harmony.followers.empty() || (sequence->harmony.keys.empty() && sequence->harmony.chords.empty())) continue;
-        ofxOceanodeTimelineHarmony scratch;   // (as it sounds: Transpose, Shift... applied)
-        const auto& harmony = ofxOceanodeTimelineHarmonyTheory::sounding(sequence->harmony, scratch);
+        ofxOceanodeTimelineHarmony scratch;   // (as it sounds in this pass: drawn, varied, Transpose, Shift... applied)
+        const auto& harmony = ofxOceanodeTimelineHarmonyTheory::soundingAt(sequence->harmony, scratch,
+                                                                           ofxOceanodeTimelineHarmonyTheory::rollOf(playContextOf(ref)));
         double beat = 0.0;
         if(!timelinePlayheadBeat(ref, beat)) beat = 0.0;
         int root = 0;
         std::vector<float> degrees;
-        ofxOceanodeTimelineHarmonyTheory::scaleAt(harmony, beat, harmony.follow, root, degrees);
+        ofxOceanodeTimelineHarmonyTheory::scaleAt(harmony, beat, sequence->harmony.follow, root, degrees);
         std::string text = std::to_string(root) + ":";
         for(float d : degrees) text += std::to_string(static_cast<int>(d)) + ",";
         // The chord-change glide, in seconds at the timeline's tempo (sent
@@ -3521,7 +3522,7 @@ void ofxOceanodeTimelineManager::applyHarmonyFollowers() {
             glideSeconds = ofClamp(sequence->harmony.glide * 60.0f / bpm, 0.0f, 10.0f);
             text += "|g" + std::to_string(static_cast<int>(std::lround(glideSeconds * 1000.0f)));
         }
-        for(const auto& follower : harmony.followers) {
+        for(const auto& follower : sequence->harmony.followers) {
             // Only when what it should take changes: a hand edit in between stays.
             const std::string sentKey = timeSourceId(ref) + "|" + follower;
             listed.insert(sentKey);

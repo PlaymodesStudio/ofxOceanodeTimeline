@@ -175,7 +175,9 @@ private:
         auto* m = manager();
         const auto ref = target();
         const auto* sequence = m == nullptr || ref.timeline.empty() ? nullptr : m->findTimeline(ref);
-        return sequence == nullptr ? nullptr : &ofxOceanodeTimelineHarmonyTheory::sounding(sequence->harmony, scratch);
+        return sequence == nullptr ? nullptr
+            : &ofxOceanodeTimelineHarmonyTheory::soundingAt(sequence->harmony, scratch,
+                                                            ofxOceanodeTimelineHarmonyTheory::rollOf(m->playContextOf(ref)));
     }
     double beatNow() {
         double beat = 0.0;
