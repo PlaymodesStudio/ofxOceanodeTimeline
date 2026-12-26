@@ -544,21 +544,27 @@ Both are theory functions of the harmony and the pass being played, so the
 frame, the scheduler's look ahead and an engine all get the same chords.
 
 - **Markov region**: a region of the chord row (`markov` on the region; moved,
-  resized, cut and written over as any region). Each state is text as the row
-  reads it: a chord (`Dm7`, absolute), a numeral in the key there (`ii7`,
-  `bVII`, follows the key), a scale (`C dorian`, `ii:phrygian`), or a function
-  of the key (`Ton`, `Sub`, `Dom`; `Dom7` with sevenths: one of the key's
-  chords for it, drawn). A state has its length (0: the region's step), its
-  weight as the first state, a row of weights to every state (all 0: the next
-  one), a transpose chance, range and quantize (steps along the key for a
-  numeral or a function, semitones for a chord or a scale), and an inversion
-  chance and range (a chord tone as the bass). The chain starts again at the
-  region's start each pass; the last chord is cut at the region's end.
+  resized, cut and written over as any region). It has a step length and a
+  list of steps; it starts on step 1 and plays one step each step length (the
+  last cut at its end). A step is only what it plays and where it may go: a
+  chord (`Dm7`, absolute), a numeral in the key there (`ii7`, `bVII`, follows
+  the key) or a scale (`C dorian`, `ii:phrygian`), and a jump weight (0..1) to
+  every step, itself included (all 0: the next step). Transpose and inversion
+  are not a step's: Variation does them, over every chord.
 - Made from the chord menu: "Make a Markov region" of the selected chords
-  (their span; those chords as states, any to any other) or of one chord (the
-  key's seven chords, a bar each). Double-click or "Edit its states..." opens
-  its editor (step, a row per state, presets: even, in order, stay or go on,
-  functional). "Write it out" writes the pass's draw as ordinary chords.
+  (their span; those chords as steps, any to any other) or of one chord (the
+  key's seven chords, a bar each). Double-click or "Edit its steps..." opens
+  its editor: a card per step, each with its chord or scale (a dropdown of
+  the key's chords, sevenths and scales from each degree, as numerals, or
+  "User": a field read as ChordBox reads names, through
+  `ofxOceanodeChordNames::shared()` (core: ChordBox's chord and scale
+  libraries, aliases and reading, which ChordBox's engine inherits;
+  ofxOceanodeSuperCollider loads the shared one from its Pitchclass folder;
+  unloaded, the row's own reading); numerals stay the row's) and a multislider
+  of a bar per step (drag across the bars; right-click: never; its own bar is
+  grey), the card of the step playing lit; presets for every card at once
+  (even, in order, stay or go on, functional); "Write it out" writes the
+  pass's draw as ordinary chords.
 - **Variation** (the "Var" button): random transpose (chance, range,
   quantize, along the key or by semitones), random inversion (chance, up to
   which chord tone), and a transposition sequencer (intervals added one per
@@ -580,6 +586,10 @@ frame, the scheduler's look ahead and an engine all get the same chords.
   are; Global Pitch followers and the Timeline Harmony node take the pass at
   the playhead (`playContextOf(ref)`: the pass of the engine playing the
   timeline, its transport wrapped in the timeline's loop); the row shows it.
+- (2026-12-27) Steps lost their own length, first weight, transpose and
+  inversion chances, and the Ton/Sub/Dom functions: Variation covers moves,
+  and the editor became cards with jump multisliders. Old files load; the
+  dropped fields are ignored.
 - In the sounding copy a region's first drawn chord keeps the region's index
   (the row edits chord i and shows how chord i sounds) and the rest come
   after the written chords, `drawnFrom` naming their region.
@@ -588,7 +598,7 @@ frame, the scheduler's look ahead and an engine all get the same chords.
 - Not done: an Arp's "Chords from" follows the reference draw, not each pass;
   a mode change still renames the key; the assistant does not write Markov
   regions or Variation; a region is made from a chord's menu, not from empty
-  space; a key's Tonic moves numeral states, not a region's absolute ones.
+  space; a key's Tonic moves numeral steps, not a region's absolute ones.
   With seed 0 the row shows the pass playing while a roll's shading and the
   stored notes show the reference draw. Tests:
   `tests/harmony_markov_regression.py`, `tests/harmony_markov_engine_regression.py`

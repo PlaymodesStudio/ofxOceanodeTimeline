@@ -3,12 +3,11 @@
 
 Real timeline and nodes (core's native headless fixture).
 
-- A Markov region draws its chords from its states (a chord, a numeral in the
-  key, a scale, or a function: Ton / Sub / Dom), each for its length or the
-  region's step, the next drawn from the state's weights; numerals follow the
-  key, chords stay; a state may be moved (steps along the key for a numeral,
-  semitones for a chord) or inverted by chance. Its first chord keeps the
-  region's index in the sounding copy, the rest come after the written ones.
+- A Markov region draws its chords from its steps (a chord, a numeral in the
+  key, or a scale), one each region step from step 1, the next drawn from the
+  step's jump weights (none: the next step); numerals follow the key, chords
+  stay. Its first chord keeps the region's index in the sounding copy, the
+  rest come after the written ones.
 - Variation over the chords as they play: random transpose, random inversion
   and a transposition sequencer, each every N chords, beats or loop passes; a
   chromatic move takes the keys with it.
@@ -22,6 +21,7 @@ import attachment_regression as native
 
 native.fixture.CASES = r'''
 #include "ofxOceanodeTimeline.h"
+#include "ofxOceanodeChordNames.h"
 #include "Timeline/ofxOceanodeTimelineHarmony.h"
 class FakeGlobalPitch : public ofxOceanodeNodeModel {
 public:
@@ -55,7 +55,6 @@ static theory::ChordData markovOf(double beat, double length, double step, std::
     for(size_t a = 0; a < n; ++a) {
         ofxOceanodeTimelineHarmonyMarkovState st;
         st.text = texts[a];
-        st.start = a == 0 ? 1.0f : 0.0f;
         st.weights.assign(n, inOrder ? 0.0f : 1.0f);
         if(inOrder) st.weights[(a + 1) % n] = 1.0f;
         m.states.push_back(st);
@@ -116,58 +115,59 @@ int main(int, char**) {
         a.chords[1].markov.front().states[1].text = "Dm7";
         theory::putKey(a, 0.0, 7, 0);
         check(joined(names(drawn(a))) == "G Dm7 D G Am", "A chord stays as written: " + joined(names(drawn(a))));
-        // Lengths: a state's own, else the step; the last cut at the region's end.
-        auto l = h;
-        l.chords[1].markov.front().states[1].length = 8.0;
-        auto ls = drawn(l);
-        check(joined(names(ls)) == "C F G Am", "A state's own length (IV for 8 beats): " + joined(names(ls)));
+        // Each step the region's step long, the last cut at the region's end.
         auto t = h;
         t.chords[1].length = 10.0;
         auto ts = drawn(t);
         bool cut = false;
         for(const auto& c : ts.chords) if(c.drawnFrom == 1 && std::abs(c.beat - 8.0) < 1e-9) cut = std::abs(c.length - 2.0) < 1e-9;
         check(cut && joined(names(ts)) == "C F G Am", "The last chord cut at the region's end");
-        // A row of zeros: to the next state.
+        // No jumps set: to the next step.
         auto z = h;
         for(auto& st : z.chords[1].markov.front().states) st.weights.assign(3, 0.0f);
-        check(joined(names(drawn(z))) == "C F G C Am", "No weights: the next state");
-        // Functions of the key.
-        auto f = h;
-        f.chords[1] = markovOf(0.0, 64.0, 4.0, {"Dom", "Dom7", "Ton", "Sub"}, true);
-        bool functions = true;
-        for(const auto& c : drawn(f).chords) {
-            if(c.drawnFrom != 1) continue;
-            const int root = c.root;
-            const std::string& q = c.quality;
-            const double k = std::fmod(c.beat / 4.0, 4.0);
-            if(k < 0.5) functions &= (root == 7 && q.empty()) || (root == 11 && q == "dim");
-            else if(k < 1.5) functions &= (root == 7 && q == "7") || (root == 11 && q == "m7b5");
-            else if(k < 2.5) functions &= (root == 0 && q.empty()) || (root == 4 && q == "m") || (root == 9 && q == "m");
-            else functions &= (root == 2 && q == "m") || (root == 5 && q.empty());
+        check(joined(names(drawn(z))) == "C F G C Am", "No jumps: the next step");
+        // A jump weight of 1 to one step only: always there (here I -> V -> I...).
+        auto j = h;
+        auto& js = j.chords[1].markov.front().states;
+        js[0].weights = {0.0f, 0.0f, 1.0f};
+        js[2].weights = {1.0f, 0.0f, 0.0f};
+        check(joined(names(drawn(j))) == "C G C G Am", "Jumps: I to V to I: " + joined(names(drawn(j))));
+        // A scale step.
+        auto sc = h;
+        sc.chords[1].markov.front().states[1].text = "D dorian";
+        bool scale = false;
+        for(const auto& c : drawn(sc).chords) if(c.drawnFrom == 1 && std::abs(c.beat - 4.0) < 1e-9) scale = c.scale && c.root == 2;
+        check(scale, "A step can be a scale (D dorian)");
+        // The dropdown: the key's chords, sevenths and scales, each read back as itself.
+        {
+            const auto choices = theory::stepChoices({0, 0});
+            check(choices.size() == 3 && choices[0].second.size() == 7 && choices[1].second.size() == 7 && choices[0].second[1] == "ii" &&
+                  choices[1].second[4] == "V7", "Choices in C: the key's triads and sevenths");
+            bool scalesRead = !choices[2].second.empty();
+            for(const auto& text : choices[2].second) {
+                theory::ChordData c;
+                scalesRead &= theory::stateChord(text, {0, 0}, 0.0, 1.0, c) && c.scale;
+            }
+            check(scalesRead && std::find(choices[2].second.begin(), choices[2].second.end(), "ii:dorian") != choices[2].second.end(),
+                  "Choices: the key's scale from each degree (ii:dorian)");
         }
-        check(functions, "Ton / Sub / Dom (Dom7): one of the key's chords for it");
-        // A state moved: steps along the key for a numeral, semitones for a chord.
-        auto mv = h;
-        mv.chords[1] = markovOf(0.0, 32.0, 4.0, {"I"}, true);
-        mv.chords[1].markov.front().states[0].transposeChance = 1.0f;
-        mv.chords[1].markov.front().states[0].transposeRange = 2;
-        mv.chords[1].markov.front().states[0].transposeQuantize = 2;
-        bool along = true;
-        for(const auto& c : drawn(mv).chords) if(c.drawnFrom == 1) along &= c.root == 4 || c.root == 9;   // iii or vi
-        check(along, "A numeral moved +-2 steps along the key: Em or Am");
-        mv.chords[1].markov.front().states[0].text = "C";
-        mv.chords[1].markov.front().states[0].transposeRange = 7;
-        mv.chords[1].markov.front().states[0].transposeQuantize = 7;
-        bool fifths = true;
-        for(const auto& c : drawn(mv).chords) if(c.drawnFrom == 1) fifths &= (c.root == 5 || c.root == 7) && c.quality.empty();
-        check(fifths, "A chord moved +-7 semitones by 7: F or G, still major");
-        auto inv = h;
-        inv.chords[1] = markovOf(0.0, 8.0, 4.0, {"C"}, true);
-        inv.chords[1].markov.front().states[0].inversionChance = 1.0f;
-        inv.chords[1].markov.front().states[0].inversionRange = 1;
-        bool thirds = true;
-        for(const auto& c : drawn(inv).chords) if(c.drawnFrom == 1) thirds &= c.bass == 4;
-        check(thirds, "Inverted by chance: its third in the bass (C/E)");
+        // Typed names: before ChordBox's libraries are loaded, the row's own reading;
+        // loaded (ofxOceanodeChordNames::shared(), as ofxOceanodeSuperCollider loads it),
+        // read as ChordBox reads them. Numerals stay the row's, in the key.
+        {
+            theory::ChordData c;
+            check(!theory::stateChord("Cmaj7#11", {0, 0}, 0.0, 1.0, c) || !ofxOceanodeChordNames::shared().loaded(), "(Not loaded yet)");
+            ofxOceanodeChordNames::shared().loadNames(PITCHCLASS_DIR);
+            if(!ofxOceanodeChordNames::shared().loaded()) std::cerr << "(No Pitchclass folder: typed names untested)\n";
+            else {
+                check(theory::stateChord("Cmaj7#11", {0, 0}, 0.0, 1.0, c) && c.root == 0 && c.intervals.size() == 5, "Cmaj7#11 read as ChordBox reads it");
+                check(theory::stateChord("Ebm(maj7)", {0, 0}, 0.0, 1.0, c) && c.root == 3 && c.intervals.size() == 4, "Ebm(maj7): an alias");
+                check(theory::stateChord("C/E", {0, 0}, 0.0, 1.0, c) && c.root == 0 && c.bass == 4, "C/E: its slash bass");
+                check(theory::stateChord("D hirajoshi", {0, 0}, 0.0, 1.0, c) && c.scale && c.root == 2, "D hirajoshi: a scale of ChordBox's library");
+                check(theory::stateChord("ii7", {0, 0}, 0.0, 1.0, c) && c.root == 2 && c.quality == "m7", "A numeral stays the row's (in the key)");
+                check(!theory::stateChord("Xyz", {0, 0}, 0.0, 1.0, c), "Nonsense reads as nothing");
+            }
+        }
         // The seed: above 0 the same every pass; 0 anew each pass.
         auto r = h;
         r.chords[1] = markovOf(0.0, 32.0, 4.0, {"I", "IV", "V", "vi"}, false);
@@ -276,10 +276,9 @@ int main(int, char**) {
         auto& h = sequence->harmony;
         h.shown = true;
         h.keys = {{0.0, 5, 5}};
-        h.chords = {markovOf(0.0, 16.0, 4.0, {"i", "iv", "Eb", "Dom7"}, false)};
-        auto& st = h.chords[0].markov.front().states[2];
-        st.length = 2.0; st.start = 0.5f; st.transposeChance = 0.25f; st.transposeRange = 7; st.transposeQuantize = 7;
-        st.inversionChance = 0.5f; st.inversionRange = 2;
+        h.chords = {markovOf(0.0, 16.0, 4.0, {"i", "iv", "Eb", "V7"}, false)};
+        h.chords[0].markov.front().states[2].weights = {0.25f, 0.0f, 1.0f, 0.5f};
+        h.chords[0].markov.front().states[2].typed = true;
         h.seed = 12;
         h.variation.transposeChance = 0.5f; h.variation.transposeRange = 2; h.variation.transposeDiatonic = true;
         h.variation.transposeUnit = 1; h.variation.transposeEvery = 8.0;
@@ -296,9 +295,8 @@ int main(int, char**) {
               "A Markov region saved and loaded");
         if(l.chords.size() == 1 && l.chords[0].isMarkov() && l.chords[0].markov.front().states.size() == 4) {
             const auto& ls = l.chords[0].markov.front().states[2];
-            check(ls.text == "Eb" && ls.length == 2.0 && ls.start == 0.5f && ls.transposeChance == 0.25f && ls.transposeRange == 7 &&
-                  ls.transposeQuantize == 7 && ls.inversionChance == 0.5f && ls.inversionRange == 2 && ls.weights.size() == 4,
-                  "Its states saved and loaded");
+            check(ls.text == "Eb" && ls.typed && !l.chords[0].markov.front().states[0].typed &&
+                  ls.weights == std::vector<float>({0.25f, 0.0f, 1.0f, 0.5f}), "Its steps saved and loaded (typed or picked)");
         }
         const auto& v = l.variation;
         check(l.seed == 12 && v.transposeChance == 0.5f && v.transposeRange == 2 && v.transposeDiatonic && v.transposeUnit == 1 &&
@@ -381,10 +379,13 @@ int main(int, char**) {
     }
 
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Harmony drawn as it plays passed: Markov regions (states, numerals and chords, lengths, functions, moves, seed), "
+    std::cout << "Harmony drawn as it plays passed: Markov regions (steps, numerals, chords and scales, jumps, seed), "
                  "Variation (sequencer, random transpose and inversion, units, keys), save/load, undo, a Follow lane and Global Pitch play the pass.\n";
 }
 '''
+
+PITCHCLASS = native.ADDON.parents[1] / 'apps/Playmodes/OceanAudio/bin/data/Supercollider/Pitchclass'
+native.fixture.CASES = native.fixture.CASES.replace('PITCHCLASS_DIR', '"' + str(PITCHCLASS) + '/"')
 
 if __name__ == '__main__':
     sources = [str(p) for p in (native.ADDON / 'src').rglob('*.cpp')]

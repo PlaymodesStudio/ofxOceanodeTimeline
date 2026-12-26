@@ -2099,26 +2099,20 @@ struct ofxOceanodeTimelineHarmonyKey {
     int tonic = 0;          // pitch class
     int mode = 0;           // harmonybox::Mode (0 major ... 5 minor ...)
 };
-// A state of a Markov region (docs/harmony-track-design.md, "Markov regions
+// A step of a Markov region (docs/harmony-track-design.md, "Markov regions
 // and Variation"): what it plays, written as the Harmony row reads text: a
-// chord ("Dm7", absolute), a numeral in the key there ("ii7", "bVII"), a
-// scale ("C dorian", "ii:phrygian"), or a function of the key ("Ton", "Sub",
-// "Dom"; "Dom7": with sevenths): one of the key's chords for it, drawn.
+// chord ("Dm7", absolute), a numeral in the key there ("ii7", "bVII"), or a
+// scale ("C dorian", "ii:phrygian"), picked from the key's choices or typed
+// ("User", read as ChordBox reads names); and how likely each step follows it
+// (0..1 each, shared out; all 0: the next step). Transpose and inversion
+// are Variation's, over every chord that plays.
 struct ofxOceanodeTimelineHarmonyMarkovState {
     std::string text = "I";
-    double length = 0.0;            // beats; 0: the region's step
-    std::vector<float> weights;     // to each state of the region (its row)
-    float start = 1.0f;             // weight as the region's first state
-    // Moved by chance when drawn: in steps along the key's scale (a
-    // numeral or a function), else semitones; within +-range, by quantize.
-    float transposeChance = 0.0f;
-    int transposeRange = 0, transposeQuantize = 1;
-    // Its bass a chord tone (1..range: the third, the fifth...), by chance.
-    float inversionChance = 0.0f;
-    int inversionRange = 0;
+    std::vector<float> weights;
+    bool typed = false;             // written by hand ("User"), else picked from the key's choices
 };
 struct ofxOceanodeTimelineHarmonyMarkov {
-    double step = 4.0;              // a state's length when its own is 0
+    double step = 4.0;              // each step's length; the region starts on its first step
     std::vector<ofxOceanodeTimelineHarmonyMarkovState> states;
 };
 struct ofxOceanodeTimelineHarmonyChord {

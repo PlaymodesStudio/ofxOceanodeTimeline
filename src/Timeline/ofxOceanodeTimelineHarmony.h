@@ -14,6 +14,7 @@
 #pragma once
 
 #include "ofxOceanodeHarmonyTheory.h"
+#include "ofxOceanodeChordNames.h"
 #include "ofxOceanodeTimelineModel.h"
 #include <algorithm>
 #include <cctype>
@@ -165,7 +166,7 @@ inline std::string symbol(const ChordData& c, const harmonybox::Key& key) {
     return toChord(c).name(key.flats());
 }
 inline std::string roman(const ChordData& c, const harmonybox::Key& key) {
-    if(c.isMarkov()) return std::to_string(c.markov.front().states.size()) + " states";
+    if(c.isMarkov()) return std::to_string(c.markov.front().states.size()) + " steps";
     return harmonybox::roman(toChord(c), key);
 }
 inline std::string keyName(const harmonybox::Key& key) {
@@ -890,40 +891,50 @@ inline int signedDraw(int range, int quantize, uint64_t h) {
     const int m = 1 + std::min(most - 1, static_cast<int>(unitOf(h) * most));
     return ((h >> 7) & 1ULL) ? m * quantize : -m * quantize;
 }
-// A state's text as a numeral or a function of the key (moved in steps
-// along the key's scale), not an absolute chord or scale.
-inline bool numeralText(const std::string& textIn) {
-    std::string text;
-    for(char ch : textIn) if(!std::isspace(static_cast<unsigned char>(ch))) text += ch;
-    if(text.empty()) return false;
-    std::string lower;
-    for(char ch : text) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    if(lower.rfind("ton", 0) == 0 || lower.rfind("sub", 0) == 0 || lower.rfind("dom", 0) == 0) return true;
-    size_t i = 0;
-    while(i < text.size() && (text[i] == 'b' || text[i] == '#')) ++i;
-    return i < text.size() && std::string("IiVv").find(text[i]) != std::string::npos;
-}
-// A state's chord at `beat` in `key` (a function draws one of the key's
-// chords for it with `h`). False when the text reads as nothing.
-inline bool stateChord(const std::string& textIn, const harmonybox::Key& key, double beat, double length, uint64_t h, ChordData& out) {
+// A step's chord or scale at `beat` in `key`: a numeral read in the key
+// (`ii7`, `bVII`, `ii:phrygian`), else a chord or scale name (ChordBox's
+// reading where its libraries are loaded, then the row's). False when it
+// reads as neither.
+inline bool stateChord(const std::string& textIn, const harmonybox::Key& key, double beat, double length, ChordData& out) {
     std::string text;
     for(char ch : textIn) if(!std::isspace(static_cast<unsigned char>(ch)) || !text.empty()) text += ch;
     while(!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.pop_back();
     if(text.empty()) return false;
-    std::string lower;
-    for(char ch : text) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    const bool sevenths = !lower.empty() && lower.back() == '7';
-    const std::string base = sevenths ? lower.substr(0, lower.size() - 1) : lower;
-    std::vector<int> degrees;
-    if(base == "ton" || base == "tonic") degrees = {0, 2, 5};
-    else if(base == "sub" || base == "subdominant") degrees = {1, 3};
-    else if(base == "dom" || base == "dominant") degrees = {4, 6};
-    if(!degrees.empty()) {
-        const int degree = degrees[std::min(degrees.size() - 1, static_cast<size_t>(unitOf(h) * degrees.size()))];
-        out = fromChord(harmonybox::diatonic(key.tonic, harmonybox::modeScale(key.mode), degree, sevenths ? 4 : 3), beat, length);
+    size_t i = 0;
+    while(i < text.size() && (text[i] == 'b' || text[i] == '#')) ++i;
+    const bool numeral = i < text.size() && std::string("IiVv").find(text[i]) != std::string::npos;
+    // Not a numeral: a chord or scale name as ChordBox reads it, where its
+    // libraries are loaded (ofxOceanodeChordNames::shared()).
+    ofxOceanodeChordNames::Reading read;
+    if(!numeral && ofxOceanodeChordNames::shared().read(text, read)) {
+        if(read.scale) { out = fromScale(read.root, read.steps, beat, length); return true; }
+        std::vector<int> iv;
+        for(int v : read.steps) if(v != 0) iv.push_back(v);
+        out = fromChord(harmonybox::fromIntervals(read.root, iv, read.bass), beat, length);
         return true;
     }
     return parseRegion(text, key, beat, length, out);
+}
+// What a step's dropdown offers in `key`: the key's chords on its seven
+// degrees (triads, then sevenths) and its scale from each degree, as the
+// numerals they are written as (each reads back as itself).
+inline std::vector<std::pair<std::string, std::vector<std::string>>> stepChoices(const harmonybox::Key& key) {
+    std::vector<std::string> triads, sevenths, scales;
+    for(const auto& c : diatonicChords(key, false)) triads.push_back(harmonybox::roman(c, key));
+    for(const auto& c : diatonicChords(key, true)) sevenths.push_back(harmonybox::roman(c, key));
+    const auto& rel = harmonybox::modeScale(key.mode);
+    for(int d = 0; d < 7; ++d) {
+        std::vector<int> steps;
+        for(int j = 0; j < 7; ++j) steps.push_back(harmonybox::pc(rel[(d + j) % 7] - rel[d]));
+        std::sort(steps.begin(), steps.end());
+        const std::string name = scaleName(steps);
+        if(name.empty() || name[0] == '[') continue;
+        const std::string text = triads[d] + ":" + name;
+        int root = 0;
+        std::vector<int> read;
+        if(parseScale(text, key, root, read) && harmonybox::pc(root) == harmonybox::pc(key.tonic + rel[d])) scales.push_back(text);
+    }
+    return {{"Chords of the key", triads}, {"Sevenths", sevenths}, {"Scales of the key", scales}};
 }
 // A weighted pick among weights (a row), -1 when they are all 0.
 inline int weightedPick(const std::vector<float>& weights, size_t count, uint64_t h) {
@@ -939,40 +950,32 @@ inline int weightedPick(const std::vector<float>& weights, size_t count, uint64_
     return static_cast<int>(std::min(count, weights.size())) - 1;
 }
 // The chords Markov region `index` of `h` draws (as written: no Variation,
-// no knobs), each a state's chord moved and inverted by its chances.
-inline std::vector<ChordData> drawRegion(const Data& h, size_t index, const Roll& roll) {
+// no knobs): from its first step, a step each `step` beats (the last cut at
+// its end), the next drawn from the current step's weights.
+// `steps`, when given, takes the step each chord came from.
+inline std::vector<ChordData> drawRegion(const Data& h, size_t index, const Roll& roll, std::vector<int>* steps = nullptr) {
     std::vector<ChordData> out;
+    if(steps != nullptr) steps->clear();
     if(index >= h.chords.size() || !h.chords[index].isMarkov()) return out;
     const auto& region = h.chords[index];
     const auto& m = region.markov.front();
     const size_t n = m.states.size();
     if(n == 0) return out;
     const uint64_t base = mixHash(drawBase(h, roll, true), static_cast<uint64_t>(std::llround(region.beat * 960.0)), 0x4D4BULL);
-    std::vector<float> starts;
-    for(const auto& st : m.states) starts.push_back(st.start);
-    int s = weightedPick(starts, n, mixHash(base, 0x57A7ULL));
-    if(s < 0) s = 0;
+    const double step = std::max(1.0 / 24.0, m.step);
     const double end = region.beat + region.length;
+    int s = 0;
     double t = region.beat;
     for(uint64_t k = 0; t < end - 1e-9 && k < 4096; ++k) {
         const auto& st = m.states[static_cast<size_t>(s)];
-        const double length = std::min(std::max(1.0 / 24.0, st.length > 0.0 ? st.length : m.step), end - t);
-        const auto key = keyAt(h, t);
+        const double length = std::min(step, end - t);
         ChordData chord;
-        if(stateChord(st.text, key, t, length, mixHash(base, k, 0xF0ULL), chord)) {
-            Data moves;   // (soundingChord's knobs, for this chord alone)
-            if(st.transposeChance > 0.0f && st.transposeRange > 0 && unitOf(mixHash(base, k, 0x71ULL)) < st.transposeChance) {
-                const int amount = signedDraw(st.transposeRange, st.transposeQuantize, mixHash(base, k, 0x72ULL));
-                if(numeralText(st.text)) moves.degreeShift = std::clamp(amount, -14, 14);
-                else moves.transpose = amount;
-            }
-            if(st.inversionChance > 0.0f && st.inversionRange > 0 && unitOf(mixHash(base, k, 0x1AULL)) < st.inversionChance)
-                moves.inversion = 1 + std::min(st.inversionRange - 1, static_cast<int>(unitOf(mixHash(base, k, 0x1BULL)) * st.inversionRange));
-            if(moves.transformed()) chord = soundingChord(chord, key, moves);
+        if(stateChord(st.text, keyAt(h, t), t, length, chord)) {
             chord.beat = t;
             chord.length = length;
             chord.drawnFrom = static_cast<int>(index);
             out.push_back(chord);
+            if(steps != nullptr) steps->push_back(s);
         }
         int next = weightedPick(st.weights, n, mixHash(base, k, 0x3CULL));
         if(next < 0) next = (s + 1) % static_cast<int>(n);
@@ -1123,10 +1126,8 @@ inline uint64_t soundingHash(const Data& h) {
             mix(0x4D4BULL); mixFloat(m.step);
             for(const auto& st : m.states) {
                 for(char ch : st.text) mix(static_cast<uint64_t>(static_cast<unsigned char>(ch)));
-                mix(0xFFULL); mixFloat(st.length); mixFloat(st.start);
+                mix(0xFFULL);
                 for(float w : st.weights) mixFloat(w);
-                mixFloat(st.transposeChance); mix(static_cast<uint64_t>(st.transposeRange * 64 + st.transposeQuantize));
-                mixFloat(st.inversionChance); mix(static_cast<uint64_t>(st.inversionRange + 11));
             }
         }
     }

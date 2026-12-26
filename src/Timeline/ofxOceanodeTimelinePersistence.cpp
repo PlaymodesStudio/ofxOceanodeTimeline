@@ -1029,15 +1029,8 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
                 const auto& m = chord.markov.front();
                 ofJson states = ofJson::array();
                 for(const auto& st : m.states) {
-                    ofJson state = {{"text", st.text}, {"weights", st.weights}, {"start", st.start}};
-                    if(st.length > 0.0) state["length"] = st.length;
-                    if(st.transposeChance > 0.0f || st.transposeRange != 0) {
-                        state["transposeChance"] = st.transposeChance; state["transposeRange"] = st.transposeRange;
-                        state["transposeQuantize"] = st.transposeQuantize;
-                    }
-                    if(st.inversionChance > 0.0f || st.inversionRange != 0) {
-                        state["inversionChance"] = st.inversionChance; state["inversionRange"] = st.inversionRange;
-                    }
+                    ofJson state = {{"text", st.text}, {"weights", st.weights}};
+                    if(st.typed) state["typed"] = true;
                     states.push_back(std::move(state));
                 }
                 harmony["chords"].back()["markov"] = {{"step", m.step}, {"states", std::move(states)}};
@@ -1269,15 +1262,9 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             if(!sj.is_object()) continue;
                             ofxOceanodeTimelineHarmonyMarkovState st;
                             st.text = sj.value("text", std::string("I"));
-                            st.length = std::max(0.0, sj.value("length", 0.0));
-                            st.start = std::max(0.0f, sj.value("start", 1.0f));
+                            st.typed = sj.value("typed", false);
                             if(sj.contains("weights") && sj["weights"].is_array())
-                                for(const auto& w : sj["weights"]) if(w.is_number()) st.weights.push_back(std::max(0.0f, w.get<float>()));
-                            st.transposeChance = std::clamp(sj.value("transposeChance", 0.0f), 0.0f, 1.0f);
-                            st.transposeRange = std::clamp(sj.value("transposeRange", 0), 0, 24);
-                            st.transposeQuantize = std::clamp(sj.value("transposeQuantize", 1), 1, 12);
-                            st.inversionChance = std::clamp(sj.value("inversionChance", 0.0f), 0.0f, 1.0f);
-                            st.inversionRange = std::clamp(sj.value("inversionRange", 0), 0, 6);
+                                for(const auto& w : sj["weights"]) if(w.is_number()) st.weights.push_back(std::clamp(w.get<float>(), 0.0f, 1.0f));
                             m.states.push_back(std::move(st));
                         }
                     chord.markov.push_back(std::move(m));
