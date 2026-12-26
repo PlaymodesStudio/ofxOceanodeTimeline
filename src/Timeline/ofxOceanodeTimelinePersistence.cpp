@@ -266,7 +266,7 @@ void drumGridFromJson(const ofJson& json, ofxOceanodeTimelineLane& lane) {
 
 ofJson mutationRulesToJson(const ofxOceanodeTimelineMutationRules& rules) {
     return {{"pitch", rules.pitchStrength}, {"pitchRange", rules.pitchRange}, {"pitchDirection", rules.pitchDirection},
-            {"scaleMask", rules.scaleMask}, {"offset", rules.offsetStrength},
+            {"scaleMask", rules.scaleMask}, {"pitchUnit", rules.pitchUnit}, {"offset", rules.offsetStrength},
             {"offsetSteps", rules.offsetSteps}, {"offsetQuantum", rules.offsetQuantum},
             {"offsetDirection", rules.offsetDirection}, {"velocityDirection", rules.velocityDirection},
             {"length", rules.lengthStrength},
@@ -281,6 +281,7 @@ ofxOceanodeTimelineMutationRules mutationRulesFromJson(const ofJson& json) {
     rules.pitchRange = ofClamp(json.value("pitchRange", 7), 0, 48);
     rules.pitchDirection = std::clamp(json.value("pitchDirection", 0), 0, 2);
     rules.scaleMask = json.value("scaleMask", 0xFFF) & 0xFFF;
+    rules.pitchUnit = std::clamp(json.value("pitchUnit", 0), 0, 2);
     rules.offsetStrength = ofClamp(json.value("offset", 0.0f), 0.0f, 1.0f);
     rules.offsetSteps = ofClamp(json.value("offsetSteps", 1), 0, 64);
     rules.offsetQuantum = std::clamp(json.value("offsetQuantum", 1), 1, 64);

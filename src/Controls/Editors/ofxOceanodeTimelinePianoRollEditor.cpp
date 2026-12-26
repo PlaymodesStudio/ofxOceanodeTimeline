@@ -546,12 +546,31 @@ void ofxOceanodeTimelinePianoRollEditor::drawMutation(ofxOceanodeTimelineLaneEdi
         const bool wasFollowing = following(fields);
         beginField(fields);
         int value = rules.pitchRange;
-        const std::string format = std::string(signs[std::clamp(rules.pitchDirection, 0, 2)]) + " %d st";
+        static const char* const units[] = {" %d st", " %d steps", " %d tones"};
+        const std::string format = std::string(signs[std::clamp(rules.pitchDirection, 0, 2)]) + units[std::clamp(rules.pitchUnit, 0, 2)];
         if(ImGui::DragInt("##mutationPitchRange", &value, 0.2f, 1, 48, format.c_str()))
             commit(Rules::PitchRange, &Rules::pitchRange, std::clamp(value, 1, 48));
         if(wasFollowing) ImGui::PopStyleVar();
         directionMenu("##mutationPitchDirection", fields, &Rules::pitchDirection, names);
     }
+    {
+        // What the range counts: semitones onto the keys below, or steps of
+        // the harmony at each note (its scale, or its chord tones).
+        static const char* const unitNames[] = {"Semitones (keys)", "Harmony scale", "Harmony chord"};
+        const bool wasFollowing = following(Rules::PitchUnit);
+        propertyLabel("Steps on");
+        beginField(Rules::PitchUnit);
+        if(ImGui::BeginCombo("##mutationPitchUnit", unitNames[std::clamp(rules.pitchUnit, 0, 2)])) {
+            for(int u = 0; u < 3; ++u)
+                if(ImGui::Selectable(unitNames[u], rules.pitchUnit == u)) commit(Rules::PitchUnit, &Rules::pitchUnit, u);
+            ImGui::EndCombo();
+        }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Semitones: up to Range semitones onto the Keys below.\n"
+                                                     "Harmony scale / chord: up to Range steps of the scale or chord\n"
+                                                     "sounding at each note (the Harmony track), as Follow places notes.");
+        endField(Rules::PitchUnit, wasFollowing);
+    }
+    ImGui::BeginDisabled(rules.pitchUnit > 0);
     {
         // Scale presets are rooted on C; the arrows transpose the selection.
         const char* current = scalePresetName(rules.scaleMask);
@@ -585,6 +604,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawMutation(ofxOceanodeTimelineLaneEdi
         if(pitchClassKeyboard("##mutationKeys", mask, mutationGroupColor(group, wasFollowing ? 120 : 255)))
             commit(Rules::ScaleMask, &Rules::scaleMask, mask);
     }
+    ImGui::EndDisabled();
     ImGui::EndDisabled();
 
     // Grid steps (right-click: direction) and the quantum q they come in.

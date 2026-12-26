@@ -313,6 +313,10 @@ struct ofxOceanodeTimelineMutationRules {
     int pitchRange = 7;          // up to this many semitones...
     int pitchDirection = 0;      // ...both ways (0), up only (1) or down only (2)...
     int scaleMask = 0xFFF;       // ...onto these pitch classes (bit 0 = C)
+    // What the range counts: semitones onto the keys above (0), or steps of
+    // the harmony at the note -- its scale (1) or its chord tones (2), the
+    // same places a Follow lane uses; the keys are not used then.
+    int pitchUnit = 0;
     float offsetStrength = 0.0f;
     int offsetSteps = 1;         // moved up to this many grid steps...
     int offsetQuantum = 1;       // ...in multiples of this many steps...
@@ -329,9 +333,9 @@ struct ofxOceanodeTimelineMutationRules {
                  OffsetSteps = 16, LengthStrength = 32, LengthSteps = 64, PitchDirection = 128,
                  VelocityStrength = 256, VelocityRange = 512, OffsetDirection = 1024,
                  VelocityDirection = 2048, OffsetQuantum = 4096, LengthQuantum = 8192,
-                 LengthDirection = 16384 };
+                 LengthDirection = 16384, PitchUnit = 32768 };
     bool active() const {
-        return (pitchStrength > 0.0f && pitchRange > 0 && (scaleMask & 0xFFF) != 0) ||
+        return (pitchStrength > 0.0f && pitchRange > 0 && (pitchUnit > 0 || (scaleMask & 0xFFF) != 0)) ||
                (offsetStrength > 0.0f && offsetSteps > 0) || (lengthStrength > 0.0f && lengthSteps > 0) ||
                (velocityStrength > 0.0f && velocityRange > 0.0f);
     }
@@ -877,6 +881,7 @@ inline ofxOceanodeTimelineMutationRules ofxOceanodeTimelineMutationRulesFor(cons
     if(entry.overrides & Rules::PitchRange) rules.pitchRange = own.pitchRange;
     if(entry.overrides & Rules::PitchDirection) rules.pitchDirection = own.pitchDirection;
     if(entry.overrides & Rules::ScaleMask) rules.scaleMask = own.scaleMask;
+    if(entry.overrides & Rules::PitchUnit) rules.pitchUnit = own.pitchUnit;
     if(entry.overrides & Rules::OffsetStrength) rules.offsetStrength = own.offsetStrength;
     if(entry.overrides & Rules::OffsetSteps) rules.offsetSteps = own.offsetSteps;
     if(entry.overrides & Rules::LengthStrength) rules.lengthStrength = own.lengthStrength;

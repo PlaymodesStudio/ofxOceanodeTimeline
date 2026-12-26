@@ -3,6 +3,7 @@
 // mutation, the evaluation indexes and the play context rolls.
 
 #include "Timeline/ofxOceanodeTimeline.h"
+#include "Timeline/ofxOceanodeTimelineHarmony.h"
 
 #include "Managers/ofxOceanodeContainer.h"
 #include "Managers/PresetSaveCleanup.h"
@@ -222,7 +223,9 @@ bool pianoLaneMutates(const ofxOceanodeTimelineLane& lane) {
 // length stay on the lane's grid.
 ofxOceanodeTimelinePianoNote mutatedPianoNote(const ofxOceanodeTimelinePianoNote& note,
                                               const ofxOceanodeTimelineLane& lane, size_t index,
-                                              int64_t cycle, uint64_t epoch, double sourceLength) {
+                                              int64_t cycle, uint64_t epoch, double sourceLength,
+                                              const ofxOceanodeTimelineHarmony* harmony = nullptr,
+                                              const ofxOceanodeTimelineClip* clip = nullptr) {
     const float amount = ofClamp(note.mutation, 0.0f, 1.0f) * ofClamp(lane.mutationStrength, 0.0f, 1.0f);
     if(amount <= 0.0f) return note;
     const auto rules = ofxOceanodeTimelineMutationRulesFor(lane, note.mutationGroup);
@@ -245,6 +248,24 @@ ofxOceanodeTimelinePianoNote mutatedPianoNote(const ofxOceanodeTimelinePianoNote
     if(unit() < rules.pitchStrength && rules.pitchRange > 0) {
         std::vector<int> candidates;
         const int range = std::min(rules.pitchRange, 48);
+        if(rules.pitchUnit > 0 && harmony != nullptr && clip != nullptr) {
+            // Steps of the harmony sounding at the note: its scale or its
+            // chord tones, from the place the note has in it.
+            namespace theory = ofxOceanodeTimelineHarmonyTheory;
+            const int as = rules.pitchUnit == 2 ? 0 : 1;
+            const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, note.startBeat, cycle);
+            int degree = 0, octave = 0, offset = 0;
+            theory::placeOf(*harmony, beat, as, note.pitch, degree, octave, offset);
+            const int steps = std::min(range, 24);
+            for(int k = -steps; k <= steps; ++k) {
+                if(k == 0 || (rules.pitchDirection == 1 && k < 0) || (rules.pitchDirection == 2 && k > 0)) continue;
+                const int pitch = theory::pitchOf(*harmony, beat, as, degree + k, octave, 0);
+                if(pitch != note.pitch && std::find(candidates.begin(), candidates.end(), pitch) == candidates.end())
+                    candidates.push_back(pitch);
+            }
+            if(!candidates.empty())
+                mutated.pitch = candidates[std::min(candidates.size() - 1, static_cast<size_t>(unit() * candidates.size()))];
+        } else {
         const int lowest = rules.pitchDirection == 1 ? note.pitch : note.pitch - range;
         const int highest = rules.pitchDirection == 2 ? note.pitch : note.pitch + range;
         // Drifting pitch stays on the keys the roll shows.
@@ -255,6 +276,7 @@ ofxOceanodeTimelinePianoNote mutatedPianoNote(const ofxOceanodeTimelinePianoNote
             if(pitch != note.pitch && (rules.scaleMask >> (pitch % 12)) & 1) candidates.push_back(pitch);
         if(!candidates.empty())
             mutated.pitch = candidates[std::min(candidates.size() - 1, static_cast<size_t>(unit() * candidates.size()))];
+        }
     }
     // A direction: 0 either way, 1 up / later only, 2 down / earlier only.
     auto sign = [&](int direction) { return direction == 1 ? 1.0 : direction == 2 ? -1.0 : (unit() < 0.5 ? -1.0 : 1.0); };
@@ -349,10 +371,12 @@ void deviatePianoNotes(const ofxOceanodeTimelineLane& lane, std::vector<ofxOcean
 // next one ends there, when either of them was shifted or lengthened.
 std::vector<ofxOceanodeTimelinePianoNote> mutatedPianoNotes(const ofxOceanodeTimelineLane& lane,
                                                             const std::vector<ofxOceanodeTimelinePianoNote>& written,
-                                                            int64_t cycle, uint64_t epoch, double sourceLength) {
+                                                            int64_t cycle, uint64_t epoch, double sourceLength,
+                                                            const ofxOceanodeTimelineHarmony* harmony = nullptr,
+                                                            const ofxOceanodeTimelineClip* clip = nullptr) {
     std::vector<ofxOceanodeTimelinePianoNote> out(written.size());
     for(size_t n = 0; n < written.size(); ++n)
-        out[n] = mutatedPianoNote(written[n], lane, n, cycle, epoch, sourceLength);
+        out[n] = mutatedPianoNote(written[n], lane, n, cycle, epoch, sourceLength, harmony, clip);
     if(!lane.mutationMonophonic) return out;
     constexpr double eps = 1e-9;
     auto retimed = [&](size_t n) {
@@ -1548,7 +1572,8 @@ std::vector<double> ofxOceanodeTimelineManager::pianoSlotsHeldAtStart(const ofxO
 const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManager::repeatPlayback(
         const ofxOceanodeTimelinePlayContext& context,
         const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip,
-        const ofxOceanodeTimelineLane& lane, const SharedPianoPlayback* shared, int64_t repeat) const {
+        const ofxOceanodeTimelineLane& lane, const SharedPianoPlayback* shared, int64_t repeat,
+        const ofxOceanodeTimelineSequence* sequence) const {
     // A shared pool is cached under its first lane; the index rebuild that
     // regroups pools also clears this cache.
     const auto& owner = shared != nullptr && shared->first != nullptr ? *shared->first : lane;
@@ -1570,6 +1595,10 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
     }
     const double cycle = static_cast<double>(repeat);
     const double sourceLength = ofxOceanodeTimelineClipTime::sourceDuration(clip);
+    // The harmony as it sounds, for mutation in harmony steps.
+    ofxOceanodeTimelineHarmony harmonyScratch;
+    const ofxOceanodeTimelineHarmony* harmony = sequence != nullptr
+        ? &ofxOceanodeTimelineHarmonyTheory::sounding(sequence->harmony, harmonyScratch) : nullptr;
     // Rolls use the notes as written; voices follow the notes as they play.
     // (`notes`: the part's written notes, or this repeat's own when a tool
     // drew another number of them.)
@@ -1586,7 +1615,7 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
     // the written notes, so there the written ones play).
     auto mutate = [&](const ofxOceanodeTimelineLane& part, bool& changed, bool resize) {
         ofxOceanodeTimelineLane copy = part;
-        copy.pianoNotes = repeatNotes(context, part, repeat, sourceLength);
+        copy.pianoNotes = repeatNotes(context, part, repeat, sourceLength, harmony, &clip);
         if(copy.pianoNotes.size() != part.pianoNotes.size()) {
             if(resize) { changed = true; return copy; }
             copy.pianoNotes = part.pianoNotes;
@@ -1681,13 +1710,16 @@ bool ofxOceanodeTimelineManager::pianoRepeatNotesIn(const ofxOceanodeTimelineSeq
     const auto* lane = getLane(sequence, trackId, clipId, laneId);
     if(clip == nullptr || lane == nullptr || !pianoLaneMutates(*lane)) return false;
     const double sourceLength = ofxOceanodeTimelineClipTime::sourceDuration(*clip);
-    out = repeatNotes(playContext, *lane, repeat, sourceLength);
+    ofxOceanodeTimelineHarmony harmonyScratch;
+    out = repeatNotes(playContext, *lane, repeat, sourceLength,
+                      &ofxOceanodeTimelineHarmonyTheory::sounding(sequence.harmony, harmonyScratch), clip);
     return true;
 }
 
 std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNotes(
         const ofxOceanodeTimelinePlayContext& context,
-        const ofxOceanodeTimelineLane& lane, int64_t repeat, double sourceLength) const {
+        const ofxOceanodeTimelineLane& lane, int64_t repeat, double sourceLength,
+        const ofxOceanodeTimelineHarmony* harmony, const ofxOceanodeTimelineClip* clip) const {
     const uint64_t mutationEpoch = context.epoch();
     // Random deviation goes on top: drift builds on the mutated notes only.
     auto deviated = [&](std::vector<ofxOceanodeTimelinePianoNote> notes) {
@@ -1699,7 +1731,7 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
     std::vector<ofxOceanodeTimelinePianoNote> rolled;
     const uint64_t rollSalt = (mutationEpoch * 0x9e3779b97f4a7c15ULL) ^ (static_cast<uint64_t>(repeat) * 0xbf58476d1ce4e5b9ULL) ^ 0x7A11ULL;
     const auto& written = ofxOceanodeTimelinePianoToolRepeatNotes(lane, rollSalt, rolled) ? rolled : lane.pianoNotes;
-    if(lane.mutationDrift <= 0.0f) return deviated(mutatedPianoNotes(lane, written, repeat, mutationEpoch, sourceLength));
+    if(lane.mutationDrift <= 0.0f) return deviated(mutatedPianoNotes(lane, written, repeat, mutationEpoch, sourceLength, harmony, clip));
     // Repeats are asked for in play order (the scheduler's lookahead first, then
     // the frame's), so a new one drifts from the latest; known ones are kept.
     auto& steps = playback.pianoDrift[PlayKey{context.instanceKey, lane.id}];
@@ -1720,7 +1752,7 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
             if(static_cast<double>(z >> 11) * (1.0 / 9007199254740992.0) < lane.mutationDrift) base[n] = previous[n];
         }
     }
-    auto notes = mutatedPianoNotes(lane, base, repeat, mutationEpoch, sourceLength);
+    auto notes = mutatedPianoNotes(lane, base, repeat, mutationEpoch, sourceLength, harmony, clip);
     steps.emplace_back(key, notes);
     if(steps.size() > 8) steps.erase(steps.begin());
     return deviated(std::move(notes));
@@ -2438,13 +2470,13 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                 // (the cache may drop one for the other).
                                 auto previousContext = context;
                                 --previousContext.pass;
-                                const auto& before = repeatPlayback(placement.contextFrom(previousContext), track, clip, lane, shared, pianoRepeat);
+                                const auto& before = repeatPlayback(placement.contextFrom(previousContext), track, clip, lane, shared, pianoRepeat, placement.sequence);
                                 carryFrom(before.voicing, before.mutated ? before.lane.pianoNotes : lane.pianoNotes);
                             } else carryFrom(*voicing, lane.pianoNotes);
                         }
                         const auto* playedNotes = &lane.pianoNotes;
                         if(voicing->chance) {
-                            const auto& played = repeatPlayback(copyContext, track, clip, lane, shared, pianoRepeat);
+                            const auto& played = repeatPlayback(copyContext, track, clip, lane, shared, pianoRepeat, placement.sequence);
                             voicing = &played.voicing;
                             if(played.mutated) playedNotes = &played.lane.pianoNotes;
                         }
@@ -2849,7 +2881,7 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     // A tool's state (small): what it rolls again each repeat plays from it.
     if(!lane.pianoToolState.is_null()) hash.add(lane.pianoToolState.dump());
     auto hashRules = [&](const ofxOceanodeTimelineMutationRules& rules) {
-        hash.add(rules.pitchStrength); hash.add(rules.pitchRange); hash.add(rules.pitchDirection); hash.add(rules.scaleMask);
+        hash.add(rules.pitchStrength); hash.add(rules.pitchRange); hash.add(rules.pitchDirection); hash.add(rules.scaleMask); hash.add(rules.pitchUnit);
         hash.add(rules.offsetStrength); hash.add(rules.offsetSteps); hash.add(rules.lengthStrength); hash.add(rules.lengthSteps); hash.add(rules.lengthQuantum); hash.add(rules.lengthDirection);
         hash.add(rules.velocityStrength); hash.add(rules.velocityRange); hash.add(rules.offsetQuantum);
         hash.add(rules.offsetDirection); hash.add(rules.velocityDirection);
@@ -3327,7 +3359,7 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
                                     // Mutating notes move per repeat: this repeat's.
                                     const auto* notes = &lane.pianoNotes;
                                     if(voicing != nullptr && voicing->chance) {
-                                        const auto& played = repeatPlayback(copyContext, track, clip, lane, shared, cycle);
+                                        const auto& played = repeatPlayback(copyContext, track, clip, lane, shared, cycle, placement.sequence);
                                         voicing = &played.voicing;
                                         if(played.mutated) notes = &played.lane.pianoNotes;
                                     }

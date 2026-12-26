@@ -2557,12 +2557,17 @@ private:
                                               const ofxOceanodeTimelineClip& clip,
                                               const ofxOceanodeTimelineLane& lane,
                                               const SharedPianoPlayback* shared,
-                                              int64_t repeat) const;
+                                              int64_t repeat,
+                                              const ofxOceanodeTimelineSequence* sequence = nullptr) const;
     // The notes a lane plays in one repeat of the current start, mutated
     // (and, with drift, from the repeat played before).
+    // harmony/clip: where pitch mutation in harmony steps (pitchUnit) finds
+    // the notes' chords; without them it falls back to semitones.
     std::vector<ofxOceanodeTimelinePianoNote> repeatNotes(const ofxOceanodeTimelinePlayContext& context,
                                                           const ofxOceanodeTimelineLane& lane, int64_t repeat,
-                                                          double sourceLength) const;
+                                                          double sourceLength,
+                                                          const ofxOceanodeTimelineHarmony* harmony = nullptr,
+                                                          const ofxOceanodeTimelineClip* clip = nullptr) const;
     // Drift: per lane, the last few repeats played (epoch, repeat) in order.
     using PianoDriftStep = std::pair<std::pair<uint64_t, int64_t>, std::vector<ofxOceanodeTimelinePianoNote>>;
     // Where content plays: the copy (PlayContext::instanceKey) and the id of
