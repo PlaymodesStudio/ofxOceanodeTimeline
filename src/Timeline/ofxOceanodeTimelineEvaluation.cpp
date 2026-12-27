@@ -2710,6 +2710,12 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                 // (a mono lane on a 4-voice synth) is never broadcast
                                 // to every voice: the extra voices stay closed.
                                 size_t outputWidth = static_cast<size_t>(std::max(width, voicing->outputWidth));
+                                // An instrument of one voice (a plain SynthDef behind a
+                                // macro's single-value pin, a mono synth): one value,
+                                // which it spreads to every channel. Two would be two
+                                // channels, the second silent.
+                                const bool oneVoice = voicing->instrument && !voicing->kit &&
+                                                      voicing->outputWidth <= 1 && width <= 1;
                                 // What each voice holds now: a voice this clip plays no
                                 // note on keeps it (another clip's release still sounds
                                 // there, at its own pitch).
@@ -2717,11 +2723,11 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                 if(auto* parameter = findParameterCached(binding->parameterPath)) {
                                     if(type == typeid(std::vector<float>).name()) {
                                         holding = parameter->cast<std::vector<float>>().getParameter().get();
-                                        outputWidth = std::max(outputWidth, holding.size());
+                                        if(!oneVoice) outputWidth = std::max(outputWidth, holding.size());
                                     } else if(type == typeid(std::vector<int>).name()) {
                                         const auto& values = parameter->cast<std::vector<int>>().getParameter().get();
                                         holding.assign(values.begin(), values.end());
-                                        outputWidth = std::max(outputWidth, values.size());
+                                        if(!oneVoice) outputWidth = std::max(outputWidth, values.size());
                                     }
                                 }
                                 std::vector<std::string> slotValues;
@@ -2742,7 +2748,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                     if(slotValue.empty()) slotValue = slotValues.empty() ? (role == 0 ? "60" : "0") : slotValues.front();
                                     slotValues.push_back(std::move(slotValue));
                                 }
-                                if(slotValues.size() == 1) slotValues.push_back(role == 1 ? "0" : slotValues.front());
+                                if(slotValues.size() == 1 && !oneVoice) slotValues.push_back(role == 1 ? "0" : slotValues.front());
                                 value = joinAutomationValues(slotValues);
                             } else {
                                 value = valueOf(latestSounding, latestSounding >= 0 ? latestSounding : latestHeld);

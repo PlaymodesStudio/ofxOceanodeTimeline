@@ -8197,7 +8197,11 @@ void ofxOceanodeTimelineManager::setPianoChordPreview(const std::string& trackId
     }
     if(slots.empty()) return;
     const int highestSlot = *std::max_element(slots.begin(), slots.end());
+    // An instrument of one voice takes one value, spread to all its channels
+    // (as playback writes it): two would leave the second channel silent.
+    const bool oneVoice = voicing.instrument && !voicing.kit && voicing.outputWidth <= 1 && highestSlot == 0;
     auto width = [&](const ofxOceanodeTimelineParameterBinding& binding) {
+        if(oneVoice) return static_cast<size_t>(1);
         size_t size = static_cast<size_t>(std::max({voicing.outputWidth, highestSlot + 1, 2}));
         if(auto* parameter = findParameterCached(binding.parameterPath)) {
             if(binding.valueType == typeid(std::vector<float>).name())
