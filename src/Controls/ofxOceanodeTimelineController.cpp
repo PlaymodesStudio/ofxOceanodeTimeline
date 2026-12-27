@@ -11000,6 +11000,9 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         const ImVec2 available = ImGui::GetContentRegionAvail();
         // The properties pane: its default width, or as dragged; the roll keeps at least 160 px.
         const float splitterWidth = std::max(6.0f, ImGui::GetStyle().ItemSpacing.x);
+        // A window shrunk to no content height still gives the pane and its handle 1 px:
+        // InvisibleButton asserts on a zero size.
+        const float paneHeight = std::max(1.0f, available.y);
         const float defaultPanelWidth = std::min(std::max(200.0f, kLabelWidth - 10.0f), std::max(120.0f, available.x * 0.4f));
         const float panelWidth = ofClamp(pianoWindowPanelWidth > 0.0f ? pianoWindowPanelWidth : defaultPanelWidth,
                                          120.0f, std::max(120.0f, available.x - splitterWidth - 160.0f));
@@ -11020,7 +11023,7 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         laneEditor.drawToolWindows(context);
 
         // The lane's tabs, as in its inline editor (Lane first: the one it opens on).
-        ImGui::BeginChild("##pianoWindowProperties", ImVec2(panelWidth, available.y), false);
+        ImGui::BeginChild("##pianoWindowProperties", ImVec2(panelWidth, paneHeight), false);
         reservePanelRightMargin();
         if(ImGui::BeginTabBar("##pianoWindowTabs", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
             if(ImGui::BeginTabItem("Lane")) {
@@ -11077,7 +11080,7 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         ImGui::SameLine(0.0f, 0.0f);
         {
             const ImVec2 at = ImGui::GetCursorScreenPos();
-            ImGui::InvisibleButton("##pianoWindowPanelSplitter", ImVec2(splitterWidth, available.y));
+            ImGui::InvisibleButton("##pianoWindowPanelSplitter", ImVec2(splitterWidth, paneHeight));
             const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
             if(hovered || active) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
             if(active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
@@ -11085,7 +11088,7 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
             if(hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) pianoWindowPanelWidth = 0.0f;
             if(hovered || active) {
                 const float x = at.x + splitterWidth * 0.5f;
-                ImGui::GetWindowDrawList()->AddLine(ImVec2(x, at.y), ImVec2(x, at.y + available.y),
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(x, at.y), ImVec2(x, at.y + paneHeight),
                                                     ImGui::GetColorU32(active ? ImGuiCol_SeparatorActive : ImGuiCol_SeparatorHovered), 2.0f);
             }
             if(hovered && !active) ImGui::SetTooltip("Drag: the properties' width. Double-click: back to the default.");
