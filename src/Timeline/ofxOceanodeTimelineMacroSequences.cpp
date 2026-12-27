@@ -1890,8 +1890,12 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
             // on one side), else the project's width.
             int width = projectChannels;
             if(auto* mixer = provider->channelMixer(*node); mixer != nullptr && mixer->getParameterGroup().contains("N Chan")) {
-                auto& parameter = mixer->getParameterGroup().get("N Chan");
-                if(parameter.type() == typeid(ofParameter<int>).name()) width = std::max(1, parameter.cast<int>().get());
+                // (The group holds Oceanode's wrapper, whose type() is its
+                // ofParameter's: read it through the wrapper, never cast it
+                // to an ofParameter, which read garbage as the width.)
+                auto* parameter = dynamic_cast<ofxOceanodeAbstractParameter*>(&mixer->getParameterGroup().get("N Chan"));
+                if(parameter != nullptr && parameter->valueType() == typeid(int).name())
+                    width = std::clamp(parameter->cast<int>().getParameter().get(), 1, 64);
             }
             auto* fresh = provider->replaceNode(*node, edit.model, width,
                 [&](ofxOceanodeAbstractParameter& from, ofxOceanodeAbstractParameter& to) {
