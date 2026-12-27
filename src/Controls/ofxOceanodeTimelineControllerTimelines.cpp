@@ -3623,8 +3623,17 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             int removeAt = -1;
             const float sliderH = 64.0f * scale;
             const float barW = std::clamp(150.0f * scale / std::max(1, n), 9.0f * scale, 22.0f * scale);
-            const float cardW = std::max(132.0f * scale, barW * n + 16.0f * scale);
-            const float cardH = sliderH + ImGui::GetFrameHeight() * 3.0f + ImGui::GetTextLineHeight() + 30.0f * scale;
+            const float cardW = std::max(200.0f * scale, barW * n + 16.0f * scale);
+            // As tall as the card with the most lines: its title, a row per chord in its
+            // pool (and a field under each typed one), + alternative, the jumps.
+            int lines = 0;
+            for(const auto& st : m.states) {
+                int own = 1 + (st.typed ? 1 : 0);
+                for(const auto& alt : st.alternatives) own += 1 + (alt.typed ? 1 : 0);
+                lines = std::max(lines, own);
+            }
+            const float rowH = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
+            const float cardH = sliderH + rowH * static_cast<float>(lines + 2) + ImGui::GetTextLineHeight() + 30.0f * scale;
             const int perRow = std::max(1, std::min(n, static_cast<int>(std::floor(760.0f * scale / (cardW + 8.0f * scale)))));
             for(int r = 0; r < n; ++r) {
                 auto& st = m.states[r];
@@ -3640,40 +3649,135 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                     if(ImGui::SmallButton("x")) removeAt = r;
                     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this step");
                 }
-                // What it plays: one of the key's choices, or "User": typed.
-                theory::ChordData probe;
-                const bool reads = theory::stateChord(st.text, k, region.beat, 1.0, probe);
+                // What it plays: a pool of chords or scales, each one of the
+                // key's choices or "User" (typed), each with its weight.
                 const auto choices = theory::stepChoices(k);
-                ImGui::SetNextItemWidth(cardW - 16.0f * scale);
-                const std::string shown = st.typed ? "User" : st.text;
-                if(ImGui::BeginCombo("##choice", shown.c_str(), ImGuiComboFlags_HeightLarge)) {
-                    for(const auto& [group, texts] : choices) {
-                        ImGui::TextDisabled("%s", group.c_str());
-                        for(const auto& text : texts) {
-                            theory::ChordData c;
-                            const std::string label = text + "  " + (theory::stateChord(text, k, region.beat, 1.0, c) ? theory::symbol(c, k) : std::string());
-                            if(ImGui::Selectable((label + "##" + text).c_str(), !st.typed && st.text == text)) { edit(); st.text = text; st.typed = false; }
-                        }
-                        ImGui::Separator();
-                    }
-                    if(ImGui::Selectable("User (type a chord, numeral or scale)", st.typed)) { edit(); st.typed = true; }
-                    ImGui::EndCombo();
-                }
-                if(ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s\nPick one of the key's chords or scales (numerals: they follow the key), or User to type one.",
-                                      reads ? ("Plays " + theory::symbol(probe, k)).c_str() : "Not a chord or a scale");
-                if(st.typed) {
-                    char buffer[64];
-                    std::snprintf(buffer, sizeof(buffer), "%s", st.text.c_str());
-                    ImGui::SetNextItemWidth(cardW - 16.0f * scale);
+                const int poolSize = 1 + static_cast<int>(st.alternatives.size());
+                int removeChoice = -1;
+                float poolSum = st.weight;
+                for(const auto& alt : st.alternatives) poolSum += alt.weight;
+                for(int c = 0; c < poolSize; ++c) {
+                    std::string& text = c == 0 ? st.text : st.alternatives[c - 1].text;
+                    bool& typed = c == 0 ? st.typed : st.alternatives[c - 1].typed;
+                    float& weight = c == 0 ? st.weight : st.alternatives[c - 1].weight;
+                    ImGui::PushID(2000 + c);
+                    theory::ChordData probe;
+                    const bool reads = theory::stateChord(text, k, region.beat, 1.0, probe);
+                    const float weightW = 46.0f * scale, removeW = poolSize > 1 ? 20.0f * scale : 0.0f;
+                    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+                    ImGui::SetNextItemWidth(std::max(40.0f * scale, cardW - 16.0f * scale - weightW - removeW - spacing * (poolSize > 1 ? 2.0f : 1.0f)));
+                    const std::string shown = typed ? "User" : text;
                     if(!reads) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 120, 110, 255));
-                    if(ImGui::InputTextWithHint("##text", "Cmaj7#11, bVII, D dorian", buffer, sizeof(buffer)) && st.text != buffer) { edit(); st.text = buffer; }
+                    const bool open = ImGui::BeginCombo("##choice", shown.c_str(), ImGuiComboFlags_HeightLarge);
                     if(!reads) ImGui::PopStyleColor();
+                    if(open) {
+                        for(const auto& [group, texts] : choices) {
+                            ImGui::TextDisabled("%s", group.c_str());
+                            for(const auto& option : texts) {
+                                theory::ChordData o;
+                                const std::string label = option + "  " + (theory::stateChord(option, k, region.beat, 1.0, o) ? theory::symbol(o, k) : std::string());
+                                if(ImGui::Selectable((label + "##" + option).c_str(), !typed && text == option)) { edit(); text = option; typed = false; }
+                            }
+                            ImGui::Separator();
+                        }
+                        if(ImGui::Selectable("User (type a chord, numeral or scale)", typed)) { edit(); typed = true; }
+                        ImGui::EndCombo();
+                    }
                     if(ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s\nA chord, read as ChordBox reads it (Dm7, Cmaj7#11, Ebm(maj7), C/E: stays as written),\n"
-                                          "a numeral in the key (ii7, bVII: follows the key), or a scale (C dorian, D hirajoshi, ii:phrygian).",
+                        ImGui::SetTooltip("%s\nPick one of the key's chords or scales (numerals: they follow the key), or User to type one.",
                                           reads ? ("Plays " + theory::symbol(probe, k)).c_str() : "Not a chord or a scale");
-                } else ImGui::Dummy(ImVec2(1.0f, ImGui::GetFrameHeight()));
+                    // Its weight: a little bar, dragged sideways; its share of the pool written on it.
+                    ImGui::SameLine();
+                    const ImVec2 wOrigin = ImGui::GetCursorScreenPos();
+                    const float wH = ImGui::GetFrameHeight();
+                    ImGui::InvisibleButton("##weight", ImVec2(weightW, wH), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+                    if(ImGui::IsItemActivated()) edit();
+                    if(ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                        weight = std::clamp((ImGui::GetIO().MousePos.x - wOrigin.x) / weightW, 0.0f, 1.0f);
+                    if(ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { edit(); weight = 0.0f; }
+                    {
+                        ImDrawList* wdl = ImGui::GetWindowDrawList();
+                        wdl->AddRectFilled(wOrigin, ImVec2(wOrigin.x + weightW, wOrigin.y + wH), IM_COL32(26, 22, 34, 255), 2.0f);
+                        if(weight > 0.0f) wdl->AddRectFilled(wOrigin, ImVec2(wOrigin.x + weightW * weight, wOrigin.y + wH), IM_COL32(200, 150, 80, 255), 2.0f);
+                        const std::string share = poolSize == 1 ? std::string("100%")
+                            : poolSum > 0.0f ? std::to_string(static_cast<int>(std::lround(100.0f * weight / poolSum))) + "%" : (c == 0 ? "100%" : "0%");
+                        const ImVec2 ts = ImGui::CalcTextSize(share.c_str());
+                        wdl->AddText(ImVec2(wOrigin.x + (weightW - ts.x) * 0.5f, wOrigin.y + (wH - ts.y) * 0.5f), IM_COL32(245, 240, 255, 255), share.c_str());
+                    }
+                    if(ImGui::IsItemHovered())
+                        ImGui::SetTooltip(poolSize == 1 ? "Its weight among the chords this step may play: add an alternative to share it.\nDrag sideways; right-click: never."
+                                                        : "How often this one plays when the step is drawn (its share of the pool).\nDrag sideways; right-click: never.");
+                    if(poolSize > 1) {
+                        ImGui::SameLine();
+                        if(ImGui::SmallButton("x")) removeChoice = c;
+                        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Take this one out of the step");
+                    }
+                    if(typed) {
+                        char buffer[64];
+                        std::snprintf(buffer, sizeof(buffer), "%s", text.c_str());
+                        ImGui::SetNextItemWidth(cardW - 16.0f * scale);
+                        if(!reads) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 120, 110, 255));
+                        if(ImGui::InputTextWithHint("##text", "Cmaj7#11, bVII, D dorian", buffer, sizeof(buffer)) && text != buffer) { edit(); text = buffer; }
+                        if(!reads) ImGui::PopStyleColor();
+                        if(ImGui::IsItemHovered())
+                            ImGui::SetTooltip("%s\nA chord, read as ChordBox reads it (Dm7, Cmaj7#11, Ebm(maj7), C/E: stays as written),\n"
+                                              "a numeral in the key (ii7, bVII: follows the key), or a scale (C dorian, D hirajoshi, ii:phrygian).",
+                                              reads ? ("Plays " + theory::symbol(probe, k)).c_str() : "Not a chord or a scale");
+                    }
+                    ImGui::PopID();
+                }
+                if(removeChoice >= 0) {
+                    edit();
+                    if(removeChoice == 0) {
+                        // (Its first goes: the next one takes its place.)
+                        const auto next = st.alternatives.front();
+                        st.text = next.text; st.typed = next.typed; st.weight = next.weight;
+                        st.alternatives.erase(st.alternatives.begin());
+                    } else st.alternatives.erase(st.alternatives.begin() + (removeChoice - 1));
+                }
+                if(ImGui::SmallButton("+ alternative")) {
+                    edit();
+                    ofxOceanodeTimelineHarmonyMarkovChoice added;
+                    // (The first of the key's chords not in the pool yet.)
+                    added.text = choices.empty() || choices[0].second.empty() ? std::string("I") : choices[0].second[0];
+                    if(!choices.empty())
+                        for(const auto& option : choices[0].second) {
+                            bool used = option == st.text;
+                            for(const auto& alt : st.alternatives) used |= alt.text == option;
+                            if(!used) { added.text = option; break; }
+                        }
+                    added.weight = 0.5f;
+                    st.alternatives.push_back(added);
+                }
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Another chord or scale this step may play instead: the jumps choose the step, its pool the colour");
+                // Suggest: what could join the pool, from the first chord (picked one at a time).
+                ImGui::SameLine();
+                if(ImGui::SmallButton("Suggest")) ImGui::OpenPopup("##suggest");
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Chords that could stand in for %s: the same function in the key, or its substitutes", st.text.c_str());
+                if(ImGui::BeginPopup("##suggest")) {
+                    const auto suggestions = theory::suggestAlternatives(st, k);
+                    if(suggestions.empty()) ImGui::TextDisabled("Nothing to suggest for %s.", st.text.c_str());
+                    std::string lastGroup;
+                    for(size_t g = 0; g < suggestions.size(); ++g) {
+                        const auto& sug = suggestions[g];
+                        if(sug.group != lastGroup) {
+                            if(!lastGroup.empty()) ImGui::Separator();
+                            ImGui::TextDisabled("%s", sug.group.c_str());
+                            lastGroup = sug.group;
+                        }
+                        theory::ChordData c;
+                        const std::string label = sug.text + "  " + (theory::stateChord(sug.text, k, region.beat, 1.0, c) ? theory::symbol(c, k) : std::string());
+                        if(ImGui::Selectable((label + "##sug" + std::to_string(g)).c_str())) {
+                            edit();
+                            ofxOceanodeTimelineHarmonyMarkovChoice added;
+                            added.text = sug.text;
+                            added.typed = sug.typed;
+                            added.weight = 0.5f;
+                            st.alternatives.push_back(added);
+                        }
+                    }
+                    ImGui::EndPopup();
+                }
                 // The jumps: a bar per step, its height how likely that step comes next.
                 const ImVec2 origin = ImGui::GetCursorScreenPos();
                 ImGui::InvisibleButton("##jumps", ImVec2(barW * n, sliderH), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);

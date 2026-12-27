@@ -132,6 +132,61 @@ int main(int, char**) {
         js[0].weights = {0.0f, 0.0f, 1.0f};
         js[2].weights = {1.0f, 0.0f, 0.0f};
         check(joined(names(drawn(j))) == "C G C G Am", "Jumps: I to V to I: " + joined(names(drawn(j))));
+        // A step's pool: it plays its first or one of its alternatives, by their weights.
+        {
+            auto pool = h;
+            pool.chords[1] = markovOf(0.0, 64.0, 4.0, {"I"}, true);
+            auto& st = pool.chords[1].markov.front().states[0];
+            ofxOceanodeTimelineHarmonyMarkovChoice iv;
+            iv.text = "IV";
+            st.alternatives = {iv};
+            st.weight = 0.0f;
+            bool onlyIv = true;
+            for(const auto& c : drawn(pool).chords) if(c.drawnFrom == 1) onlyIv &= c.root == 5;
+            check(onlyIv, "Pool: the first at 0, the alternative always plays");
+            st.weight = 1.0f;
+            int c0 = 0, f0 = 0;
+            for(const auto& c : drawn(pool).chords) if(c.drawnFrom == 1) (c.root == 0 ? c0 : f0)++;
+            check(c0 > 0 && f0 > 0 && c0 + f0 == 16, "Pool: both play, by their weights (" + ofToString(c0) + " C, " + ofToString(f0) + " F)");
+            st.alternatives[0].weight = 0.0f;
+            bool onlyI = true;
+            for(const auto& c : drawn(pool).chords) if(c.drawnFrom == 1) onlyI &= c.root == 0;
+            check(onlyI, "Pool: an alternative at 0 never plays");
+            st.weight = 0.0f;
+            bool fallback = true;
+            for(const auto& c : drawn(pool).chords) if(c.drawnFrom == 1) fallback &= c.root == 0;
+            check(fallback, "Pool: all at 0, the first plays");
+        }
+        // Suggestions for a step's pool: the same function in the key, then substitutes.
+        {
+            ofxOceanodeTimelineHarmonyMarkovState st;
+            st.text = "I";
+            auto has = [](const std::vector<theory::Suggestion>& v, const std::string& text) {
+                return std::any_of(v.begin(), v.end(), [&](const auto& x) { return x.text == text; });
+            };
+            auto list = theory::suggestAlternatives(st, {0, 0});
+            check(has(list, "iii") && has(list, "vi") && !has(list, "I") && !has(list, "IV"), "Suggest for I: iii and vi (the tonic's), not I or IV");
+            bool parallel = false;
+            for(const auto& x : list) {
+                theory::ChordData c;
+                if(theory::stateChord(x.text, {0, 0}, 0.0, 1.0, c) && c.root == 0 && c.quality == "m") parallel = true;
+            }
+            check(parallel, "Suggest for I: its parallel minor (Cm)");
+            ofxOceanodeTimelineHarmonyMarkovChoice vi;
+            vi.text = "vi";
+            st.alternatives = {vi};
+            check(!has(theory::suggestAlternatives(st, {0, 0}), "vi"), "Suggest: nothing already in the pool");
+            ofxOceanodeTimelineHarmonyMarkovState dom;
+            dom.text = "V7";
+            bool tritone = false, seventh = false;
+            for(const auto& x : theory::suggestAlternatives(dom, {0, 0})) {
+                theory::ChordData c;
+                if(!theory::stateChord(x.text, {0, 0}, 0.0, 1.0, c)) continue;
+                tritone |= c.root == 1 && c.quality == "7";
+                seventh |= c.root == 11 && theory::toChord(c).iv.size() >= 4;
+            }
+            check(tritone && seventh, "Suggest for V7: vii's seventh (same function) and the tritone substitute (Db7)");
+        }
         // A scale step.
         auto sc = h;
         sc.chords[1].markov.front().states[1].text = "D dorian";
@@ -279,6 +334,12 @@ int main(int, char**) {
         h.chords = {markovOf(0.0, 16.0, 4.0, {"i", "iv", "Eb", "V7"}, false)};
         h.chords[0].markov.front().states[2].weights = {0.25f, 0.0f, 1.0f, 0.5f};
         h.chords[0].markov.front().states[2].typed = true;
+        h.chords[0].markov.front().states[2].weight = 0.75f;
+        {
+            ofxOceanodeTimelineHarmonyMarkovChoice alt;
+            alt.text = "Ebmaj7"; alt.typed = true; alt.weight = 0.25f;
+            h.chords[0].markov.front().states[2].alternatives = {alt};
+        }
         h.seed = 12;
         h.variation.transposeChance = 0.5f; h.variation.transposeRange = 2; h.variation.transposeDiatonic = true;
         h.variation.transposeUnit = 1; h.variation.transposeEvery = 8.0;
@@ -295,6 +356,8 @@ int main(int, char**) {
               "A Markov region saved and loaded");
         if(l.chords.size() == 1 && l.chords[0].isMarkov() && l.chords[0].markov.front().states.size() == 4) {
             const auto& ls = l.chords[0].markov.front().states[2];
+            check(ls.weight == 0.75f && ls.alternatives.size() == 1 && ls.alternatives[0].text == "Ebmaj7" && ls.alternatives[0].typed &&
+                  ls.alternatives[0].weight == 0.25f && l.chords[0].markov.front().states[0].alternatives.empty(), "A step's pool saved and loaded");
             check(ls.text == "Eb" && ls.typed && !l.chords[0].markov.front().states[0].typed &&
                   ls.weights == std::vector<float>({0.25f, 0.0f, 1.0f, 0.5f}), "Its steps saved and loaded (typed or picked)");
         }
@@ -379,7 +442,7 @@ int main(int, char**) {
     }
 
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Harmony drawn as it plays passed: Markov regions (steps, numerals, chords and scales, jumps, seed), "
+    std::cout << "Harmony drawn as it plays passed: Markov regions (steps, pools, numerals, chords and scales, jumps, seed), "
                  "Variation (sequencer, random transpose and inversion, units, keys), save/load, undo, a Follow lane and Global Pitch play the pass.\n";
 }
 '''

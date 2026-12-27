@@ -2122,13 +2122,25 @@ struct ofxOceanodeTimelineHarmonyKey {
 // and Variation"): what it plays, written as the Harmony row reads text: a
 // chord ("Dm7", absolute), a numeral in the key there ("ii7", "bVII"), or a
 // scale ("C dorian", "ii:phrygian"), picked from the key's choices or typed
-// ("User", read as ChordBox reads names); and how likely each step follows it
+// ("User", read as ChordBox reads names), maybe with alternatives it plays
+// instead by their weights; and how likely each step follows it
 // (0..1 each, shared out; all 0: the next step). Transpose and inversion
 // are Variation's, over every chord that plays.
-struct ofxOceanodeTimelineHarmonyMarkovState {
+// One chord or scale a step may play, and how likely (0..1, shared out
+// among the step's pool).
+struct ofxOceanodeTimelineHarmonyMarkovChoice {
     std::string text = "I";
-    std::vector<float> weights;
     bool typed = false;             // written by hand ("User"), else picked from the key's choices
+    float weight = 1.0f;
+};
+struct ofxOceanodeTimelineHarmonyMarkovState {
+    std::string text = "I";         // its first chord or scale
+    std::vector<float> weights;     // its jumps
+    bool typed = false;             // the first written by hand ("User"), else picked from the key's choices
+    float weight = 1.0f;            // the first's weight in the pool
+    // More it may play instead (its colour): each time the step is drawn,
+    // one of the first and these by their weights (all 0: the first).
+    std::vector<ofxOceanodeTimelineHarmonyMarkovChoice> alternatives;
 };
 struct ofxOceanodeTimelineHarmonyMarkov {
     double step = 4.0;              // each step's length; the region starts on its first step

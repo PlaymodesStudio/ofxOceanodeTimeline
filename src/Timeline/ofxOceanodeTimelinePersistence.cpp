@@ -1031,6 +1031,12 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
                 for(const auto& st : m.states) {
                     ofJson state = {{"text", st.text}, {"weights", st.weights}};
                     if(st.typed) state["typed"] = true;
+                    if(st.weight != 1.0f) state["weight"] = st.weight;
+                    for(const auto& alt : st.alternatives) {
+                        ofJson a = {{"text", alt.text}, {"weight", alt.weight}};
+                        if(alt.typed) a["typed"] = true;
+                        state["alternatives"].push_back(std::move(a));
+                    }
                     states.push_back(std::move(state));
                 }
                 harmony["chords"].back()["markov"] = {{"step", m.step}, {"states", std::move(states)}};
@@ -1263,6 +1269,16 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             ofxOceanodeTimelineHarmonyMarkovState st;
                             st.text = sj.value("text", std::string("I"));
                             st.typed = sj.value("typed", false);
+                            st.weight = std::clamp(sj.value("weight", 1.0f), 0.0f, 1.0f);
+                            if(sj.contains("alternatives") && sj["alternatives"].is_array())
+                                for(const auto& aj : sj["alternatives"]) {
+                                    if(!aj.is_object()) continue;
+                                    ofxOceanodeTimelineHarmonyMarkovChoice alt;
+                                    alt.text = aj.value("text", std::string("I"));
+                                    alt.typed = aj.value("typed", false);
+                                    alt.weight = std::clamp(aj.value("weight", 1.0f), 0.0f, 1.0f);
+                                    st.alternatives.push_back(std::move(alt));
+                                }
                             if(sj.contains("weights") && sj["weights"].is_array())
                                 for(const auto& w : sj["weights"]) if(w.is_number()) st.weights.push_back(std::clamp(w.get<float>(), 0.0f, 1.0f));
                             m.states.push_back(std::move(st));

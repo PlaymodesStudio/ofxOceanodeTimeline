@@ -949,6 +949,58 @@ inline int weightedPick(const std::vector<float>& weights, size_t count, uint64_
     }
     return static_cast<int>(std::min(count, weights.size())) - 1;
 }
+// What a step's pool could take next, for its first chord or scale in
+// `key`: the other chords of the key with the same function (tonic I iii vi,
+// subdominant ii IV, dominant V vii; sevenths when the first is one), then
+// its substitutes (relative and parallel, the tritone substitute of a
+// dominant). Each as the text a choice holds, typed unless it is one of
+// the key's listed choices; none already in the pool.
+struct Suggestion { std::string group, text; bool typed = false; };
+inline std::vector<Suggestion> suggestAlternatives(const ofxOceanodeTimelineHarmonyMarkovState& st, const harmonybox::Key& key) {
+    std::vector<Suggestion> out;
+    ChordData first;
+    if(!stateChord(st.text, key, 0.0, 1.0, first)) return out;
+    const auto choices = stepChoices(key);
+    auto listed = [&](const std::string& text) {
+        for(const auto& group : choices)
+            if(std::find(group.second.begin(), group.second.end(), text) != group.second.end()) return true;
+        return false;
+    };
+    auto inPool = [&](const std::string& text) {
+        if(text == st.text) return true;
+        for(const auto& alt : st.alternatives) if(alt.text == text) return true;
+        return false;
+    };
+    auto same = [&](const ChordData& a, const ChordData& b) { return a.scale == b.scale && harmonybox::pc(a.root) == harmonybox::pc(b.root) && a.intervals == b.intervals; };
+    auto add = [&](const std::string& group, const std::string& text) {
+        ChordData c;
+        if(text.empty() || inPool(text) || !stateChord(text, key, 0.0, 1.0, c) || same(c, first)) return;
+        for(const auto& o : out) if(o.text == text) return;
+        out.push_back({group, text, !listed(text)});
+    };
+    // Same function: its degree in the key (the root on the key's scale).
+    const auto& rel = harmonybox::modeScale(key.mode);
+    int degree = -1;
+    for(int d = 0; d < 7; ++d) if(harmonybox::pc(key.tonic + rel[d]) == harmonybox::pc(first.root)) degree = d;
+    if(degree >= 0 && !first.scale) {
+        static const int groupOf[7] = {0, 1, 0, 1, 2, 0, 2};
+        const bool sevenths = toChord(first).iv.size() >= 4;
+        const auto& texts = choices[sevenths ? 1 : 0].second;
+        for(int d = 0; d < 7 && d < static_cast<int>(texts.size()); ++d)
+            if(d != degree && groupOf[d] == groupOf[degree]) add("Same function in the key", texts[d]);
+    }
+    // Substitutes, as numerals where they read back the same, else as chords.
+    for(const auto& sub : substitutes(first)) {
+        if(sub.before) continue;
+        const ChordData c = fromChord(sub.chord, 0.0, 1.0);
+        std::string text = roman(c, key);
+        ChordData back;
+        if(!stateChord(text, key, 0.0, 1.0, back) || !same(back, c)) text = sub.chord.name(key.flats());
+        add(sub.label, text);
+    }
+    return out;
+}
+
 // The chords Markov region `index` of `h` draws (as written: no Variation,
 // no knobs): from its first step, a step each `step` beats (the last cut at
 // its end), the next drawn from the current step's weights.
@@ -969,8 +1021,16 @@ inline std::vector<ChordData> drawRegion(const Data& h, size_t index, const Roll
     for(uint64_t k = 0; t < end - 1e-9 && k < 4096; ++k) {
         const auto& st = m.states[static_cast<size_t>(s)];
         const double length = std::min(step, end - t);
+        // Its pool: the first or one of its alternatives, by their weights.
+        const std::string* text = &st.text;
+        if(!st.alternatives.empty()) {
+            std::vector<float> pool{st.weight};
+            for(const auto& alt : st.alternatives) pool.push_back(alt.weight);
+            const int pick = weightedPick(pool, pool.size(), mixHash(base, k, 0xA17ULL));
+            if(pick > 0) text = &st.alternatives[static_cast<size_t>(pick - 1)].text;
+        }
         ChordData chord;
-        if(stateChord(st.text, keyAt(h, t), t, length, chord)) {
+        if(stateChord(*text, keyAt(h, t), t, length, chord)) {
             chord.beat = t;
             chord.length = length;
             chord.drawnFrom = static_cast<int>(index);
@@ -1128,6 +1188,11 @@ inline uint64_t soundingHash(const Data& h) {
                 for(char ch : st.text) mix(static_cast<uint64_t>(static_cast<unsigned char>(ch)));
                 mix(0xFFULL);
                 for(float w : st.weights) mixFloat(w);
+                mixFloat(st.weight);
+                for(const auto& alt : st.alternatives) {
+                    for(char ch : alt.text) mix(static_cast<uint64_t>(static_cast<unsigned char>(ch)));
+                    mix(0xFEULL); mixFloat(alt.weight);
+                }
             }
         }
     }

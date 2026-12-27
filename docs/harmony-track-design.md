@@ -551,6 +551,17 @@ frame, the scheduler's look ahead and an engine all get the same chords.
   the key) or a scale (`C dorian`, `ii:phrygian`), and a jump weight (0..1) to
   every step, itself included (all 0: the next step). Transpose and inversion
   are not a step's: Variation does them, over every chord.
+- A step may hold a pool (2026-12-27): its first chord or scale and
+  alternatives, each with a weight (0..1, shared out; all 0: the first).
+  Each time the step is drawn one of them plays: the jumps choose the step
+  (the function), the pool the colour (`i` / `i7` / `VI`). In the editor a
+  card has a row per chord (its dropdown or typed field, a weight bar with
+  its share, x), "+ alternative", and "Suggest": a menu of what could join
+  the pool from its first chord (`theory::suggestAlternatives`): the other
+  chords of the key with the same function (tonic I iii vi, subdominant ii
+  IV, dominant V vii; sevenths for a seventh), then its substitutes
+  (relative and parallel, a dominant's tritone substitute); each picked
+  joins at half weight.
 - Made from the chord menu: "Make a Markov region" of the selected chords
   (their span; those chords as steps, any to any other) or of one chord (the
   key's seven chords, a bar each). Double-click or "Edit its steps..." opens
