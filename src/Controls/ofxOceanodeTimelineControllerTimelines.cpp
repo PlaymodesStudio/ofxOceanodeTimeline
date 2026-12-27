@@ -3611,6 +3611,30 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             ImGui::SameLine();
             if(ImGui::SmallButton("Write it out")) { writeOut(index); ImGui::CloseCurrentPopup(); }
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("Its chords as this pass draws them, as written chords in its place");
+            // Drift and Smooth / Bold: how it changes from pass to pass, and how far it moves.
+            {
+                ImGui::SetNextItemWidth(150.0f * scale);
+                float drift = m.drift * 100.0f;
+                if(ImGui::SliderFloat("Drift##markov", &drift, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp) &&
+                   std::abs(drift / 100.0f - m.drift) > 1e-6f) { edit(); m.drift = drift / 100.0f; }
+                if(ImGui::IsItemClicked(ImGuiMouseButton_Right) && m.drift != 1.0f) { edit(); m.drift = 1.0f; }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Each loop pass, the chance a chord is drawn again; otherwise it plays what it played last pass.\n"
+                                      "0%%: a loop of what it first drew; about 20%%: it changes slowly; 100%% (right-click): a new walk each pass.");
+                ImGui::SameLine(0.0f, 24.0f * scale);
+                ImGui::TextUnformatted("Smooth");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(130.0f * scale);
+                float bold = m.boldness;
+                if(ImGui::SliderFloat("##markovBold", &bold, -1.0f, 1.0f, std::abs(bold) < 0.005f ? "as weighted" : "%+.2f", ImGuiSliderFlags_AlwaysClamp) &&
+                   std::abs(bold - m.boldness) > 1e-6f) { edit(); m.boldness = std::abs(bold) < 0.02f ? 0.0f : bold; }
+                if(ImGui::IsItemClicked(ImGuiMouseButton_Right) && m.boldness != 0.0f) { edit(); m.boldness = 0.0f; }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Tilts the jumps: left, toward chords sharing notes with the one playing (C to Am, F to Dm);\n"
+                                      "right, toward distant ones (C to Ab, C to F#m). Centre (right-click): the weights as set.");
+                ImGui::SameLine();
+                ImGui::TextUnformatted("Bold");
+            }
             // The step playing now (its card lit), as this pass draws them.
             int playingStep = -1;
             {
@@ -3644,8 +3668,16 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                 ImGui::BeginChild("##card", ImVec2(cardW, cardH), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
                 ImGui::PopStyleColor();
                 ImGui::Text("Step %d", r + 1);
+                // The landing flag: the region's last chord is this step.
+                ImGui::SameLine(cardW - (n > 1 ? 78.0f : 54.0f) * scale);
+                const bool lands = m.landing == r;
+                if(lands) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(47, 110, 82, 255));
+                if(ImGui::SmallButton("Land##land")) { edit(); m.landing = lands ? -1 : r; }
+                if(lands) ImGui::PopStyleColor();
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip(lands ? "The region ends on this step (click: off)" : "Land here: the region's last chord is always this step");
                 if(n > 1) {
-                    ImGui::SameLine(cardW - 26.0f * scale);
+                    ImGui::SameLine();
                     if(ImGui::SmallButton("x")) removeAt = r;
                     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this step");
                 }
@@ -3827,8 +3859,11 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                 edit();
                 m.states.erase(m.states.begin() + removeAt);
                 for(auto& st : m.states) if(static_cast<int>(st.weights.size()) > removeAt) st.weights.erase(st.weights.begin() + removeAt);
+                if(m.landing == removeAt) m.landing = -1;
+                else if(m.landing > removeAt) --m.landing;
             }
-            ImGui::TextDisabled("Each step plays for the step's length, then its bars draw the next (taller: likelier; grey: itself again).\n"
+            ImGui::TextDisabled("Each step plays for the step's length, then its bars draw the next (taller: likelier; grey: itself again,\n"
+                                "which joins into one longer chord). Land on a card: the region ends there.\n"
                                 "Seed: %s (the Var button). Transpose and inversion: Var, over every chord.",
                                 harmony.seed > 0 ? std::to_string(harmony.seed).c_str() : "live, anew each pass");
         }

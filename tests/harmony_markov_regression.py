@@ -146,8 +146,8 @@ int main(int, char**) {
             check(onlyIv, "Pool: the first at 0, the alternative always plays");
             st.weight = 1.0f;
             int c0 = 0, f0 = 0;
-            for(const auto& c : drawn(pool).chords) if(c.drawnFrom == 1) (c.root == 0 ? c0 : f0)++;
-            check(c0 > 0 && f0 > 0 && c0 + f0 == 16, "Pool: both play, by their weights (" + ofToString(c0) + " C, " + ofToString(f0) + " F)");
+            for(const auto& c : drawn(pool).chords) if(c.drawnFrom == 1) (c.root == 0 ? c0 : f0) += static_cast<int>(std::lround(c.length / 4.0));
+            check(c0 > 0 && f0 > 0 && c0 + f0 == 16, "Pool: both play, by their weights (" + ofToString(c0) + " bars of C, " + ofToString(f0) + " of F)");
             st.alternatives[0].weight = 0.0f;
             bool onlyI = true;
             for(const auto& c : drawn(pool).chords) if(c.drawnFrom == 1) onlyI &= c.root == 0;
@@ -186,6 +186,64 @@ int main(int, char**) {
                 seventh |= c.root == 11 && theory::toChord(c).iv.size() >= 4;
             }
             check(tritone && seventh, "Suggest for V7: vii's seventh (same function) and the tritone substitute (Db7)");
+        }
+        // The same chord again right after: one longer chord.
+        {
+            auto stay = h;
+            stay.chords[1] = markovOf(0.0, 16.0, 4.0, {"I", "V"}, true);
+            stay.chords[1].markov.front().states[0].weights = {1.0f, 0.0f};
+            int count = 0;
+            double length = 0.0;
+            for(const auto& c : drawn(stay).chords) if(c.drawnFrom == 1) { ++count; length = c.length; }
+            check(count == 1 && length == 16.0, "Repeats join: I staying on itself is one 16-beat chord");
+        }
+        // The landing: the last chord is the flagged step.
+        {
+            auto land = h;
+            land.chords[1] = markovOf(0.0, 12.0, 4.0, {"I", "IV", "V"}, true);
+            check(joined(names(drawn(land))) == "C F G Am", "In order: I IV V");
+            land.chords[1].markov.front().landing = 0;
+            check(joined(names(drawn(land))) == "C F C Am", "Landing on step 1: I IV I (" + joined(names(drawn(land))) + ")");
+        }
+        // Drift: each pass keeps the last one's chords but for the drift chance.
+        {
+            auto d = h;
+            d.chords = {markovOf(0.0, 32.0, 4.0, {"I", "ii", "iii", "IV", "V", "vi"}, false)};   // (no self jumps: no joins)
+            auto slotsOf = [&](uint64_t pass) { return names(drawn(d, {pass, 1, 42})); };
+            d.chords[0].markov.front().drift = 0.0f;
+            check(slotsOf(1) == slotsOf(7) && slotsOf(3) == slotsOf(200), "Drift 0: a loop, the same every pass");
+            d.chords[0].markov.front().drift = 0.25f;
+            int changedPairs = 0, total = 0, differ = 0;
+            for(uint64_t pass = 1; pass < 40; ++pass) {
+                const auto a = slotsOf(pass), b = slotsOf(pass + 1);
+                int diff = 0;
+                for(size_t i = 0; i < a.size() && i < b.size(); ++i) diff += a[i] != b[i];
+                changedPairs += diff > 0;
+                total += static_cast<int>(a.size());
+                differ += diff;
+            }
+            check(changedPairs > 5 && differ * 2 < total, "Drift 25%: it changes, but most chords carry over (" + ofToString(differ) + " of " + ofToString(total) + ")");
+            check(slotsOf(9) == slotsOf(9), "Drift: the same pass draws the same");
+            d.seed = 4;
+            check(names(drawn(d, {9, 1, 42})) == names(drawn(d, {9, 7, 99})), "Drift with a seed: the same pass is the same whatever the session");
+        }
+        // Smooth / Bold: the jumps tilted toward shared notes, or away.
+        {
+            auto sb = h;
+            sb.chords = {markovOf(0.0, 256.0, 4.0, {"I", "vi", "bII"}, true)};
+            auto& st = sb.chords[0].markov.front().states;
+            st[0].weights = {0.0f, 1.0f, 1.0f};
+            st[1].weights = {1.0f, 0.0f, 0.0f};
+            st[2].weights = {1.0f, 0.0f, 0.0f};
+            auto counts = [&](float boldness) {
+                sb.chords[0].markov.front().boldness = boldness;
+                int near = 0, far = 0;
+                for(const auto& c : drawn(sb).chords) { if(c.root == 9) ++near; if(c.root == 1) ++far; }
+                return std::make_pair(near, far);
+            };
+            const auto smooth = counts(-1.0f), bold = counts(1.0f);
+            check(smooth.first > 3 * smooth.second, "Smooth: I goes mostly to vi (shares notes): " + ofToString(smooth.first) + " to " + ofToString(smooth.second));
+            check(bold.second > 3 * bold.first, "Bold: I goes mostly to bII (shares none): " + ofToString(bold.second) + " to " + ofToString(bold.first));
         }
         // A scale step.
         auto sc = h;
@@ -335,6 +393,9 @@ int main(int, char**) {
         h.chords[0].markov.front().states[2].weights = {0.25f, 0.0f, 1.0f, 0.5f};
         h.chords[0].markov.front().states[2].typed = true;
         h.chords[0].markov.front().states[2].weight = 0.75f;
+        h.chords[0].markov.front().drift = 0.3f;
+        h.chords[0].markov.front().landing = 1;
+        h.chords[0].markov.front().boldness = -0.5f;
         {
             ofxOceanodeTimelineHarmonyMarkovChoice alt;
             alt.text = "Ebmaj7"; alt.typed = true; alt.weight = 0.25f;
@@ -354,6 +415,9 @@ int main(int, char**) {
         const auto& l = sequence->harmony;
         check(l.chords.size() == 1 && l.chords[0].isMarkov() && l.chords[0].markov.front().states.size() == 4 && l.chords[0].markov.front().step == 4.0,
               "A Markov region saved and loaded");
+        if(l.chords.size() == 1 && l.chords[0].isMarkov())
+            check(l.chords[0].markov.front().drift == 0.3f && l.chords[0].markov.front().landing == 1 && l.chords[0].markov.front().boldness == -0.5f,
+                  "Its drift, landing and boldness saved and loaded");
         if(l.chords.size() == 1 && l.chords[0].isMarkov() && l.chords[0].markov.front().states.size() == 4) {
             const auto& ls = l.chords[0].markov.front().states[2];
             check(ls.weight == 0.75f && ls.alternatives.size() == 1 && ls.alternatives[0].text == "Ebmaj7" && ls.alternatives[0].typed &&
@@ -442,7 +506,7 @@ int main(int, char**) {
     }
 
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Harmony drawn as it plays passed: Markov regions (steps, pools, numerals, chords and scales, jumps, seed), "
+    std::cout << "Harmony drawn as it plays passed: Markov regions (steps, pools, joins, landing, drift, smooth/bold, numerals, chords and scales, jumps, seed), "
                  "Variation (sequencer, random transpose and inversion, units, keys), save/load, undo, a Follow lane and Global Pitch play the pass.\n";
 }
 '''

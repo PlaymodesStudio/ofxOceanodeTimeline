@@ -169,12 +169,14 @@ ofJson drumGridToJson(const ofxOceanodeTimelineLane& lane) {
         ofJson rowJson = {{"slot", row.slot}, {"name", row.name}, {"length", row.length}, {"gate", row.gate},
                           {"mute", row.mute}, {"solo", row.solo}};
         rowJson["hits"] = ofJson::array();
-        for(const auto& step : row.steps)
+        for(const auto& step : row.steps) {
             rowJson["hits"].push_back({{"beat", step.beat}, {"length", step.length}, {"gate", step.gate},
                                        {"velocity", step.velocity}, {"pitch", step.pitch},
                                        {"probability", step.probability}, {"ratchet", step.ratchet},
                                        {"duration", step.duration}, {"filter", step.filter},
                                        {"stutter", step.stutter}});
+            if(step.chanceGroup > 0) rowJson["hits"].back()["chanceGroup"] = step.chanceGroup;
+        }
         json["rows"].push_back(std::move(rowJson));
     }
     return json;
@@ -217,6 +219,7 @@ void drumGridFromJson(const ofJson& json, ofxOceanodeTimelineLane& lane) {
             step.duration = static_cast<float>(number(stepJson, "duration", 1.0));
             step.filter = static_cast<float>(number(stepJson, "filter", 0.0));
             step.stutter = static_cast<float>(number(stepJson, "stutter", 0.0));
+            step.chanceGroup = std::clamp(static_cast<int>(number(stepJson, "chanceGroup", 0.0)), 0, 16);
         };
         if(indexed) {
             // Steps x beatsPerStep: an on step i plays at i steps (its swing
@@ -1040,6 +1043,9 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
                     states.push_back(std::move(state));
                 }
                 harmony["chords"].back()["markov"] = {{"step", m.step}, {"states", std::move(states)}};
+                if(m.drift < 1.0f) harmony["chords"].back()["markov"]["drift"] = m.drift;
+                if(m.landing >= 0) harmony["chords"].back()["markov"]["landing"] = m.landing;
+                if(m.boldness != 0.0f) harmony["chords"].back()["markov"]["boldness"] = m.boldness;
             }
         }
         if(h.seed != 0) harmony["seed"] = h.seed;
@@ -1263,6 +1269,9 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                     const auto& mj = c["markov"];
                     ofxOceanodeTimelineHarmonyMarkov m;
                     m.step = std::max(1.0 / 24.0, mj.value("step", 4.0));
+                    m.drift = std::clamp(mj.value("drift", 1.0f), 0.0f, 1.0f);
+                    m.landing = std::max(-1, mj.value("landing", -1));
+                    m.boldness = std::clamp(mj.value("boldness", 0.0f), -1.0f, 1.0f);
                     if(mj.contains("states") && mj["states"].is_array())
                         for(const auto& sj : mj["states"]) {
                             if(!sj.is_object()) continue;

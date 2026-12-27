@@ -562,6 +562,16 @@ frame, the scheduler's look ahead and an engine all get the same chords.
   IV, dominant V vii; sevenths for a seventh), then its substitutes
   (relative and parallel, a dominant's tritone substitute); each picked
   joins at half weight.
+- Compact controls (2026-12-27): Drift (header slider): each loop pass, a
+  slot is drawn again with this chance, else it plays what it played the
+  pass before (100%: anew each pass, as before; 0%: a loop; counted from the
+  start of a 1024-pass window, so the memory lasts that long; with a seed
+  above 0 the evolution is the same every play). Land (a button on a
+  card): the region's last slot is that step. Repeats join: consecutive
+  slots playing the same chord are one longer chord, so a step's own
+  ("itself again") bar sets how long chords last. Smooth / Bold (header
+  slider, -1..1): each jump weight times 4^(-b(2s-1)), s the share of the
+  candidate's notes the playing chord has; 0 leaves the weights as set.
 - Made from the chord menu: "Make a Markov region" of the selected chords
   (their span; those chords as steps, any to any other) or of one chord (the
   key's seven chords, a bar each). Double-click or "Edit its steps..." opens

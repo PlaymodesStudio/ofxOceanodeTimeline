@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -1002,8 +1003,13 @@ inline std::vector<Suggestion> suggestAlternatives(const ofxOceanodeTimelineHarm
 }
 
 // The chords Markov region `index` of `h` draws (as written: no Variation,
-// no knobs): from its first step, a step each `step` beats (the last cut at
-// its end), the next drawn from the current step's weights.
+// no knobs), in slots of `step` beats from its start (the last cut at its
+// end): slot 0 is its first step, each next slot drawn from the step before
+// by its jumps (tilted by boldness), each step playing one of its pool.
+// With drift below 1 a pass keeps each slot of the pass before but for a
+// drift chance (counted from the start of a 1024-pass window, so it keeps no
+// longer memory than that). The landing step, if any, takes the last slot.
+// Consecutive slots that play the same chord join into one longer chord.
 // `steps`, when given, takes the step each chord came from.
 inline std::vector<ChordData> drawRegion(const Data& h, size_t index, const Roll& roll, std::vector<int>* steps = nullptr) {
     std::vector<ChordData> out;
@@ -1011,36 +1017,103 @@ inline std::vector<ChordData> drawRegion(const Data& h, size_t index, const Roll
     if(index >= h.chords.size() || !h.chords[index].isMarkov()) return out;
     const auto& region = h.chords[index];
     const auto& m = region.markov.front();
-    const size_t n = m.states.size();
+    const int n = static_cast<int>(m.states.size());
     if(n == 0) return out;
-    const uint64_t base = mixHash(drawBase(h, roll, true), static_cast<uint64_t>(std::llround(region.beat * 960.0)), 0x4D4BULL);
     const double step = std::max(1.0 / 24.0, m.step);
     const double end = region.beat + region.length;
-    int s = 0;
-    double t = region.beat;
-    for(uint64_t k = 0; t < end - 1e-9 && k < 4096; ++k) {
+    std::vector<double> starts;
+    for(double t = region.beat; t < end - 1e-9 && starts.size() < 4096; t += step) starts.push_back(t);
+    const int slots = static_cast<int>(starts.size());
+    if(slots == 0) return out;
+    const uint64_t place = static_cast<uint64_t>(std::llround(region.beat * 960.0));
+    const bool drifting = m.drift < 1.0f - 1e-6f;
+    // A pass's key: the old one-for-all when not drifting; else one per pass
+    // (from the seed, or anew each generation).
+    auto passKey = [&](uint64_t pass) {
+        if(!drifting) return mixHash(drawBase(h, roll, true), place, 0x4D4BULL);
+        const uint64_t from = h.seed > 0 ? mixHash(static_cast<uint64_t>(h.seed), 0x5EEDULL) : mixHash(roll.salt ^ 0xA11CEULL, roll.generation, 0);
+        return mixHash(from, pass + 1, place, 0x4D4BULL);
+    };
+    // A step's pool pick (0: its first).
+    auto poolPick = [&](int s, uint64_t key) {
         const auto& st = m.states[static_cast<size_t>(s)];
-        const double length = std::min(step, end - t);
-        // Its pool: the first or one of its alternatives, by their weights.
-        const std::string* text = &st.text;
-        if(!st.alternatives.empty()) {
-            std::vector<float> pool{st.weight};
-            for(const auto& alt : st.alternatives) pool.push_back(alt.weight);
-            const int pick = weightedPick(pool, pool.size(), mixHash(base, k, 0xA17ULL));
-            if(pick > 0) text = &st.alternatives[static_cast<size_t>(pick - 1)].text;
+        if(st.alternatives.empty()) return 0;
+        std::vector<float> pool{st.weight};
+        for(const auto& alt : st.alternatives) pool.push_back(alt.weight);
+        return std::max(0, weightedPick(pool, pool.size(), key));
+    };
+    auto textOf = [&](int s, int pick) -> const std::string& {
+        const auto& st = m.states[static_cast<size_t>(s)];
+        return pick > 0 && pick <= static_cast<int>(st.alternatives.size()) ? st.alternatives[static_cast<size_t>(pick - 1)].text : st.text;
+    };
+    // Pitch-class masks, for boldness (cached per slot: the key may change).
+    std::map<std::pair<int, std::string>, uint16_t> masks;
+    auto maskOf = [&](int slot, const std::string& text) -> uint16_t {
+        const auto found = masks.find({slot, text});
+        if(found != masks.end()) return found->second;
+        ChordData c;
+        uint16_t mask = 0;
+        if(stateChord(text, keyAt(h, starts[static_cast<size_t>(slot)]), starts[static_cast<size_t>(slot)], step, c)) {
+            if(c.scale) for(int v : scaleSteps(c)) mask |= static_cast<uint16_t>(1u << harmonybox::pc(c.root + v));
+            else mask = toChord(c).mask();
         }
+        masks[{slot, text}] = mask;
+        return mask;
+    };
+    // The step after `s` (playing `text`) into `slot`, by its jumps tilted by boldness.
+    auto nextStep = [&](int s, const std::string& text, int slot, uint64_t key) {
+        const auto& st = m.states[static_cast<size_t>(s)];
+        std::vector<float> w(static_cast<size_t>(n), 0.0f);
+        for(int j = 0; j < n && j < static_cast<int>(st.weights.size()); ++j) w[static_cast<size_t>(j)] = std::max(0.0f, st.weights[static_cast<size_t>(j)]);
+        const float b = std::clamp(m.boldness, -1.0f, 1.0f);
+        if(std::abs(b) > 1e-4f) {
+            const uint16_t now = maskOf(slot - 1, text);
+            for(int j = 0; j < n; ++j) {
+                if(w[static_cast<size_t>(j)] <= 0.0f) continue;
+                const uint16_t next = maskOf(slot, m.states[static_cast<size_t>(j)].text);
+                const int size = std::max(1, harmonybox::maskCount(next));
+                const float shared = static_cast<float>(harmonybox::maskCount(static_cast<uint16_t>(now & next))) / static_cast<float>(size);
+                w[static_cast<size_t>(j)] *= std::pow(4.0f, -b * (2.0f * shared - 1.0f));
+            }
+        }
+        const int pick = weightedPick(w, static_cast<size_t>(n), key);
+        return pick < 0 ? (s + 1) % n : pick;
+    };
+    std::vector<int> state(static_cast<size_t>(slots), 0), pick(static_cast<size_t>(slots), 0);
+    // One pass: slot k drawn again (always on the first pass drawn).
+    auto drawPass = [&](uint64_t key, bool first) {
+        for(int k = 0; k < slots; ++k) {
+            if(!first && unitOf(mixHash(key, static_cast<uint64_t>(k), 0xD21FULL)) >= m.drift) continue;
+            const size_t kk = static_cast<size_t>(k);
+            state[kk] = k == 0 ? 0 : nextStep(state[kk - 1], textOf(state[kk - 1], pick[kk - 1]), k, mixHash(key, static_cast<uint64_t>(k - 1), 0x3CULL));
+            pick[kk] = poolPick(state[kk], mixHash(key, static_cast<uint64_t>(k), 0xA17ULL));
+        }
+    };
+    if(!drifting) drawPass(passKey(0), true);
+    else {
+        const uint64_t window = 1024, from = (roll.pass / window) * window;
+        for(uint64_t q = from; q <= roll.pass; ++q) drawPass(passKey(q), q == from);
+    }
+    // The landing.
+    if(m.landing >= 0 && m.landing < n && state[static_cast<size_t>(slots - 1)] != m.landing) {
+        state[static_cast<size_t>(slots - 1)] = m.landing;
+        pick[static_cast<size_t>(slots - 1)] = poolPick(m.landing, mixHash(passKey(roll.pass), static_cast<uint64_t>(slots - 1), 0xA17ULL));
+    }
+    for(int k = 0; k < slots; ++k) {
+        const double t = starts[static_cast<size_t>(k)], length = std::min(step, end - t);
         ChordData chord;
-        if(stateChord(*text, keyAt(h, t), t, length, chord)) {
-            chord.beat = t;
-            chord.length = length;
-            chord.drawnFrom = static_cast<int>(index);
-            out.push_back(chord);
-            if(steps != nullptr) steps->push_back(s);
+        if(!stateChord(textOf(state[static_cast<size_t>(k)], pick[static_cast<size_t>(k)]), keyAt(h, t), t, length, chord)) continue;
+        chord.beat = t;
+        chord.length = length;
+        chord.drawnFrom = static_cast<int>(index);
+        // The same chord again, right after: one longer chord.
+        if(!out.empty()) {
+            auto& last = out.back();
+            if(std::abs(last.beat + last.length - t) < 1e-9 && last.scale == chord.scale && last.root == chord.root &&
+               last.bass == chord.bass && last.intervals == chord.intervals) { last.length += length; continue; }
         }
-        int next = weightedPick(st.weights, n, mixHash(base, k, 0x3CULL));
-        if(next < 0) next = (s + 1) % static_cast<int>(n);
-        s = next;
-        t += length;
+        out.push_back(chord);
+        if(steps != nullptr) steps->push_back(state[static_cast<size_t>(k)]);
     }
     return out;
 }
@@ -1183,7 +1256,7 @@ inline uint64_t soundingHash(const Data& h) {
         for(int v : c.intervals) mix(static_cast<uint64_t>(v + 101));
         for(char ch : c.quality) mix(static_cast<uint64_t>(static_cast<unsigned char>(ch)));
         for(const auto& m : c.markov) {
-            mix(0x4D4BULL); mixFloat(m.step);
+            mix(0x4D4BULL); mixFloat(m.step); mixFloat(m.drift); mix(static_cast<uint64_t>(m.landing + 2)); mixFloat(m.boldness);
             for(const auto& st : m.states) {
                 for(char ch : st.text) mix(static_cast<uint64_t>(static_cast<unsigned char>(ch)));
                 mix(0xFFULL);
@@ -1208,9 +1281,14 @@ inline uint64_t soundingHash(const Data& h) {
     return r;
 }
 // What of a Roll changes what a live harmony plays (0: nothing).
+// Whether a Markov region drifts (its passes change from one to the next).
+inline bool markovDrifts(const Data& h) {
+    for(const auto& c : h.chords) for(const auto& m : c.markov) if(m.drift < 1.0f - 1e-6f) return true;
+    return false;
+}
 inline uint64_t rollKey(const Data& h, const Roll& roll) {
     if(!h.live()) return 0;
-    if(h.seed > 0) return countsPasses(h) ? mixHash(roll.pass + 1, 0x9A55ULL) : 0;
+    if(h.seed > 0) return countsPasses(h) || markovDrifts(h) ? mixHash(roll.pass + 1, 0x9A55ULL) : 0;
     return mixHash(roll.salt ^ 0xA11CEULL, roll.generation, roll.pass + 1);
 }
 // `h` itself when nothing changes how it sounds, else its sounding copy in

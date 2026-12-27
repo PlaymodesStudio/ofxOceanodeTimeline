@@ -398,6 +398,10 @@ struct ofxOceanodeTimelineDrumStep {
                               // a MIDI note while the gate is open; 0 = off
     float filter = 0.0f;      // -1..1: the instrument's Filter input, -1 low-pass fully
                               // closed .. 0 open .. +1 high-pass fully closed
+    // 1..16: hits of the same group (in any row of the grid) share one
+    // probability roll per pass -- a written roll or fill plays whole or not
+    // at all; 0: each hit rolls on its own.
+    int chanceGroup = 0;
 };
 
 // Drum Grid: one kit piece. Its hits repeat every `length` beats (rows of
@@ -2145,6 +2149,14 @@ struct ofxOceanodeTimelineHarmonyMarkovState {
 struct ofxOceanodeTimelineHarmonyMarkov {
     double step = 4.0;              // each step's length; the region starts on its first step
     std::vector<ofxOceanodeTimelineHarmonyMarkovState> states;
+    // Drift: each loop pass, the chance a chord is drawn again; otherwise it
+    // plays what it played the pass before (1: every pass anew; 0: a loop).
+    float drift = 1.0f;
+    // The step its last chord always is (-1: none).
+    int landing = -1;
+    // -1 smooth .. 1 bold: the jumps tilted toward chords sharing notes with
+    // the one playing (smooth) or toward distant ones (bold); 0 as weighted.
+    float boldness = 0.0f;
 };
 struct ofxOceanodeTimelineHarmonyChord {
     double beat = 0.0, length = 4.0;
