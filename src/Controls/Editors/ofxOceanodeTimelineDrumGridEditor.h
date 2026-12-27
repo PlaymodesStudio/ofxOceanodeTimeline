@@ -36,8 +36,8 @@ public:
     static float lengthFieldWidth();
     void clearSelection() { drag = Drag::None; popupRow = popupStep = -1; }
 
-    enum class StripMode { Velocity, Pitch, Probability, Ratchet, Gate, Duration, Filter, Stutter };
-    static constexpr int kStripModeCount = 8;
+    enum class StripMode { Velocity, Pitch, Probability, Ratchet, Gate, Duration, Filter, Stutter, Group };
+    static constexpr int kStripModeCount = 9;
 
     // A kit slot's sound as the instrument reports it (its RowWaveform). With
     // one, the row's hits are drawn as waveforms and Duration is varispeed.

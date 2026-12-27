@@ -3000,7 +3000,7 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
         hash.add(row.steps.size());
         for(const auto& step : row.steps) {
             hash.add(step.beat); hash.add(step.length); hash.add(step.gate); hash.add(step.velocity); hash.add(step.pitch);
-            hash.add(step.probability); hash.add(step.ratchet); hash.add(step.duration); hash.add(step.filter); hash.add(step.stutter);
+            hash.add(step.probability); hash.add(step.chanceGroup); hash.add(step.ratchet); hash.add(step.duration); hash.add(step.filter); hash.add(step.stutter);
         }
     }
     // A Piano Roll lane's chance curve.

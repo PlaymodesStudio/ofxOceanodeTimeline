@@ -19,7 +19,7 @@ using Row = ofxOceanodeTimelineDrumRow;
 constexpr int kModes = ofxOceanodeTimelineDrumGridEditor::kStripModeCount;
 // Short forms only where the full words do not fit the zone.
 constexpr const char* kStripLabels[kModes] = {"Vel", "Pitch", "Prob", "Ratch", "Gate", "Dur", "Filt", "Stut"};
-constexpr const char* kStripNames[kModes] = {"Velocity", "Pitch", "Probability", "Ratchet", "Gate", "Duration", "Filter", "Stutter"};
+constexpr const char* kStripNames[kModes] = {"Velocity", "Pitch", "Probability", "Ratchet", "Gate", "Duration", "Filter", "Stutter", "Group"};
 constexpr const char* kStripHints[kModes] = {
     "How hard the hit plays (the gate level).",
     "Semitones from the piece's own tuning (60 = as tuned).",
@@ -29,7 +29,9 @@ constexpr const char* kStripHints[kModes] = {
     "Multiplies the hit's decays (x1 = as set; stretch a closed hat open).",
     "Per-hit filter: down = low-pass (LP), up = high-pass (HP), centre = open.",
     "Retriggers the hit at a rate given as a note while its gate is open (0 = off):\n"
-    "the hit's length and gate set how long it buzzes."};
+    "the hit's length and gate set how long it buzzes.",
+    "Chance group (1..16): hits of the same group, in any row, share one probability roll\n"
+    "per pass, so a written roll or fill plays whole or not at all. Bottom: own roll."};
 // Stutter: a note (MIDI, 60 = C4) as a rate; 0 = off.
 std::string stutterText(float note) {
     if(note < 0.5f) return "off";
@@ -78,6 +80,7 @@ float stripNormalized(const Step& step, StripMode mode) {
         case StripMode::Duration: return durationNormalized(step.duration);
         case StripMode::Filter: return (step.filter + 1.0f) * 0.5f;
         case StripMode::Stutter: return step.stutter / 127.0f;
+        case StripMode::Group: return step.chanceGroup / 16.0f;
     }
     return 0.0f;
 }
@@ -91,6 +94,7 @@ float stripValue(const Step& step, StripMode mode) {
         case StripMode::Duration: return step.duration;
         case StripMode::Filter: return step.filter;
         case StripMode::Stutter: return step.stutter;
+        case StripMode::Group: return static_cast<float>(step.chanceGroup);
     }
     return 0.0f;
 }
@@ -104,6 +108,7 @@ void setStripValue(Step& step, StripMode mode, float value) {
         case StripMode::Duration: step.duration = ofClamp(value, 0.1f, kDurationMax); break;
         case StripMode::Filter: step.filter = ofClamp(value, -1.0f, 1.0f); break;
         case StripMode::Stutter: step.stutter = ofClamp(value, 0.0f, 127.0f); break;
+        case StripMode::Group: step.chanceGroup = std::max(0, std::min(16, static_cast<int>(std::lround(value)))); break;
     }
 }
 // Absolute painting: the value at height t (0 bottom .. 1 top). free: no
@@ -115,6 +120,7 @@ float stripValueAt(StripMode mode, float t, bool free = false) {
         case StripMode::Pitch: return std::round(-24.0f + t * 48.0f);     // semitone snap
         case StripMode::Probability: return std::round(t * 20.0f) / 20.0f; // 5% steps
         case StripMode::Ratchet: return 1.0f + std::floor(std::min(0.999f, t) * DrumGrid::kMaxRatchet);
+        case StripMode::Group: return std::round(t * 16.0f);
         case StripMode::Gate: return std::max(0.05f, std::round(t * 20.0f) / 20.0f);
         case StripMode::Duration: return free ? durationAt(t) : snapDuration(durationAt(t));
         case StripMode::Filter: {
@@ -149,6 +155,7 @@ float stripDefault(StripMode mode, const Row& row) {
         case StripMode::Duration: return 1.0f;
         case StripMode::Filter: return 0.0f;
         case StripMode::Stutter: return 0.0f;
+        case StripMode::Group: return 0.0f;
         default: return 0.0f;
     }
 }
@@ -169,6 +176,9 @@ std::string stripText(const Step& step, StripMode mode) {
         case StripMode::Duration: std::snprintf(text, sizeof(text), "x%.2f", step.duration); break;
         case StripMode::Filter: return filterText(step.filter);
         case StripMode::Stutter: return stutterText(step.stutter);
+        case StripMode::Group:
+            if(step.chanceGroup <= 0) return std::string("own");
+            std::snprintf(text, sizeof(text), "G%d", step.chanceGroup); break;
     }
     return text;
 }

@@ -875,11 +875,15 @@ bool probabilityPasses(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTim
     // epoch), keyed by its place: its swing-grid index when it is on that
     // grid (as the first, index-based Drum Grid did), else its position.
     int64_t index = 0;
-    const uint64_t key = swingIndex(lane, step, index)
+    const bool grouped = step.chanceGroup > 0;
+    // A chance group rolls once for all its hits: keyed by the group alone
+    // (not the hit's place or row).
+    const uint64_t key = grouped ? 0x4000000000000000ULL ^ static_cast<uint64_t>(step.chanceGroup)
+        : swingIndex(lane, step, index)
         ? static_cast<uint64_t>(static_cast<uint32_t>(index) + 1)
         : 0x8000000000000000ULL ^ static_cast<uint64_t>(std::llround(step.beat * 9600.0));
     uint64_t hash = key * 0x9e3779b97f4a7c15ULL;
-    hash ^= static_cast<uint64_t>(static_cast<uint32_t>(slot) + 1) * 0x632be59bd9b4e019ULL;
+    if(!grouped) hash ^= static_cast<uint64_t>(static_cast<uint32_t>(slot) + 1) * 0x632be59bd9b4e019ULL;
     hash ^= static_cast<uint64_t>(cycle) * 0xbf58476d1ce4e5b9ULL;
     hash ^= static_cast<uint64_t>(static_cast<uint32_t>(lane.probabilitySeed)) * 0xd6e8feb86659fd93ULL;
     hash ^= epoch * 0x94d049bb133111ebULL;
