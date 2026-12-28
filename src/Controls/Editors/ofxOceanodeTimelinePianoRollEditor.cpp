@@ -486,6 +486,10 @@ void ofxOceanodeTimelinePianoRollEditor::drawMutation(ofxOceanodeTimelineLaneEdi
     }
     ImGui::Checkbox("Mono##mutationMono", &lane->mutationMonophonic);
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Monophonic: shifted or lengthened notes never overlap others");
+    ImGui::SameLine();
+    ImGui::Checkbox("No rep##mutationAvoidRepeats", &lane->mutationAvoidRepeats);
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Avoid repeats: two notes in a row written on different pitches never land on the same one\n"
+                                                 "(after mutation or following the harmony); repeats written as repeats stay");
     {
         // Same row as Mono, Strength then Drift; the sliders' own text names them.
         ImGui::SameLine();

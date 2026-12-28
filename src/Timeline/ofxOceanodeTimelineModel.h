@@ -600,6 +600,10 @@ struct ofxOceanodeTimelineLane {
     std::vector<ofxOceanodeTimelineMutationGroup> mutationGroups;
     // Mutated timing never makes notes overlap (see mutatedPianoNotes).
     bool mutationMonophonic = false;
+    // Avoid repeats: two notes in a row written on different pitches never
+    // sound the same one after mutation or the harmony being followed (see
+    // keepWrittenMoves); repeats written as repeats stay.
+    bool mutationAvoidRepeats = false;
     // Drift (0..1): the chance each note mutates from what it played in the
     // previous repeat instead of as written, so changes accumulate while
     // playing; stopping returns to the written notes. 0 = off.

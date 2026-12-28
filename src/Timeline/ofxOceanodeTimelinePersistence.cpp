@@ -862,6 +862,7 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
             if(lane.pianoToolState.is_object() && !lane.pianoToolState.empty()) laneJson["pianoToolState"] = lane.pianoToolState;
             laneJson["mutation"] = mutationRulesToJson(lane.mutation);
             laneJson["mutationMonophonic"] = lane.mutationMonophonic;
+            if(lane.mutationAvoidRepeats) laneJson["mutationAvoidRepeats"] = true;
             laneJson["mutationDrift"] = lane.mutationDrift;
             if(lane.mutationStrength < 1.0f) laneJson["mutationStrength"] = lane.mutationStrength;
             laneJson["pianoScale"] = {{"enabled", lane.pianoScaleEnabled}, {"mask", lane.pianoScaleMask},
@@ -1704,6 +1705,7 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                         if(laneJson.contains("mutation") && laneJson["mutation"].is_object())
                             lane.mutation = mutationRulesFromJson(laneJson["mutation"]);
                         lane.mutationMonophonic = laneJson.value("mutationMonophonic", false);
+                        lane.mutationAvoidRepeats = laneJson.value("mutationAvoidRepeats", false);
                         {
                             const auto it = laneJson.find("mutationStrength");
                             lane.mutationStrength = it != laneJson.end() && it->is_number() ? ofClamp(it->get<float>(), 0.0f, 1.0f) : 1.0f;

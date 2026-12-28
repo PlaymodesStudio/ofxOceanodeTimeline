@@ -429,6 +429,46 @@ std::vector<ofxOceanodeTimelinePianoNote> mutatedPianoNotes(const ofxOceanodeTim
     return out;
 }
 
+// Avoid repeats (the lane's option): a line keeps the moves it was written
+// with: two notes in a row (not
+// overlapping) written on different pitches never sound the same one, which a
+// mutation or the harmony being followed could do (both landing on one chord
+// tone). The later note steps on, the way it was written to move: to the next
+// place of the harmony it follows, else a semitone. Repeats written as repeats
+// stay (a bass on its root).
+void keepWrittenMoves(const ofxOceanodeTimelineLane& lane, const std::vector<ofxOceanodeTimelinePianoNote>& asWritten,
+                      std::vector<ofxOceanodeTimelinePianoNote>& notes, int64_t repeat, bool follows,
+                      const ofxOceanodeTimelineHarmony* harmony, const ofxOceanodeTimelineClip* clip) {
+    if(!lane.mutationAvoidRepeats || notes.size() < 2 || notes.size() != asWritten.size()) return;
+    std::vector<size_t> order(notes.size());
+    for(size_t n = 0; n < order.size(); ++n) order[n] = n;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return notes[a].startBeat < notes[b].startBeat; });
+    namespace theory = ofxOceanodeTimelineHarmonyTheory;
+    for(size_t k = 1; k < order.size(); ++k) {
+        const size_t i = order[k - 1], j = order[k];
+        if(notes[j].startBeat < notes[i].startBeat + notes[i].durationBeats - 1e-6) continue;   // a chord, not a line
+        if(asWritten[j].pitch == asWritten[i].pitch || notes[j].pitch != notes[i].pitch) continue;
+        const int written = asWritten[j].pitch > asWritten[i].pitch ? 1 : -1;
+        int moved = -1;
+        for(int dir : {written, -written}) {
+            int pitch = notes[j].pitch + dir;
+            if(follows && harmony != nullptr && clip != nullptr) {
+                const int as = lane.pianoFollowAs == 0 ? 0 : 1;
+                const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, notes[j].startBeat, repeat);
+                int degree = 0, octave = 0, offset = 0;
+                theory::placeOf(*harmony, beat, as, notes[j].pitch, degree, octave, offset);
+                pitch = theory::pitchOf(*harmony, beat, as, degree + dir, octave, 0);
+                if(pitch == notes[i].pitch) pitch = theory::pitchOf(*harmony, beat, as, degree + 2 * dir, octave, 0);
+            }
+            if(pitch == notes[i].pitch || pitch < 0 || pitch > 127) continue;
+            if(lane.randomInRange && (pitch < lane.rangeLow() || pitch > lane.rangeHigh())) continue;
+            moved = pitch;
+            break;
+        }
+        if(moved >= 0) notes[j].pitch = moved;
+    }
+}
+
 // localBeat is the clip's source beat, which starts over in every repeat of
 // the clip; clipRepeat says which repeat it is, so each one rolls its own
 // probabilities (as piano notes do).
@@ -1790,7 +1830,12 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
         }
     }
     const auto& written = repitched.empty() ? asWritten : repitched;
-    if(lane.mutationDrift <= 0.0f) return deviated(mutatedPianoNotes(lane, written, repeat, mutationEpoch, sourceLength, harmony, clip));
+    const bool follows = repitch && harmony != nullptr && clip != nullptr;
+    if(lane.mutationDrift <= 0.0f) {
+        auto notes = mutatedPianoNotes(lane, written, repeat, mutationEpoch, sourceLength, harmony, clip);
+        keepWrittenMoves(lane, asWritten, notes, repeat, follows, harmony, clip);
+        return deviated(std::move(notes));
+    }
     // Repeats are asked for in play order (the scheduler's lookahead first, then
     // the frame's), so a new one drifts from the latest; known ones are kept.
     auto& steps = playback.pianoDrift[PlayKey{context.instanceKey, lane.id}];
@@ -1812,6 +1857,7 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
         }
     }
     auto notes = mutatedPianoNotes(lane, base, repeat, mutationEpoch, sourceLength, harmony, clip);
+    keepWrittenMoves(lane, asWritten, notes, repeat, follows, harmony, clip);
     steps.emplace_back(key, notes);
     if(steps.size() > 8) steps.erase(steps.begin());
     return deviated(std::move(notes));
@@ -2937,7 +2983,7 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     for(const auto& id:lane.expressionIds)hash.add(id);
     hash.add(lane.pianoPitchBindingId); hash.add(lane.pianoGateBindingId); hash.add(lane.pianoVelocityBindingId);
     hash.add(lane.drumDurationBindingId); hash.add(lane.drumFilterBindingId); hash.add(lane.drumStutterBindingId);
-    hash.add(lane.pianoMonophonic); hash.add(lane.probabilitySeed); hash.add(lane.mutationMonophonic); hash.add(lane.mutationDrift); hash.add(lane.mutationStrength);
+    hash.add(lane.pianoMonophonic); hash.add(lane.probabilitySeed); hash.add(lane.mutationMonophonic); hash.add(lane.mutationAvoidRepeats); hash.add(lane.mutationDrift); hash.add(lane.mutationStrength);
     hash.add(lane.pianoScaleEnabled); hash.add(lane.pianoScaleMask); hash.add(lane.pianoScaleSnap);
     hash.add(lane.randomOctave); hash.add(lane.randomOctaveRange); hash.add(lane.randomOctaveDirection); hash.add(lane.randomInRange); hash.add(lane.randomRangeLow); hash.add(lane.randomRangeHigh);
     hash.add(lane.randomPitch); hash.add(lane.randomPitchRange); hash.add(lane.randomPitchDirection);
