@@ -2421,6 +2421,52 @@ std::string ofxOceanodeTimelineController::harmonyHearTarget(ofxOceanodeTimeline
     return {};
 }
 
+void ofxOceanodeTimelineController::beginClipDragChords(ofxOceanodeTimelineManager& timeline) {
+    clipDragChords = {};
+    auto& harmony = scope(timeline).harmony;
+    if(!harmony.shown || harmonySelectionOf != &harmony || harmonySelection.empty() || harmonyDrag.index >= 0) return;
+    for(size_t i = 0; i < harmony.chords.size(); ++i) {
+        const auto& c = harmony.chords[i];
+        if(std::none_of(harmonySelection.begin(), harmonySelection.end(), [&](double b) { return std::abs(b - c.beat) < 1e-6; })) continue;
+        if(clipDragChords.originals.empty() || c.beat < clipDragChords.earliest) clipDragChords.earliest = c.beat;
+        clipDragChords.members.push_back(static_cast<int>(i));
+        clipDragChords.originals.push_back(c);
+    }
+    if(clipDragChords.members.empty()) return;
+    clipDragChords.of = &harmony;
+    clipDragChords.base = harmony.chords;
+}
+
+void ofxOceanodeTimelineController::moveClipDragChords(ofxOceanodeTimelineManager& timeline, double deltaBeats) {
+    namespace theory = ofxOceanodeTimelineHarmonyTheory;
+    auto& harmony = scope(timeline).harmony;
+    if(clipDragChords.of != &harmony) return;   // (none along, or the shown timeline changed mid-drag)
+    // Written over the chords as they were at the press, each frame (as a
+    // chord group drag does): what they cover of the others goes; still selected.
+    const auto placed = theory::movedChords(clipDragChords.originals, deltaBeats);
+    harmony.chords = clipDragChords.base;
+    theory::placeChords(harmony, clipDragChords.members, placed);
+    harmonySelection.clear();
+    for(const auto& c : placed) harmonySelection.push_back(c.beat);
+}
+
+void ofxOceanodeTimelineController::scaleClipDragChords(ofxOceanodeTimelineManager& timeline, double anchor, double scale) {
+    namespace theory = ofxOceanodeTimelineHarmonyTheory;
+    auto& harmony = scope(timeline).harmony;
+    if(clipDragChords.of != &harmony || scale <= 0.0) return;
+    // From their places at the press, each frame (never accumulated); a
+    // chord keeps 1/24 beat (or its own length, when shorter), none before 0.
+    auto placed = clipDragChords.originals;
+    for(auto& c : placed) {
+        c.beat = std::max(0.0, anchor + (c.beat - anchor) * scale);
+        c.length = std::max(c.length * scale, std::min(c.length, 1.0 / 24.0));
+    }
+    harmony.chords = clipDragChords.base;
+    theory::placeChords(harmony, clipDragChords.members, placed);
+    harmonySelection.clear();
+    for(const auto& c : placed) harmonySelection.push_back(c.beat);
+}
+
 void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineEditorView& view,
                                                    float contentWidth, double playheadBeat, bool playing) {
     namespace theory = ofxOceanodeTimelineHarmonyTheory;
@@ -2831,6 +2877,43 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     // it puts them each frame; one chord dragged keeps its old beat until
     // the release.)
     if(harmonySelectionOf != &harmony) { harmonySelection.clear(); harmonySelectionOf = &harmony; }
+    // The arrangement's keys (read before this row): Cmd+A, Cmd+C, Cmd+V.
+    // Delete/Backspace removes the selected chords, with the clips' guards.
+    const bool keysHere = harmonyDrag.index < 0 && !harmonyMarqueePending;
+    if(std::exchange(harmonySelectAllRequested, false) && keysHere) {
+        harmonySelection.clear();
+        for(const auto& c : harmony.chords) harmonySelection.push_back(c.beat);
+    }
+    if(std::exchange(harmonyCopyRequested, false) && keysHere) {
+        harmonyClipboard.clear();
+        for(const auto& c : harmony.chords)
+            if(std::any_of(harmonySelection.begin(), harmonySelection.end(), [&](double b) { return std::abs(b - c.beat) < 1e-6; }))
+                harmonyClipboard.push_back(c);
+    }
+    if(std::exchange(harmonyPasteRequested, false) && keysHere && !harmonyClipboard.empty() && !timeline.isEditLocked()) {
+        // At the playhead (on the grid), their spacing kept, written over
+        // what they cover; then they are the selection.
+        double first = harmonyClipboard.front().beat;
+        for(const auto& c : harmonyClipboard) first = std::min(first, c.beat);
+        const auto placed = theory::movedChords(harmonyClipboard, view.snapBeat(std::max(0.0, playheadBeat)) - first);
+        edit();
+        for(const auto& c : placed) theory::putChord(harmony, c);
+        harmonySelection.clear();
+        for(const auto& c : placed) harmonySelection.push_back(c.beat);
+    }
+    if(keysHere && !harmonySelection.empty() && !timeline.isEditLocked() &&
+       ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
+       !lastClickInEditor && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+       (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
+        const auto picked = [&](const theory::ChordData& c) {
+            return std::any_of(harmonySelection.begin(), harmonySelection.end(), [&](double b) { return std::abs(b - c.beat) < 1e-6; });
+        };
+        if(std::any_of(harmony.chords.begin(), harmony.chords.end(), picked)) {
+            edit();
+            harmony.chords.erase(std::remove_if(harmony.chords.begin(), harmony.chords.end(), picked), harmony.chords.end());
+        }
+        harmonySelection.clear();
+    }
     std::vector<int> selected;
     if(harmonyDrag.index < 0 || harmonyDrag.group) {
         std::vector<double> kept;
@@ -2961,8 +3044,9 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     } else if(hovered >= 0 && harmonyDrag.index < 0 && !ImGui::IsAnyItemActive()) {
         if(hoveredEdge != 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         ImGui::SetTooltip("Click to hear it (on the Hear track, else the selected instrument track). Drag to move, its edges to resize.\n"
-                          "Shift/Cmd+click: add to or take from the selection; drag over empty space: select a span.\n"
+                          "Shift/Cmd+click: add to or take from the selection; drag over empty space: select a span; Cmd+A: all.\n"
                           "Selected: drag one to move them all, the outer edges to stretch them all.\n"
+                          "Cmd+drag: a copy (of the selection, else of this one). Delete: the selected. Cmd+C, Cmd+V: copy, paste at the playhead.\n"
                           "Wheel: root by a fifth; Shift+wheel: quality (a scale: the next scale).\n"
                           "Right-click: change, make it a scale, substitute, delete.\nDouble-click empty space: type chords or scales from there.%s",
                           harmony.transformed() && hovered < static_cast<int>(harmony.chords.size())
@@ -2989,10 +3073,20 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         const auto& io = ImGui::GetIO();
         const auto& chord = harmony.chords[hovered];
         harmonyPressTrack = selectedTracks.size() == 1 ? *selectedTracks.begin() : std::string();
-        if(io.KeyShift || io.KeySuper || io.KeyCtrl) {
+        // (On macOS ImGui reads Cmd as Ctrl.)
+        const bool command = io.KeyCtrl || io.KeySuper;
+        if(io.KeyShift || (command && hoveredEdge != 0)) {
             const auto found = std::find_if(harmonySelection.begin(), harmonySelection.end(), [&](double b) { return std::abs(b - chord.beat) < 1e-6; });
             if(found != harmonySelection.end()) harmonySelection.erase(found);
             else harmonySelection.push_back(chord.beat);
+        } else if(command) {
+            // Cmd on a body, as on a clip: drag out a copy of the selection
+            // (else of this chord). Toggled on a release that did not move.
+            harmonyDrag = {hovered, 0, beatOf(mouse.x), chord.beat, chord.length};
+            harmonyDrag.group = harmonyDrag.duplicate = true;
+            harmonyDrag.members = isSelected(hovered) ? selected : std::vector<int>{hovered};
+            harmonyDrag.base = harmony.chords;
+            for(int m : harmonyDrag.members) harmonyDrag.originals.push_back(harmony.chords[m]);
         } else {
             harmonyDrag = {hovered, hoveredEdge, beatOf(mouse.x), chord.beat, chord.length};
             const bool outer = hoveredEdge == 0 || (!selected.empty() && ((hoveredEdge == 1 && hovered == selected.front()) ||
@@ -3023,11 +3117,23 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                                                      std::max(1.0 / 24.0, view.editIncrement()));
                 }
                 harmony.chords = harmonyDrag.base;
-                theory::placeChords(harmony, harmonyDrag.members, placed);
+                if(harmonyDrag.duplicate) {
+                    // The copies over the chords as they were (the originals stay where not covered).
+                    auto sorted = placed;
+                    std::sort(sorted.begin(), sorted.end(), [](const auto& x, const auto& y) { return x.beat < y.beat; });
+                    for(const auto& c : sorted) theory::putChord(harmony, c);
+                } else theory::placeChords(harmony, harmonyDrag.members, placed);
                 harmonySelection.clear();
                 for(const auto& c : placed) harmonySelection.push_back(c.beat);
             }
         } else {
+            if(harmonyDrag.duplicate && !harmonyDrag.moved) {
+                // Cmd+click: this chord in or out of the selection.
+                const auto found = std::find_if(harmonySelection.begin(), harmonySelection.end(),
+                                                [&](double b) { return std::abs(b - harmonyDrag.beat) < 1e-6; });
+                if(found != harmonySelection.end()) harmonySelection.erase(found);
+                else harmonySelection.push_back(harmonyDrag.beat);
+            } else
             // A click on one of them (not moved): that one alone, heard.
             if(!harmonyDrag.moved && harmonyDrag.index < static_cast<int>(harmony.chords.size())) {
                 harmonySelection = {harmony.chords[harmonyDrag.index].beat};
@@ -3103,9 +3209,15 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             harmonyMarqueePending = harmonyMarqueeActive = false;
         }
     }
-    // A plain click elsewhere in the timeline (not on this row) drops the selection.
+    // A plain click elsewhere in the timeline (not on this row) drops the
+    // selection; not one on a selected clip, which drags the chords with it.
+    // (clipScreenRects: the clips as last frame drew them; refilled after this row.)
+    const bool onSelectedClip = std::any_of(clipScreenRects.begin(), clipScreenRects.end(), [&](const auto& rect) {
+        return mouse.x >= rect.x1 && mouse.x <= rect.x2 && mouse.y >= rect.y1 && mouse.y <= rect.y2 &&
+               selectedClips.count({rect.trackId, rect.clipId}) > 0;
+    });
     if(!harmonySelection.empty() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::GetIO().KeyShift &&
-       !ImGui::GetIO().KeySuper && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
+       !ImGui::GetIO().KeySuper && !onSelectedClip && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
        !(mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y))
         harmonySelection.clear();

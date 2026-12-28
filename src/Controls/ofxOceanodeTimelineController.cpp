@@ -2820,7 +2820,7 @@ void ofxOceanodeTimelineController::draw() {
         selectedClips.clear();
     }
     // Cmd+C / Cmd+V: the selected clips (else tracks), to any timeline's
-    // selection. Like Delete, only while the arrangement has the keyboard:
+    // selection; Cmd+A, every clip (and chord). Like Delete, only while the arrangement has the keyboard:
     // the clip editor's piano roll copies its notes with the same keys.
     {
         const auto& keys = ImGui::GetIO();
@@ -2836,8 +2836,27 @@ void ofxOceanodeTimelineController::draw() {
             // they are in; copied ones are pasted at the playhead, into the
             // clip keyframes were last selected in (else the shown
             // timeline's Global Track, its clip nearest the playhead).
-            if(ImGui::IsKeyPressed(ImGuiKey_C, false)) {
-                if(!globalKeySelection.empty()) {
+            // The Harmony track's selected chords, when on the shown timeline's track.
+            const bool chordsSelected = scope(timeline).harmony.shown && !harmonySelection.empty() &&
+                                        harmonySelectionOf == &scope(timeline).harmony;
+            if(ImGui::IsKeyPressed(ImGuiKey_A, false)) {
+                // Cmd+A: every clip of the shown timeline (and every chord of
+                // its Harmony track, when shown). What else was selected goes,
+                // so Delete or a drag acts on what is highlighted.
+                selectedTracks.clear();
+                selectedClips.clear();
+                globalKeySelection.clear();
+                trackMarkerSelection.clear();
+                for(const auto& track : scope(timeline).tracks)
+                    for(const auto& clip : track.clips) selectedClips.insert({track.id, clip.id});
+                harmonySelectAllRequested = scope(timeline).harmony.shown;
+            } else if(ImGui::IsKeyPressed(ImGuiKey_C, false)) {
+                // Chords alone: they are what Cmd+V pastes next (else clips, as before).
+                harmonyCopyRequested = chordsSelected;
+                harmonyPasteNext = chordsSelected && selectedClips.empty() && globalKeySelection.empty();
+                if(harmonyPasteNext) {
+                    // (The Harmony row copies them: harmonyCopyRequested.)
+                } else if(!globalKeySelection.empty()) {
                     const RowScopeGuard copying(*this, globalKeySelScope.sequence != nullptr ? &globalKeySelScope : nullptr);
                     std::vector<size_t> indexes;
                     for(const int index : globalKeySelection)
@@ -2845,7 +2864,9 @@ void ofxOceanodeTimelineController::draw() {
                     timeline.copyGlobalKeyframes(scope(timeline), globalKeySelTrackId, globalKeySelClipId, indexes);
                 } else copySelection(timeline);
             } else if(!editLocked && ImGui::IsKeyPressed(ImGuiKey_V, false)) {
-                if(timeline.copiedGlobalKeyframeCount() > 0) {
+                if(harmonyPasteNext && !harmonyClipboard.empty() && scope(timeline).harmony.shown) {
+                    harmonyPasteRequested = true;
+                } else if(timeline.copiedGlobalKeyframeCount() > 0) {
                     const double playhead = std::max(0.0, transportState.beatPosition);
                     const bool live = globalKeySelScope.sequence == nullptr || timeline.isLiveSequence(*globalKeySelScope.sequence);
                     bool known = false;
@@ -6921,7 +6942,8 @@ void ofxOceanodeTimelineController::draw() {
                     // clicking a clip that's already part of a bigger
                     // selection keeps the whole thing so it can be dragged
                     // together below instead of collapsing mid-drag.
-                    if(selectedClips.count(memberKey) == 0 || selectedClips.size() <= 1) {
+                    const bool pressedSelected = selectedClips.count(memberKey) > 0;
+                    if(!pressedSelected || selectedClips.size() <= 1) {
                         selectedClips.clear();
                         selectedClips.insert(memberKey);
                     }
@@ -6934,6 +6956,13 @@ void ofxOceanodeTimelineController::draw() {
                                         : leftEdge ? leftEdgeDragMode()
                                         : commandDown ? ClipDragMode::Duplicate
                                         : ClipDragMode::Move;
+                    // A selected clip moved or stretched takes the selected
+                    // chords along (an unselected one starts a selection of
+                    // its own: they stay; Trim, Repeat and a copy leave them).
+                    clipDragChords = {};
+                    if(pressedSelected && (clipDragMode == ClipDragMode::Move || clipDragMode == ClipDragMode::Stretch ||
+                                           clipDragMode == ClipDragMode::StretchStart))
+                        beginClipDragChords(timeline);
                     clipDragStartMouseX = mouse.x;
                     clipDragStartMouseY = mouse.y;
                     // (Its title band, as drawClip draws it, is the clip's handle:
@@ -9720,13 +9749,22 @@ void ofxOceanodeTimelineController::draw() {
                         // stops at beat 0 and the spacing between members holds.
                         double earliest = anchorSnapshot->startBeat;
                         for(const auto& entry : groupDragSnapshot) earliest = std::min(earliest, entry.startBeat);
+                        if(clipDragChords.of != nullptr) earliest = std::min(earliest, clipDragChords.earliest);
                         const double deltaBeats = std::max(newStart - anchorSnapshot->startBeat, -earliest);
                         for(const auto& entry : groupDragSnapshot) {
                             timeline.setClipTiming(scope(timeline), entry.trackId, entry.clipId,
                                                    std::max(0.0, entry.startBeat + deltaBeats), entry.durationBeats);
                         }
+                        moveClipDragChords(timeline, deltaBeats);
                     } else {
-                        timeline.setClipTiming(scope(timeline), draggingTrackId, draggingClipId, newStart, clip->durationBeats);
+                        // (With chords along: the one shift for both, stopped where either reaches 0.)
+                        const double earliest = clipDragChords.of != nullptr
+                            ? std::min(dragInitialClip.startBeat, clipDragChords.earliest) : dragInitialClip.startBeat;
+                        const double deltaBeats = std::max(newStart - dragInitialClip.startBeat, -earliest);
+                        timeline.setClipTiming(scope(timeline), draggingTrackId, draggingClipId,
+                                               clipDragChords.of != nullptr ? dragInitialClip.startBeat + deltaBeats : newStart,
+                                               clip->durationBeats);
+                        moveClipDragChords(timeline, deltaBeats);
                     }
                 }
                 else if(clipDragMode == ClipDragMode::StretchStart) {
@@ -9745,8 +9783,10 @@ void ofxOceanodeTimelineController::draw() {
                         // The one that puts the dragged clip's start under the mouse.
                         double scale = std::max(1.0 / kPPQ, groupEnd - target) /
                             std::max(1.0 / kPPQ, groupEnd - anchorSnapshot->startBeat);
-                        // The earliest member stops at beat 0.
+                        // The earliest member (or chord along) stops at beat 0.
+                        if(clipDragChords.of != nullptr) earliest = std::min(earliest, clipDragChords.earliest);
                         if(groupEnd - earliest > 1e-9) scale = std::min(scale, groupEnd / (groupEnd - earliest));
+                        scaleClipDragChords(timeline, groupEnd, scale);
                         for(const auto& entry : groupDragSnapshot) {
                             const double memberEnd = groupEnd - (groupEnd - (entry.startBeat + entry.durationBeats)) * scale;
                             // As it was, ending where it will: the stretch below scales from there.
@@ -9779,6 +9819,10 @@ void ofxOceanodeTimelineController::draw() {
                         } else {
                             // (A clip that cannot play backwards stops at its shortest.)
                             timeline.stretchClipStart(scope(timeline), draggingTrackId, draggingClipId, target);
+                            // The chords along by the scale the clip took, about its end.
+                            if(const auto* stretched = timeline.getClip(scope(timeline), draggingTrackId, draggingClipId))
+                                scaleClipDragChords(timeline, initialEnd,
+                                                    stretched->durationBeats / std::max(1.0 / kPPQ, dragInitialClip.durationBeats));
                         }
                     }
                 }
@@ -9792,6 +9836,7 @@ void ofxOceanodeTimelineController::draw() {
                         // the group-wide equivalent of what the single-clip
                         // branch below does for just one clip.
                         const double scale = duration / std::max(1.0 / kPPQ, anchorSnapshot->durationBeats);
+                        if(clipDragMode == ClipDragMode::Stretch) scaleClipDragChords(timeline, groupDragAnchorBeat, scale);
                         for(const auto& entry : groupDragSnapshot) {
                             const double newMemberStart = groupDragAnchorBeat + (entry.startBeat - groupDragAnchorBeat) * scale;
                             const double newMemberDuration = std::max(1.0 / kPPQ, entry.durationBeats * scale);
@@ -9841,6 +9886,10 @@ void ofxOceanodeTimelineController::draw() {
                         const auto operation = clipDragMode == ClipDragMode::Repeat ? ofxOceanodeTimelineEndEdit::Repeat
                             : clipDragMode == ClipDragMode::Stretch ? ofxOceanodeTimelineEndEdit::Stretch : ofxOceanodeTimelineEndEdit::Trim;
                         timeline.resizeClipEnd(scope(timeline), draggingTrackId, draggingClipId, duration, operation);
+                        if(clipDragMode == ClipDragMode::Stretch)
+                            if(const auto* stretched = timeline.getClip(scope(timeline), draggingTrackId, draggingClipId))
+                                scaleClipDragChords(timeline, dragInitialClip.startBeat,
+                                                    stretched->durationBeats / std::max(1.0 / kPPQ, dragInitialClip.durationBeats));
                     }
                 }
             }
@@ -9862,6 +9911,7 @@ void ofxOceanodeTimelineController::draw() {
             draggingTrackId.clear();
             draggingClipId.clear();
             groupDragSnapshot.clear();
+            clipDragChords = {};
         }
     }
     // Absolute positioning is used throughout the ruler, tracks and docked

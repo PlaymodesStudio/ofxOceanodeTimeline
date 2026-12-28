@@ -1122,6 +1122,10 @@ private:
     struct HarmonyDrag {
         int index = -1; int mode = 0; double grabBeat = 0.0, beat = 0.0, length = 0.0;
         bool group = false, moved = false;
+        // Cmd+drag on a chord's body: a copy of the selection (else that
+        // chord) follows the mouse; the originals stay. Released unmoved, the
+        // chord is toggled in the selection (Cmd+click, as before).
+        bool duplicate = false;
         std::vector<int> members;
         std::vector<ofxOceanodeTimelineHarmonyChord> originals, base;
     } harmonyDrag;
@@ -1130,6 +1134,27 @@ private:
     // harmonySelectionOf's Harmony track. Selection is not an edit: no undo.
     std::vector<double> harmonySelection;
     const void* harmonySelectionOf = nullptr;
+    // Keys the arrangement's shortcut block reads (before the Harmony row is
+    // drawn) and the row carries out: Cmd+A selects every chord too; Cmd+C
+    // copies the selected chords; Cmd+V pastes them at the playhead when the
+    // last copy was chords alone (else clips paste, as before).
+    // A clip drag (Move) that started on a selected clip takes the selected
+    // chords along by the same beats: their places at the press (`originals`,
+    // indices `members` in `base`, all the chords then), the earliest start
+    // (the shared shift stops it at 0). `of`: the Harmony track it belongs to.
+    struct ClipDragChords {
+        const void* of = nullptr;
+        std::vector<int> members;
+        std::vector<ofxOceanodeTimelineHarmonyChord> originals, base;
+        double earliest = 0.0;
+    } clipDragChords;
+    void beginClipDragChords(ofxOceanodeTimelineManager& timeline);
+    void moveClipDragChords(ofxOceanodeTimelineManager& timeline, double deltaBeats);
+    // Stretched with the clips: every start and length scaled by `scale` about `anchor`.
+    void scaleClipDragChords(ofxOceanodeTimelineManager& timeline, double anchor, double scale);
+    bool harmonySelectAllRequested = false, harmonyCopyRequested = false, harmonyPasteRequested = false;
+    bool harmonyPasteNext = false;
+    std::vector<ofxOceanodeTimelineHarmonyChord> harmonyClipboard;
     bool harmonyMarqueePending = false, harmonyMarqueeActive = false, harmonyMarqueeAdditive = false;
     float harmonyMarqueeStartX = 0.0f;
     // Gen: `bars` chords (steps) of `stepIndex` (an entry of the step lengths in drawHarmonyRow; 2 = one bar) each.
