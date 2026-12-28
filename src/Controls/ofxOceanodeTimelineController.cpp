@@ -10959,6 +10959,12 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
     auto* lane = clip == nullptr ? nullptr : timeline.getLane(scope(timeline), track->id, clip->id, pianoWindowLaneId);
     if(lane == nullptr || !ofxOceanodeTimelineLaneUsesNoteRoles(lane->type)) { close(); return; }
     const bool drumGrid = lane->type == ofxOceanodeTimelineLaneType::DrumGrid;
+    // What the window shows and Space loops: the whole clip, or of a clip that
+    // repeats its content, one pass of it (the content every repeat plays).
+    // A consolidated clip has its repeats written out: it shows them all.
+    const double shownLength = ofxOceanodeTimelineClipTime::showsRepeats(*clip)
+        ? std::min(clip->durationBeats, ofxOceanodeTimelineClipTime::cycleDuration(*clip))
+        : clip->durationBeats;
 
     // Big, in the middle, the first time; then where and as large as it was left.
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -11023,7 +11029,7 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
                     pianoWindowPrevLoopEnd = current->loopEndBeat;
                 }
                 pianoWindowSetLoopStart = clip->startBeat;
-                pianoWindowSetLoopEnd = clip->startBeat + std::max(1.0 / kPPQ, clip->durationBeats);
+                pianoWindowSetLoopEnd = clip->startBeat + std::max(1.0 / kPPQ, shownLength);
                 setShownLoop(timeline, pianoWindowSetLoopStart, pianoWindowSetLoopEnd);
                 seekShownTimeline(timeline, clip->startBeat);
                 if(shownTransport != nullptr) timeline.playTimeline(shown);
@@ -11039,13 +11045,13 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         // Zoom: 1 fits the clip in the window.
         ImGui::SetNextItemWidth(160.0f);
         ImGui::SliderFloat("##pianoWindowZoom", &pianoWindowZoom, 1.0f, 64.0f, "Zoom x%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        if(ImGui::IsItemHovered()) ImGui::SetTooltip(drumGrid ? "Horizontal zoom: x1 fits the clip in the window.\nThe wheel (or Cmd/Ctrl + wheel) zooms at the mouse; a sideways swipe or Shift + wheel scrolls."
-                                                    : "Horizontal zoom: x1 fits the clip in the window.\nCmd/Ctrl + wheel zooms at the mouse, Shift + wheel scrolls.");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip(drumGrid ? "Horizontal zoom: x1 fits the clip (one pass of a repeating clip) in the window.\nThe wheel (or Cmd/Ctrl + wheel) zooms at the mouse; a sideways swipe or Shift + wheel scrolls."
+                                                    : "Horizontal zoom: x1 fits the clip (one pass of a repeating clip) in the window.\nCmd/Ctrl + wheel zooms at the mouse, Shift + wheel scrolls.");
         ImGui::SameLine();
         if(ImGui::SmallButton("Fit##pianoWindow")) { pianoWindowZoom = 1.0f; pianoWindowScrollX = 0.0f; }
         ImGui::SameLine();
-        ImGui::TextDisabled(drumGrid ? "Space: loop the clip. Right-click a hit: edit it. Delete: remove the selection."
-                                     : "Space: loop the clip. Right-click a note: properties. Delete: remove the selection.");
+        ImGui::TextDisabled(drumGrid ? "Space: loop what is shown. Right-click a hit: edit it. Delete: remove the selection."
+                                     : "Space: loop what is shown. Right-click a note: properties. Delete: remove the selection.");
 
         const ImVec2 available = ImGui::GetContentRegionAvail();
         // The properties pane: its default width, or as dragged; the roll keeps at least 160 px.
@@ -11063,7 +11069,7 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
         const float canvasWidth = std::max(40.0f, available.x - panelWidth - splitterWidth);
         const float rollWidth = std::max(20.0f, canvasWidth - keyboardReserve);
         const ofxOceanodeTimelineEditorView fitView(timeline, fallbackBpm, endBeat, snapEnabled, effectiveRulerSnapBeats);
-        const double clipEnd = clip->startBeat + std::max(1e-6, clip->durationBeats);
+        const double clipEnd = clip->startBeat + std::max(1e-6, shownLength);
         const float fitPixels = std::max(1.0f, fitView.beatToPixels(clipEnd) - fitView.beatToPixels(clip->startBeat));
         const double ratio = std::max(1e-6, static_cast<double>(rollWidth) * pianoWindowZoom / fitPixels);
         const ofxOceanodeTimelineEditorView view(timeline, fallbackBpm, endBeat, snapEnabled, effectiveRulerSnapBeats, 0.0, ratio);
