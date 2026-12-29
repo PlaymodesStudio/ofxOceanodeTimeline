@@ -3066,7 +3066,8 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         alone.chords = {harmony.transformed() ? theory::soundingChord(chord, theory::keyAt(harmony, chord.beat), harmony) : chord};
         timeline.audition(scopeRef(), target, theory::chordStack(alone, chord.beat, 60));
     };
-    // Press a chord: Shift/Cmd toggles it in the selection; else a drag,
+    // Press a chord: Shift adds every chord from the last one clicked to it;
+    // Cmd on an edge toggles it in the selection; else a drag,
     // of the whole selection when it is part of one (on a body, or the
     // selection's outer edges: an inner edge resizes just that chord).
     if(hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -3075,10 +3076,19 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         harmonyPressTrack = selectedTracks.size() == 1 ? *selectedTracks.begin() : std::string();
         // (On macOS ImGui reads Cmd as Ctrl.)
         const bool command = io.KeyCtrl || io.KeySuper;
-        if(io.KeyShift || (command && hoveredEdge != 0)) {
+        const bool anchored = std::any_of(harmony.chords.begin(), harmony.chords.end(),
+                                          [&](const auto& c) { return std::abs(c.beat - harmonySelAnchorBeat) < 1e-6; });
+        if(io.KeyShift && anchored) {
+            const double low = std::min(harmonySelAnchorBeat, chord.beat), high = std::max(harmonySelAnchorBeat, chord.beat);
+            for(const auto& c : harmony.chords)
+                if(c.beat >= low - 1e-6 && c.beat <= high + 1e-6 &&
+                   std::none_of(harmonySelection.begin(), harmonySelection.end(), [&](double b) { return std::abs(b - c.beat) < 1e-6; }))
+                    harmonySelection.push_back(c.beat);
+        } else if(io.KeyShift || (command && hoveredEdge != 0)) {
             const auto found = std::find_if(harmonySelection.begin(), harmonySelection.end(), [&](double b) { return std::abs(b - chord.beat) < 1e-6; });
             if(found != harmonySelection.end()) harmonySelection.erase(found);
             else harmonySelection.push_back(chord.beat);
+            harmonySelAnchorBeat = chord.beat;
         } else if(command) {
             // Cmd on a body, as on a clip: drag out a copy of the selection
             // (else of this chord). Toggled on a release that did not move.
@@ -3088,6 +3098,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             harmonyDrag.base = harmony.chords;
             for(int m : harmonyDrag.members) harmonyDrag.originals.push_back(harmony.chords[m]);
         } else {
+            harmonySelAnchorBeat = chord.beat;
             harmonyDrag = {hovered, hoveredEdge, beatOf(mouse.x), chord.beat, chord.length};
             const bool outer = hoveredEdge == 0 || (!selected.empty() && ((hoveredEdge == 1 && hovered == selected.front()) ||
                                                                           (hoveredEdge == 2 && hovered == selected.back())));
@@ -3133,6 +3144,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                                                 [&](double b) { return std::abs(b - harmonyDrag.beat) < 1e-6; });
                 if(found != harmonySelection.end()) harmonySelection.erase(found);
                 else harmonySelection.push_back(harmonyDrag.beat);
+                harmonySelAnchorBeat = harmonyDrag.beat;
             } else
             // A click on one of them (not moved): that one alone, heard.
             if(!harmonyDrag.moved && harmonyDrag.index < static_cast<int>(harmony.chords.size())) {
@@ -3217,7 +3229,7 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                selectedClips.count({rect.trackId, rect.clipId}) > 0;
     });
     if(!harmonySelection.empty() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::GetIO().KeyShift &&
-       !ImGui::GetIO().KeySuper && !onSelectedClip && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
+       !ImGui::GetIO().KeySuper && !ImGui::GetIO().KeyCtrl && !onSelectedClip && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
        !(mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y))
         harmonySelection.clear();

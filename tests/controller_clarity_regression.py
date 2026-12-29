@@ -147,6 +147,7 @@ int main() {
     frame(1250,ImVec2(-100,-100),false,"clips");
     // Track pads own a separate selection; modifiers toggle tracks without
     // selecting their clips or mutating the preset. Both track types participate.
+    // (Shift: a range from the last one clicked; Cmd/Ctrl: one in or out.)
     const auto selectionModel=model.toJson();
     auto padClick=[&](const std::string& track) {
         const auto row=std::find_if(ui.clipDropRows.begin(),ui.clipDropRows.end(),
@@ -166,8 +167,18 @@ int main() {
     io.AddKeyEvent(ImGuiMod_Shift,true); padClick(wt);
     assert((ui.selectedTracks==std::set<std::string>{t,wt}));
     for(int i=0;i<25;++i) frame(); // separate pad clicks from double-click rename
-    padClick(wt); assert(ui.selectedTracks==std::set<std::string>{t});
+    // Shift adds a range (here the same two); Cmd/Ctrl takes one out. (Cmd
+    // as a macOS backend sends it: Super, read by ImGui as its Ctrl.)
+    padClick(wt); assert((ui.selectedTracks==std::set<std::string>{t,wt}));
     io.AddKeyEvent(ImGuiMod_Shift,false);
+#ifdef __APPLE__
+    const ImGuiKey command=ImGuiMod_Super;
+#else
+    const ImGuiKey command=ImGuiMod_Ctrl;
+#endif
+    for(int i=0;i<25;++i) frame();
+    io.AddKeyEvent(command,true); padClick(wt); assert(ui.selectedTracks==std::set<std::string>{t});
+    io.AddKeyEvent(command,false);
     for(int i=0;i<25;++i) frame();
     padClick(wt); assert(ui.selectedTracks==std::set<std::string>{wt});
     const auto firstRect=ui.clipScreenRects.front();

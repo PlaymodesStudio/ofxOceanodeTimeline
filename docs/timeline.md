@@ -24,8 +24,9 @@ clips, including clips on different tracks.
 Each track is one arrangement row and can contain a sequence of clips,
 including overlapping clips. Right-click a clip and use **Clips at this
 position** to reach a clip hidden beneath another. Click the left track pad
-to select and outline a track; Shift or Cmd/Ctrl-click toggles additional
-tracks. Drag a pad up or down to reorder the track, or onto the middle of a
+to select and outline a track; Cmd/Ctrl-click adds or removes one, and
+Shift-click adds every track shown from the last one clicked (see
+[Selecting](#selecting)). Drag a pad up or down to reorder the track, or onto the middle of a
 folder's row to put it in that folder; dragging one of several selected
 tracks moves them all, kept together in their order (a selected folder goes
 with what is inside). To take a track out of a folder at the folder's end,
@@ -211,6 +212,34 @@ track remain. The source track remains available even if it becomes empty.
 The new tracks are selected and the action is undoable. An LFO lane moves
 with its control sublanes, which jointly define one oscillator.
 
+### Selecting
+
+Clips, track pads, Marker Track markers, Global Track keyframes and Harmony
+chords are selected the same way:
+
+| Gesture | Selects |
+| --- | --- |
+| Click | That one alone. A click on one of several selected ones, released without a drag, selects it alone; a drag moves them all. |
+| Cmd/Ctrl-click | Adds it to the selection, or takes it out. On a clip or chord body, Cmd/Ctrl-drag still drags out a copy: only a click that does not move toggles. |
+| Shift-click | Adds everything from the last one clicked (or Cmd/Ctrl-clicked) to it. |
+| Drag on empty track space | A box: the clips and markers it touches (Shift or Cmd/Ctrl adds to the selection). |
+| Cmd/Ctrl+A | Every clip of the timeline shown, and its chords. |
+| Escape | Nothing. |
+
+A Shift-click range of clips on one row is the clips between the two. Across
+rows it is a rectangle: on every row from the first clip's to the second's,
+the clips that overlap the beats from the start of the earlier clip to the
+end of the later one (a clip that only touches that span stays out). Track
+pads take every track shown between the two, folders included; keyframes the
+ones between in their clip; markers those of the same track between the two
+beats. Tracks of unfolded macro rows still toggle with either key. On a
+clip's edges Shift and Cmd/Ctrl keep choosing the edge tool.
+
+**Cmd/Ctrl+D** duplicates the selected clips right after the span they cover,
+from the earliest start to the latest end, each on its own track. The copies
+are selected, so pressing it again keeps repeating the passage. It is one undo
+step.
+
 ## Reusable clip files
 
 Right-click a clip and choose **Save clip to disk...** to save an
@@ -326,7 +355,9 @@ selected tool selects Repeat instead (Shift wins when both are held):
 | Stretch | Stretch | Trim | Repeat |
 
 The selector's tooltip shows what each key does now. Cmd/Ctrl-drag on a clip
-body (copy) retains its shortcut.
+body (copy) retains its shortcut; Cmd/Ctrl-click without a drag adds the clip
+to the selection or takes it out, and Shift-click on a body selects a range
+(see [Selecting](#selecting)).
 
 Stretching an edge on past the opposite one flips the clip: it plays
 backwards over what is left. Drag feedback identifies the operation,
@@ -689,7 +720,7 @@ Where a reversed macro clip plays the timeline mirrored, its clips are shown
 but not edited. A macro track inside the macro unfolds the same way.
 
 A track on these rows is selected like a track of the timeline shown: click
-its pad (Shift or Cmd/Ctrl-click for several), and its pad lights up with an
+its pad (Shift or Cmd/Ctrl-click for several: here both add or remove one), and its pad lights up with an
 outline around its row. Double-click its name to rename it. Right-click its
 pad for its track menu: its color, a new clip at the playhead, the blend mode
 and bypass of each of its targets, **Remove from Timeline** for a target, its
@@ -724,8 +755,8 @@ the easing between them, and they are edited there as on its own track: drag a
 keyframe to move it, drag an easing handle to shape the transition
 (double-click: linear), double-click a keyframe to put the playhead on it, and
 right-click to add a keyframe or to copy, paste or delete keyframes. A click
-selects a keyframe (a white frame around it), Shift or Cmd/Ctrl-click adds
-or removes one, and a right-click on a keyframe that is not selected selects
+selects a keyframe (a white frame around it), Cmd/Ctrl-click adds
+or removes one, Shift-click adds those from the last one clicked to it, and a right-click on a keyframe that is not selected selects
 it alone; the selection is within one clip. Dragging one of several
 selected keyframes moves them all together, at their distances, as far as
 the first and last stay inside the clip. **Copy** and **Delete** act on
@@ -910,9 +941,10 @@ S. A timeline has one at most, so it is never duplicated.
 - Drag a marker to move it (snapped to the grid).
 - Double-click or right-click a marker to edit it.
 
-**Several markers.** Shift-click or Cmd/Ctrl-click a marker to add it to the
-selection, or to take it out. A box dragged from empty track space selects
-the markers it touches, along with the clips; hold Shift to add to the
+**Several markers.** Cmd/Ctrl-click a marker to add it to the
+selection, or to take it out; Shift-click one to add every marker of the
+track from the last one clicked to it. A box dragged from empty track space selects
+the markers it touches, along with the clips; hold Shift or Cmd/Ctrl to add to the
 selection. A click anywhere else on the tracks deselects them.
 
 - Drag one of the selected markers to move them all, at their distances. The

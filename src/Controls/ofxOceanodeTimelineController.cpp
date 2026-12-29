@@ -1589,7 +1589,8 @@ void ofxOceanodeTimelineController::beginHistoryGesture(ofxOceanodeTimelineManag
        ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_S, false) ||
        ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
        ImGui::IsKeyPressed(ImGuiKey_G, false) ||
-       ((io.KeyCtrl || io.KeySuper) && (ImGui::IsKeyPressed(ImGuiKey_V, false) || ImGui::IsKeyPressed(ImGuiKey_X, false))))) {
+       ((io.KeyCtrl || io.KeySuper) && (ImGui::IsKeyPressed(ImGuiKey_V, false) || ImGui::IsKeyPressed(ImGuiKey_X, false) ||
+                                       ImGui::IsKeyPressed(ImGuiKey_D, false))))) {
         // The global transport's settings, and each timeline open in the
         // editor or unfolded in it (each keeps its own history).
         timeline.beginGlobalEdit();
@@ -1679,6 +1680,9 @@ void ofxOceanodeTimelineController::resetEditorForScope() {
     waveVolumeEditor = {};
     selectedClips.clear();
     selectedTracks.clear();
+    clipSelectAnchor = {};
+    clipRangeSelectTo = {};
+    trackSelectAnchor.clear();
     clipDragMode = ClipDragMode::None;
     clipDragCommitted = false;
     draggingTrackId.clear();
@@ -2846,6 +2850,7 @@ void ofxOceanodeTimelineController::draw() {
                 selectedTracks.clear();
                 selectedClips.clear();
                 globalKeySelection.clear();
+                globalKeySelAnchor = -1;
                 trackMarkerSelection.clear();
                 for(const auto& track : scope(timeline).tracks)
                     for(const auto& clip : track.clips) selectedClips.insert({track.id, clip.id});
@@ -2902,8 +2907,48 @@ void ofxOceanodeTimelineController::draw() {
                         }
                     }
                 } else pasteAtSelection(timeline, transportState.beatPosition);
+            } else if(!editLocked && ImGui::IsKeyPressed(ImGuiKey_D, false) && !selectedClips.empty()) {
+                // Cmd+D: the selected clips again, right after the span they
+                // cover (from the earliest start to the latest end), each on
+                // its own track; the copies are then what is selected, so
+                // Cmd+D again goes on repeating them.
+                double first = std::numeric_limits<double>::max(), last = 0.0;
+                for(const auto& [trackId, clipId] : selectedClips)
+                    if(const auto* clip = timeline.getClip(scope(timeline), trackId, clipId)) {
+                        first = std::min(first, clip->startBeat);
+                        last = std::max(last, clip->startBeat + clip->durationBeats);
+                    }
+                if(last > first) {
+                    std::set<std::pair<std::string, std::string>> copies;
+                    const auto originals = selectedClips;
+                    for(const auto& [trackId, clipId] : originals) {
+                        const auto* clip = timeline.getClip(scope(timeline), trackId, clipId);
+                        if(clip == nullptr) continue;
+                        const std::string copy = timeline.duplicateClip(scope(timeline), trackId, clipId, trackId,
+                                                                        clip->startBeat + (last - first));
+                        if(!copy.empty()) copies.insert({trackId, copy});
+                    }
+                    if(!copies.empty()) {
+                        selectedTracks.clear();
+                        selectedClips = std::move(copies);
+                        clipSelectAnchor = *selectedClips.begin();
+                    }
+                }
             }
         }
+    }
+    // Escape: nothing selected any more (clips, tracks, markers, keyframes, chords).
+    if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+       !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
+       !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+       ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        selectedClips.clear();
+        selectedTracks.clear();
+        innerSelectedTracks.clear();
+        trackMarkerSelection.clear();
+        globalKeySelection.clear();
+        globalKeySelAnchor = -1;
+        harmonySelection.clear();
     }
     // Grouping/ungrouping is reachable two ways, per the request that
     // prompted this: a toolbar button here for whatever is currently
@@ -3325,21 +3370,43 @@ void ofxOceanodeTimelineController::draw() {
         trackHeaderDragging = false;
         trackHeaderDragKeptSelection = false;
     };
-    // A press on a track's or a folder's pad selects it: alone, or (Shift or
-    // Cmd/Ctrl held) added to or taken from the others. On one of several
+    // A press on a track's or a folder's pad selects it: alone, added to or
+    // taken from the others (Cmd/Ctrl held), or with every track shown from
+    // the last one clicked to it (Shift held). On one of several
     // selected tracks it keeps them all, so a drag moves them together; a
     // click without a drag then selects it alone (on release, see the
     // header drag).
     auto pressHeaderPad = [&](const ofxOceanodeTimelineTrack& pressed) {
         const auto& io = ImGui::GetIO();
         bool keptSelection = false;
-        if(io.KeyShift || io.KeyCtrl || io.KeySuper) {
+        const auto& tracks = scope(timeline).tracks;
+        auto indexOf = [&](const std::string& id) {
+            const auto found = std::find_if(tracks.begin(), tracks.end(), [&](const auto& each) { return each.id == id; });
+            return found == tracks.end() ? -1 : static_cast<int>(found - tracks.begin());
+        };
+        // (Inside a collapsed folder: not shown, so not in a range.)
+        auto shown = [&](const ofxOceanodeTimelineTrack& each) {
+            for(const auto* parent = timeline.getTrack(scope(timeline), each.parentId); parent != nullptr;
+                parent = timeline.getTrack(scope(timeline), parent->parentId))
+                if(parent->collapsed) return false;
+            return true;
+        };
+        const int from = trackSelectAnchor.empty() ? -1 : indexOf(trackSelectAnchor);
+        const int to = indexOf(pressed.id);
+        if(io.KeyShift && from >= 0 && to >= 0) {
+            // (The rows are drawn in the order of the list: tracks and folders.)
+            for(int index = std::min(from, to); index <= std::max(from, to); ++index)
+                if(shown(tracks[static_cast<size_t>(index)])) selectedTracks.insert(tracks[static_cast<size_t>(index)].id);
+        } else if(io.KeyShift || io.KeyCtrl || io.KeySuper) {
             if(selectedTracks.count(pressed.id)) selectedTracks.erase(pressed.id);
             else selectedTracks.insert(pressed.id);
+            trackSelectAnchor = pressed.id;
         } else if(selectedTracks.size() > 1 && selectedTracks.count(pressed.id)) {
             keptSelection = true;
+            trackSelectAnchor = pressed.id;
         } else {
             selectedTracks = {pressed.id};
+            trackSelectAnchor = pressed.id;
         }
         beginHeaderDrag(pressed);
         trackHeaderDragKeptSelection = keptSelection;
@@ -3445,19 +3512,29 @@ void ofxOceanodeTimelineController::draw() {
         return !globalKeySelection.empty() && globalKeySelScope.sequence == sequence && globalKeySelTrackId == trackId &&
                globalKeySelClipId == clipId ? &globalKeySelection : nullptr;
     };
-    // A click on keyframe `key`: alone, toggled among the others, or (a
-    // right-click) alone unless it is one of those selected.
-    enum class GlobalKeySelect { Only, Toggle, Keep };
+    // A click on keyframe `key`: alone, toggled among the others, (a
+    // right-click) alone unless it is one of those selected, or with every
+    // keyframe from the last one clicked in that clip to it.
+    enum class GlobalKeySelect { Only, Toggle, Keep, Range };
     auto selectGlobalKey = [&](const RowScope* at, const std::string& trackId, const std::string& clipId, int key,
                                GlobalKeySelect how) {
         const auto* sequence = at != nullptr ? at->sequence : nullptr;
         if(globalKeySelScope.sequence != sequence || globalKeySelTrackId != trackId || globalKeySelClipId != clipId) {
             globalKeySelection.clear();
+            globalKeySelAnchor = -1;
             globalKeySelScope = at != nullptr ? *at : RowScope{};
             globalKeySelTrackId = trackId;
             globalKeySelClipId = clipId;
         }
-        if(how == GlobalKeySelect::Toggle) {
+        if(how == GlobalKeySelect::Range && globalKeySelAnchor >= 0) {
+            // (Keyframes are kept in beat order: the indexes between are the keyframes between.)
+            for(int index = std::min(globalKeySelAnchor, key); index <= std::max(globalKeySelAnchor, key); ++index)
+                globalKeySelection.insert(index);
+            globalKeySelectedThisFrame = true;
+            return;
+        }
+        globalKeySelAnchor = key;
+        if(how == GlobalKeySelect::Toggle || how == GlobalKeySelect::Range) {
             if(globalKeySelection.count(key)) globalKeySelection.erase(key);
             else globalKeySelection.insert(key);
         } else if(how == GlobalKeySelect::Only || !globalKeySelection.count(key)) {
@@ -3618,14 +3695,15 @@ void ofxOceanodeTimelineController::draw() {
         if(hit.key >= 0) {
             const auto& keyframe = clip.globalKeyframes[static_cast<size_t>(hit.key)];
             ImGui::SetTooltip("Keyframe %d of %zu: %zu parameters\nDrag to move. Double-click: playhead here.\n"
-                              "Click to select, Shift or Cmd/Ctrl-click for more: the selected ones\ndrag together. Right-click: copy, paste, delete.",
+                              "Click to select, Cmd/Ctrl-click to add or remove, Shift-click for a range:\nthe selected ones drag together. Right-click: copy, paste, delete.",
                               hit.key + 1, clip.globalKeyframes.size(), keyframe.values ? keyframe.values->size() : size_t(0));
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
             if(!clicked) return GlobalKeyGesture::Hovered;
-            // Shift or Cmd/Ctrl: in or out of the selection, nothing else.
+            // Cmd/Ctrl: in or out of the selection; Shift: every one from
+            // the last clicked to it. Nothing else.
             const auto& io = ImGui::GetIO();
             if(io.KeyShift || io.KeyCtrl || io.KeySuper) {
-                selectGlobalKey(at, trackId, clip.id, hit.key, GlobalKeySelect::Toggle);
+                selectGlobalKey(at, trackId, clip.id, hit.key, io.KeyShift ? GlobalKeySelect::Range : GlobalKeySelect::Toggle);
                 return GlobalKeyGesture::Clicked;
             }
             // One of several selected: they stay selected, to be dragged
@@ -5513,7 +5591,7 @@ void ofxOceanodeTimelineController::draw() {
             if(!selectedTracks.count(track.id)) selectedTracks = {track.id};
         }
         if(trackPadHovered && !ImGui::IsAnyItemActive())
-            ImGui::SetTooltip("Select track. Shift or Cmd/Ctrl-click to toggle multiple tracks.\nDrag to reorder or into a folder (every selected track, when it is one of several).\nDouble-click to rename. Right-click for track actions.");
+            ImGui::SetTooltip("Select track. Cmd/Ctrl-click to add or remove one, Shift-click for every track from the last one clicked.\nDrag to reorder or into a folder (every selected track, when it is one of several).\nDouble-click to rename. Right-click for track actions.");
         if(track.isMorphTrack) {
             // A Macro Morphing Track whose engine has something to say (a
             // source that does not load, a backend not ready): a mark where
@@ -6861,8 +6939,8 @@ void ofxOceanodeTimelineController::draw() {
             if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 if(clipInteractionClaimedThisFrame || clipDragMode != ClipDragMode::None) return;
                 // Shift is already the edge-drag modifier for Resize below,
-                // so Shift+click only takes over the *non-edge* case: a
-                // pure multi-selection toggle, not the start of any drag.
+                // so Shift+click only takes over the *non-edge* case: it
+                // selects the range from the anchor to this clip, and starts no drag.
                 // Edge zones shrink on narrow clips so a short clip can still be moved.
                 const float edgeZone = std::min(kEdgePixels, (x2 - x1) * 0.25f);
                 const bool edge = mouse.x >= x2 - edgeZone;
@@ -6873,8 +6951,7 @@ void ofxOceanodeTimelineController::draw() {
                 if(ImGui::GetIO().KeyShift && !edge && !leftEdge) {
                     clipInteractionClaimedThisFrame = true;
                     anyClipInteractionClaimedThisFrame = true;
-                    if(selectedClips.count(memberKey) > 0) selectedClips.erase(memberKey);
-                    else selectedClips.insert(memberKey);
+                    clipRangeSelectTo = memberKey; // (once every row is laid out)
                     return;
                 }
                 clipInteractionClaimedThisFrame = true;
@@ -6941,14 +7018,20 @@ void ofxOceanodeTimelineController::draw() {
                     // selection starts a fresh, single-clip selection;
                     // clicking a clip that's already part of a bigger
                     // selection keeps the whole thing so it can be dragged
-                    // together below instead of collapsing mid-drag.
+                    // together below instead of collapsing mid-drag (released
+                    // without a drag, it is selected alone).
+                    // Cmd/Ctrl on the body leaves the selection as it is: a
+                    // drag copies (the selection, when the clip is in it),
+                    // a click puts the clip in or out of it (on release).
                     const bool pressedSelected = selectedClips.count(memberKey) > 0;
-                    if(!pressedSelected || selectedClips.size() <= 1) {
-                        selectedClips.clear();
-                        selectedClips.insert(memberKey);
-                    }
                     const bool commandDown = ImGui::GetIO().KeyCtrl ||
                         (ImGui::GetIO().KeyMods & ImGuiMod_Ctrl) != 0;
+                    clipPressToggles = commandDown && !edge && !leftEdge;
+                    clipPressKeptSelection = !clipPressToggles && pressedSelected && selectedClips.size() > 1;
+                    if(!clipPressToggles) {
+                        clipSelectAnchor = memberKey;
+                        if(!clipPressKeptSelection) selectedClips = {memberKey};
+                    }
                     if(scopeEditorOnTrack(track.id) && !edge && !leftEdge && !commandDown && selectedClips.size() == 1)
                         editThisClip();
                     // Cmd on the body (not on an edge) drags out a copy instead.
@@ -7563,6 +7646,7 @@ void ofxOceanodeTimelineController::draw() {
                         if(trackMarkerSelTrackId != track.id) {
                             trackMarkerSelection.clear();
                             trackMarkerSelTrackId = track.id;
+                            trackMarkerSelAnchor = -1;
                         }
                         trackMarkerSelectedThisFrame = true;
                     }
@@ -7574,10 +7658,23 @@ void ofxOceanodeTimelineController::draw() {
                         trackMarkerDragUid = -1;
                         openTrackMarkerPopup(track, hoveredUid, ImVec2(mouse.x + 12.0f, mouse.y));
                     } else if(pressed && (io.KeyShift || io.KeyCtrl || io.KeySuper)) {
-                        // Shift or Cmd/Ctrl: in or out of the selection, nothing else.
-                        if(wasSelected) trackMarkerSelection.erase(hoveredUid);
-                        else trackMarkerSelection.insert(hoveredUid);
+                        // Shift: every marker from the last one clicked on
+                        // this track to it; Cmd/Ctrl (or Shift with none):
+                        // in or out of the selection. Nothing else.
+                        const auto* anchor = trackMarkerSelAnchor >= 0
+                            ? ofxOceanodeTimelineManager::findTrackMarker(track, trackMarkerSelAnchor) : nullptr;
+                        const auto* clicked = ofxOceanodeTimelineManager::findTrackMarker(track, hoveredUid);
+                        if(io.KeyShift && anchor != nullptr && clicked != nullptr) {
+                            const double low = std::min(anchor->beat, clicked->beat), high = std::max(anchor->beat, clicked->beat);
+                            for(const auto& marker : track.trackMarkers)
+                                if(marker.beat >= low && marker.beat <= high) trackMarkerSelection.insert(marker.uid);
+                        } else {
+                            if(wasSelected) trackMarkerSelection.erase(hoveredUid);
+                            else trackMarkerSelection.insert(hoveredUid);
+                            trackMarkerSelAnchor = hoveredUid;
+                        }
                     } else if(pressed) {
+                        trackMarkerSelAnchor = hoveredUid;
                         // One of several selected: they stay selected, to be
                         // dragged together (a click without a drag selects
                         // it alone, on release). Another one: it alone, as a
@@ -8762,13 +8859,13 @@ void ofxOceanodeTimelineController::draw() {
 
     // Empty track space: a click moves the playhead (on release), a drag
     // draws a box that selects the clips it touches, and the markers of a
-    // Marker Track (Shift adds to the selection).
+    // Marker Track (Shift or Cmd/Ctrl adds to the selection).
     if(emptyTrackAreaClickedThisFrame) {
         marqueePending = true;
         marqueeActive = false;
         marqueeStartX = ImGui::GetIO().MousePos.x;
         marqueeStartY = ImGui::GetIO().MousePos.y;
-        marqueeAdditive = ImGui::GetIO().KeyShift;
+        marqueeAdditive = ImGui::GetIO().KeyShift || ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeySuper;
     }
     if(marqueePending) {
         const ImVec2 mouseNow = ImGui::GetIO().MousePos;
@@ -8834,6 +8931,47 @@ void ofxOceanodeTimelineController::draw() {
         }
     }
 
+    // A Shift+click on a clip (see handleClip): with every row laid out,
+    // the clips of the rows from the anchor's to the clicked one's that
+    // overlap the beats from the start of the earlier of the two to the end
+    // of the later join the selection (on one row: those between them).
+    // No anchor (or one no longer shown): the clicked clip alone joins it.
+    if(!clipRangeSelectTo.second.empty()) {
+        const auto to = clipRangeSelectTo;
+        clipRangeSelectTo = {};
+        auto rowTop = [&](const std::string& trackId) {
+            float top = std::numeric_limits<float>::max();
+            for(const auto& row : clipDropRows)
+                if(row.trackId == trackId) top = std::min(top, row.top);
+            return top;
+        };
+        const auto* toClip = timeline.getClip(scope(timeline), to.first, to.second);
+        const auto* fromClip = clipSelectAnchor.second.empty() ? nullptr
+            : timeline.getClip(scope(timeline), clipSelectAnchor.first, clipSelectAnchor.second);
+        const float toTop = rowTop(to.first);
+        const float fromTop = fromClip != nullptr ? rowTop(clipSelectAnchor.first) : std::numeric_limits<float>::max();
+        if(toClip != nullptr) {
+            selectedTracks.clear();
+            if(fromClip == nullptr || fromTop == std::numeric_limits<float>::max() || toTop == std::numeric_limits<float>::max()) {
+                selectedClips.insert(to);
+                clipSelectAnchor = to;
+            } else {
+                const double low = std::min(fromClip->startBeat, toClip->startBeat);
+                const double high = std::max(fromClip->startBeat + fromClip->durationBeats, toClip->startBeat + toClip->durationBeats);
+                const float topLow = std::min(fromTop, toTop), topHigh = std::max(fromTop, toTop);
+                constexpr double kTouch = 1e-9; // (a clip that only touches the span stays out)
+                for(const auto& track : scope(timeline).tracks) {
+                    const float top = rowTop(track.id);
+                    if(top < topLow || top > topHigh) continue;
+                    for(const auto& clip : track.clips)
+                        if(clip.startBeat < high - kTouch && clip.startBeat + clip.durationBeats > low + kTouch)
+                            selectedClips.insert({track.id, clip.id});
+                }
+                selectedClips.insert(to);
+            }
+        }
+    }
+
     // A plain click that landed on no clip at all (every clip's handleClip
     // leaves anyClipInteractionClaimedThisFrame false) drops the current
     // multi-selection, the same way clicking empty space deselects in any
@@ -8851,7 +8989,7 @@ void ofxOceanodeTimelineController::draw() {
        ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
         lastClickInEditor = clickInEditor;
     if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !anyClipInteractionClaimedThisFrame && !clickInEditor &&
-       !ImGui::GetIO().KeyShift && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_NoPopupHierarchy)) {
+       !ImGui::GetIO().KeyShift && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeySuper && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_NoPopupHierarchy)) {
         selectedClips.clear();
         if(!trackPadClickedThisFrame) {
             selectedTracks.clear();
@@ -9188,6 +9326,7 @@ void ofxOceanodeTimelineController::draw() {
             // (Either changes the clip's keyframes: the selection's indexes
             // no longer say which.)
             globalKeySelection.clear();
+            globalKeySelAnchor = -1;
             if(globalKeyPaste) {
                 // The pasted ones are selected, ready to be copied on or deleted.
                 const auto pasted = timeline.pasteGlobalKeyframes(scope(timeline), globalKeyTrackId, globalKeyClipId, globalKeyBeat);
@@ -9247,6 +9386,7 @@ void ofxOceanodeTimelineController::draw() {
     if(globalKeySelScope.sequence != nullptr && !timeline.isLiveSequence(*globalKeySelScope.sequence)) {
         globalKeySelScope = {};
         globalKeySelection.clear();
+        globalKeySelAnchor = -1;
     }
     // A click anywhere else on the tracks leaves no keyframe selected. Not a
     // click in a menu: a popup opened from this window counts as hovering
@@ -9256,6 +9396,7 @@ void ofxOceanodeTimelineController::draw() {
        !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
        ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_NoPopupHierarchy))
         globalKeySelection.clear();
+        globalKeySelAnchor = -1;
     globalKeySelectedThisFrame = false;
     {
         const RowScopeGuard editingGlobalKey(*this, globalKeyEditScope.sequence != nullptr ? &globalKeyEditScope : nullptr);
@@ -9263,6 +9404,7 @@ void ofxOceanodeTimelineController::draw() {
             timeline.removeGlobalKeyframes(scope(timeline), globalKeyEditTrackId, globalKeyEditClipId, globalKeyRemoveIndexes);
             globalKeyRemoveIndexes.clear();
             globalKeySelection.clear();
+            globalKeySelAnchor = -1;
         }
         if(globalKeyDragIndex >= 0) {
             // The selection, when the dragged keyframe is one of several selected.
@@ -9538,6 +9680,20 @@ void ofxOceanodeTimelineController::draw() {
                 std::max<size_t>(1, groupDragSnapshot.size()));
         }
     }
+    // A press on a clip released without a drag (see handleClip): Cmd/Ctrl
+    // puts the clip in or out of the selection; a plain click on one of
+    // several selected clips selects it alone.
+    if(clipDragMode != ClipDragMode::None && !clipDragCommitted && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+       !draggingClipId.empty()) {
+        const std::pair<std::string, std::string> pressed(draggingTrackId, draggingClipId);
+        if(clipPressToggles) {
+            if(selectedClips.erase(pressed) == 0) selectedClips.insert(pressed);
+            clipSelectAnchor = pressed;
+        } else if(clipPressKeptSelection) {
+            selectedClips = {pressed};
+        }
+    }
+    if(!ImGui::IsMouseDown(ImGuiMouseButton_Left)) clipPressToggles = clipPressKeptSelection = false;
     if(clipDragMode != ClipDragMode::None) {
         // An edge drag keeps its cursor from the press to the release.
         if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) showEdgeCursor(edgeDragShownFor(clipDragMode, &dragInitialClip));

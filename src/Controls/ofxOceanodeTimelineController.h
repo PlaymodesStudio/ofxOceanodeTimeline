@@ -354,14 +354,30 @@ private:
     float editorScreenTop = 0.0f, editorScreenBottom = 0.0f;
     bool editorScreenValid = false;
     bool lastClickInEditor = false; // Delete then edits the editor's content, not the clip
-    // Ephemeral multi-clip selection built with Shift+click on a clip (see
-    // handleClip in the .cpp). This is the input to the "Group" button/menu
+    // Ephemeral multi-clip selection built with Cmd/Ctrl+click (one clip in
+    // or out) and Shift+click (a range) on a clip (see handleClip in the
+    // .cpp). This is the input to the "Group" button/menu
     // item and to a plain drag that keeps multiple selected clips moving
     // together even before they're formally grouped -- it is not persisted
     // and is a separate concept from a *group* (ofxOceanodeTimelineClipGroup),
     // which persists once created. Keyed by (trackId, clipId).
     std::set<std::pair<std::string, std::string>> selectedClips;
     std::set<std::string> selectedTracks; // editor selection, independent of clip groups
+    // Where a Shift+click range starts: the clip last clicked alone or
+    // Cmd/Ctrl-clicked. A Shift+click on a clip records it in
+    // clipRangeSelectTo, selected once every row is laid out (the rows
+    // below it are not, yet): the clips of the rows from the anchor's to its
+    // that overlap the beats from the start of the earlier to the end of the later.
+    std::pair<std::string, std::string> clipSelectAnchor;
+    std::pair<std::string, std::string> clipRangeSelectTo;
+    // A press on a clip released without a drag: Cmd/Ctrl puts that clip in
+    // or out of the selection (a drag copies it instead); a plain one on
+    // one of several selected clips selects it alone (a drag moves them all).
+    bool clipPressToggles = false;
+    bool clipPressKeptSelection = false;
+    // The same anchor for the track pads: a Shift+click selects the tracks
+    // shown from it to the clicked one (and the folders among them).
+    std::string trackSelectAnchor;
     // Set once per frame (across every track, not just the one currently
     // being drawn) whenever a clip consumes a mouse click -- lets the
     // "clicked empty timeline space" handler know a click already had a
@@ -799,12 +815,14 @@ private:
     float trackMarkerDragGrabX = 0.0f; // the press, right of the marker's line: kept while it is dragged
     double trackMarkerDragStartBeat = 0.0;
     bool trackMarkerDragMoved = false;
-    // The selected markers, by uid: a click selects one, Shift or
-    // Cmd/Ctrl-click toggles more, and a box drawn from empty track space
+    // The selected markers, by uid: a click selects one, Cmd/Ctrl-click
+    // toggles more, Shift-click adds those from the last one clicked
+    // (trackMarkerSelAnchor, on the same track), and a box drawn from empty track space
     // takes those it touches. Dragging one of several moves them together;
     // Delete removes them.
     std::string trackMarkerSelTrackId;
     std::set<int> trackMarkerSelection;
+    int trackMarkerSelAnchor = -1;
     bool trackMarkerSelectedThisFrame = false; // a click chose them: not one on empty space
     // Those to remove, at the deferred edit point.
     std::string trackMarkerRemoveTrackId;
@@ -981,6 +999,7 @@ private:
     std::string globalKeySelTrackId;
     std::string globalKeySelClipId;
     std::set<int> globalKeySelection;
+    int globalKeySelAnchor = -1;      // the last one clicked: where a Shift+click range starts
     bool globalKeySelectedThisFrame = false; // a click chose them: not one on empty space
     int globalKeyDragIndex = -1;
     float globalKeyDragOriginX = 0.0f;
@@ -1133,6 +1152,7 @@ private:
     // start names one; indices change whenever chords are written), on
     // harmonySelectionOf's Harmony track. Selection is not an edit: no undo.
     std::vector<double> harmonySelection;
+    double harmonySelAnchorBeat = -1.0; // the chord last clicked: where a Shift+click range starts
     const void* harmonySelectionOf = nullptr;
     // Keys the arrangement's shortcut block reads (before the Harmony row is
     // drawn) and the row carries out: Cmd+A selects every chord too; Cmd+C

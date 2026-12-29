@@ -458,7 +458,8 @@ the region, its steps above the root in `iv`; saved only when set).
 
 ## Chord selection (2026-12-21)
 
-- Shift/Cmd+click a chord adds it to the selection or takes it out; a drag
+- Cmd+click a chord adds it to the selection or takes it out (a Cmd drag
+  copies); Shift+click adds every chord from the last one clicked; a drag
   over empty chord space selects the chords it spans (Shift/Cmd adds); a
   plain click on empty space, or elsewhere in the timeline, drops it. The
   selection lives in the controller (by start beats), not in the timeline:
