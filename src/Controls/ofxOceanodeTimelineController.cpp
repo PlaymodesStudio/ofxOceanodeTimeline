@@ -969,6 +969,86 @@ void ofxOceanodeTimelineController::queueAudioDrop(const std::vector<std::string
     pendingAudioDrops.push_back(std::move(drop));
 }
 
+// "+ Track > Wave track...": the sample browser provider's panel in a window of this
+// Timeline window's own (each Timeline window opens its own).
+void ofxOceanodeTimelineController::drawSampleBrowserWindow() {
+    auto& provider = ofxOceanodeSampleBrowser::provider();
+    if(!sampleBrowserOpen || !provider.draw) return;
+    const std::string title = "Sample Browser###timelineSampleBrowser" + ofToString(windowId);
+    ImGui::SetNextWindowSize(ImVec2(440, 560), ImGuiCond_FirstUseEver);
+    bool open = true;
+    if(ImGui::Begin(title.c_str(), &open)) {
+        ImGui::TextDisabled("Double-click: a Wave track at the playhead. Or drag onto the tracks.");
+        ofxOceanodeSampleBrowser::Host host;
+        host.choose = [this](const std::string& path) { pendingBrowserSamples.push_back(path); };
+        provider.draw(host);
+    }
+    ImGui::End();
+    if(!open) {
+        sampleBrowserOpen = false;
+        if(provider.hidden) provider.hidden();
+    }
+}
+
+// A sample dragged from the browser (an ImGui drag, not the system's): the
+// outline a file from the Finder gets, and on release over the tracks, the
+// same drop. Called where the Finder's drag preview is updated.
+void ofxOceanodeTimelineController::updateBrowserSampleDrag() {
+    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+    const bool dragging = payload != nullptr && payload->IsDataType(ofxOceanodeSampleBrowser::payloadType()) &&
+                          payload->Data != nullptr && payload->DataSize > 1;
+    if(!dragging) {
+        if(browserSampleDragShown) audioDropPreviewActive = false;
+        browserSampleDragShown = false;
+        return;
+    }
+    const std::string path(static_cast<const char*>(payload->Data), payload->DataSize - 1);
+    const ImVec2 mouse = ImGui::GetMousePos();
+    // Over the tracks themselves, not over a window in front of them (the
+    // browser's own window, most of all).
+    const bool overTimeline = ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows |
+                                                     ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                              fileDropBounds.inside(mouse.x, mouse.y);
+    if(!overTimeline) {
+        if(browserSampleDragShown) audioDropPreviewActive = false;
+        browserSampleDragShown = false;
+        return;
+    }
+    if(ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        queueAudioDrop({path}, mouse.x, mouse.y);
+        browserSampleDragShown = false;
+        return;
+    }
+    updateAudioDropPreview({path}, mouse.x, mouse.y);
+    browserSampleDragShown = true;
+}
+
+// Samples picked in the browser this frame: a Wave track each, at the
+// playhead, made as Wave track... makes one (after the selected track).
+void ofxOceanodeTimelineController::serviceBrowserSamples(ofxOceanodeTimelineManager& timeline, double playheadBeat) {
+    if(pendingBrowserSamples.empty()) return;
+    auto samples = std::move(pendingBrowserSamples);
+    pendingBrowserSamples.clear();
+    if(shownSequence == nullptr || timeline.isEditLocked()) return;
+    for(const auto& path : samples) {
+        const auto trackId = timeline.createWaveTrack(scope(timeline), ofFilePath::getBaseName(path));
+        if(trackId.empty()) continue;
+        if(!createWaveClipFromFile(timeline, trackId, path, std::max(0.0, playheadBeat), timeline.getBeatsPerBar())) {
+            timeline.removeTrack(scope(timeline), trackId);
+            ofLogWarning("ofxOceanodeTimeline") << "Sample browser: could not read " << path;
+            continue;
+        }
+        placeNewTrack(timeline, trackId);
+        timeline.requestWaveChannel(scopeRef(), trackId);   // its own node and mixer strip
+        auto* track = timeline.getTrack(scope(timeline), trackId);
+        const auto& clip = track->clips.back();
+        timeline.renameClip(scope(timeline), trackId, clip.id, ofFilePath::getBaseName(path));
+        selectedClips.clear();
+        selectedClips.insert({trackId, clip.id});
+        selectedTracks = {trackId};
+    }
+}
+
 void ofxOceanodeTimelineController::importDroppedAudio(ofxOceanodeTimelineManager& timeline) {
     if(pendingAudioDrops.empty()) return;
     auto drops = std::move(pendingAudioDrops);
@@ -9287,6 +9367,7 @@ void ofxOceanodeTimelineController::draw() {
 
     serviceMorphRequests(timeline);
     serviceMidiFileRequest(timeline);
+    serviceBrowserSamples(timeline, transportState.beatPosition);
 
     if(waveFileRequest != WaveFileRequest::None) {
         const auto request = waveFileRequest;
@@ -10075,6 +10156,7 @@ void ofxOceanodeTimelineController::draw() {
     // state change on this frame (collapse/close/delete) cannot leave ImGui's
     // final cursor position uncommitted.
     updateNativeAudioDropPreview();
+    if(!editLocked) updateBrowserSampleDrag();
     if(!editLocked) drawAudioDropPreview(timeline);
     drawZoomAnchor();
     viewportLock.reset();
@@ -10219,6 +10301,7 @@ void ofxOceanodeTimelineController::draw() {
                 ofxOceanodeTimelineFxTrackUi::drawWindow(timeline, scope(timeline), fxId, container.get(), fxClip);
             }
         }
+        drawSampleBrowserWindow();
         // The track graph, in the strip reserved under the scrollbar.
         if(channelPanelReserve > 0.0f) {
             ImGui::SetCursorScreenPos(ImVec2(viewportMin.x, trackMax.y));

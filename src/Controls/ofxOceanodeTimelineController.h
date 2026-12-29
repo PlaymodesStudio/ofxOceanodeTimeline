@@ -7,6 +7,7 @@
 #include "Editors/ofxOceanodeTimelineWaveVolumeEditor.h"
 #include "Editors/ofxOceanodeTimelineLaneEditors.h"
 #include "Timeline/ofxOceanodeTimeline.h"
+#include "ofxOceanodeSampleBrowser.h"
 #include "imgui.h"
 #include <cstdint>
 #include <deque>
@@ -1038,6 +1039,17 @@ private:
     std::string waveFileRequestTrackId;
     std::string waveFileRequestClipId;
     double waveFileRequestBeat = 0.0;
+    // "+ Track > Wave track..." with an audio engine's browser
+    // (ofxOceanodeSampleBrowser.h) in a window of its own. A sample picked
+    // there (double-click, Enter) becomes a Wave track at the playhead after
+    // the track loop, like a file from Wave track...; one dragged from it
+    // onto the tracks is placed as a file dropped from the Finder.
+    bool sampleBrowserOpen = false;
+    std::vector<std::string> pendingBrowserSamples;
+    bool browserSampleDragShown = false;   // the drop outline is the browser drag's
+    void drawSampleBrowserWindow();
+    void updateBrowserSampleDrag();
+    void serviceBrowserSamples(ofxOceanodeTimelineManager& timeline, double playheadBeat);
     // A piano roll's Import MIDI... / Export MIDI... (its Lane tab), served
     // after the frame's editors like the wave file requests: the lane, in
     // the timeline it was asked in.

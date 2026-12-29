@@ -840,12 +840,22 @@ void ofxOceanodeTimelineController::drawAddTrackMenu(ofxOceanodeTimelineManager&
     }
     // A Wave Track is made together with its first audio clip: the file is
     // chosen first (after the track loop), so cancelling leaves no empty track.
-    if(ImGui::MenuItem("Wave track...")) {
-        waveFileRequest = WaveFileRequest::NewTrack;
-        waveFileRequestBeat = std::max(0.0, playheadBeat);
+    // With an audio engine's browser (ofxOceanodeSampleBrowser.h) the file is
+    // chosen there; without one, from the system's file dialog.
+    if(ofxOceanodeSampleBrowser::available()) {
+        if(ImGui::MenuItem("Wave track...", nullptr, sampleBrowserOpen)) sampleBrowserOpen = true;
+        tip("A track of audio clips. Opens the sample browser: files on disk, Freesound and your\n"
+            "Splice library, auditioned on click. Double-click a sample for a Wave track with it at\n"
+            "the playhead, or drag it onto the tracks (onto a Wave track: a clip there).\n"
+            "Nothing is made until a sample is chosen.");
+    } else {
+        if(ImGui::MenuItem("Wave track...")) {
+            waveFileRequest = WaveFileRequest::NewTrack;
+            waveFileRequestBeat = std::max(0.0, playheadBeat);
+        }
+        tip("A track of audio clips, made with a first audio file at the playhead.\n"
+            "Wave tracks play on the timeline's own transport (a relative timeline's only while it previews).");
     }
-    tip("A track of audio clips, made with a first audio file at the playhead.\n"
-        "Wave tracks play on the timeline's own transport (a relative timeline's only while it previews).");
     // A track whose clips play another timeline: one of this canvas or of a
     // canvas inside it, never one that plays this one.
     if(ImGui::BeginMenu("Timeline track")) {
