@@ -314,8 +314,25 @@ inline void describePianoLane(std::ostringstream& out, const Clip& clip, const L
     if(lane.pianoMonophonic) out << ", mono";
     if(slides) out << ", " << slides << " slide notes";
     if(chancey) out << ", " << chancey << " with probability < 1";
-    if(mutating) out << ", " << mutating << " notes may mutate";
+    if(mutating) {
+        out << ", " << mutating << " notes may mutate";
+        // How their pitch moves (group A's rules; the lane's own).
+        const auto& rules = lane.mutation;
+        if(rules.pitchStrength > 0.0f && rules.pitchRange > 0) {
+            out << " (pitch up to " << rules.pitchRange;
+            const bool one = rules.pitchRange == 1;
+            if(rules.pitchUnit == 1) out << (one ? " step" : " steps") << " of the harmony's scale";
+            else if(rules.pitchUnit == 2) out << (one ? " chord tone" : " chord tones");
+            else out << (one ? " semitone" : " semitones");
+            if(rules.pitchDirection == 1) out << ", up only";
+            else if(rules.pitchDirection == 2) out << ", down only";
+            out << ")";
+        }
+        if(lane.mutationDrift > 0.0f) out << ", drift " << shortNum(lane.mutationDrift, 2);
+    }
+    if(lane.mutationAvoidRepeats) out << ", avoid repeats";
     if(lane.randomDeviates()) out << ", random deviation on";
+    if(lane.randomInRange) out << ", kept in range " << noteName(lane.rangeLow()) << "-" << noteName(lane.rangeHigh());
     out << "\n";
     const auto events = onsets(notes);
     if(events.empty()) { out << indent << "  (nothing plays in this range)\n"; return; }
@@ -497,12 +514,18 @@ inline void describeDrumLane(std::ostringstream& out, const Clip& clip, const La
         const auto plays = drumPlays(clip, row, from, to);
         out << drumBars(plays, step, info, from, to);
         // What the steps cannot show.
-        std::set<int> pitches;
+        std::set<int> pitches, groups;
         std::set<std::string> durations;
         for(const auto& hit : row.steps) {
             if(ofxOceanodeTimelineDrumGrid::stepHidden(row, hit)) continue;
             if(hit.pitch != 0) pitches.insert(hit.pitch);
             if(std::abs(hit.duration - 1.0f) > 0.01f) durations.insert("x" + num(hit.duration, 2));
+            if(hit.chanceGroup > 0) groups.insert(hit.chanceGroup);
+        }
+        if(!groups.empty()) {
+            out << "  chance group";
+            for(int g : groups) out << " " << g;
+            out << " (a group's hits play together or not at all)";
         }
         if(!pitches.empty()) {
             out << "  pitch";
@@ -522,6 +545,7 @@ inline void describeDrumLane(std::ostringstream& out, const Clip& clip, const La
                 if(hit.pitch) out << " " << (hit.pitch > 0 ? "+" : "") << hit.pitch << "st";
                 if(std::abs(hit.duration - 1.0f) > 0.01f) out << " d" << num(hit.duration, 2);
                 if(std::abs(hit.filter) > 0.01f) out << " f" << num(hit.filter, 2);
+                if(hit.chanceGroup > 0) out << " g" << hit.chanceGroup;
                 out << ";";
             }
         }
@@ -681,6 +705,38 @@ inline void describeTrack(std::ostringstream& out, const Sequence& sequence, con
     }
 }
 
+// A Markov region's steps, one line each: "1 CmMaj9 -> 2 .75, 9 .25" (the
+// steps it may jump to and their weights; "-> next" when all are 0), with the
+// chords a step may play instead in brackets.
+inline std::string markovStepsText(const ofxOceanodeTimelineHarmonyMarkov& m, const std::string& indent) {
+    std::ostringstream out;
+    for(size_t i = 0; i < m.states.size(); ++i) {
+        const auto& state = m.states[i];
+        out << indent << i + 1 << " " << state.text;
+        if(!state.alternatives.empty()) {
+            out << " [or";
+            for(const auto& choice : state.alternatives) out << " " << choice.text << " " << shortNum(choice.weight, 2);
+            out << "; itself " << shortNum(state.weight, 2) << "]";
+        }
+        std::string jumps;
+        for(size_t j = 0; j < state.weights.size() && j < m.states.size(); ++j)
+            if(state.weights[j] > 0.0f) jumps += (jumps.empty() ? "" : ", ") + std::to_string(j + 1) + " " + shortNum(state.weights[j], 3);
+        out << " -> " << (jumps.empty() ? "next" : jumps) << "\n";
+    }
+    return out.str();
+}
+
+// What a Markov region is, in one line (without its steps).
+inline std::string markovHeader(const ofxOceanodeTimelineHarmonyMarkov& m) {
+    std::ostringstream out;
+    out << "MARKOV region, " << m.states.size() << " steps, a chord every " << shortNum(m.step) << " beats, drawn as it plays";
+    if(m.drift < 0.999f) out << " (drift " << shortNum(m.drift, 2) << ": the chance a chord is drawn again each pass)";
+    if(m.landing >= 0 && m.landing < static_cast<int>(m.states.size())) out << ", always ends on step " << m.landing + 1;
+    if(m.boldness < -0.01f) out << ", leans smooth " << shortNum(-m.boldness, 2);
+    else if(m.boldness > 0.01f) out << ", leans bold " << shortNum(m.boldness, 2);
+    return out.str();
+}
+
 inline std::string harmonyText(const Sequence& sequence, const SongInfo& info) {
     namespace theory = ofxOceanodeTimelineHarmonyTheory;
     const auto& h = sequence.harmony;
@@ -690,14 +746,45 @@ inline std::string harmonyText(const Sequence& sequence, const SongInfo& info) {
     for(const auto& key : h.keys) out << " key " << theory::keyName(theory::keyAt(h, key.beat)) << " from beat " << num(key.beat) << ";";
     out << "\n";
     const double bpb = info.beatsPerBar();
+    // Regions with the same steps print them once.
+    std::vector<std::pair<std::string, double>> printedSteps;
     for(const auto& chord : h.chords) {
         const auto key = theory::keyAt(h, chord.beat);
         out << "  beats " << num(chord.beat) << "-" << num(chord.beat + chord.length)
-            << " (bars " << barOf(chord.beat, bpb) << "-" << barOf(chord.beat + chord.length - 1e-6, bpb) << "): "
-            << theory::symbol(chord, key);
+            << " (bars " << barOf(chord.beat, bpb) << "-" << barOf(chord.beat + chord.length - 1e-6, bpb) << "): ";
+        if(chord.isMarkov()) {
+            const auto& m = chord.markov.front();
+            const std::string steps = markovStepsText(m, "      ");
+            out << markovHeader(m);
+            const auto same = std::find_if(printedSteps.begin(), printedSteps.end(), [&](const auto& p) { return p.first == steps; });
+            if(same != printedSteps.end()) out << "; same steps as the region at beat " << num(same->second) << "\n";
+            else {
+                out << "; steps (jumps to step: weight):\n" << steps;
+                printedSteps.emplace_back(steps, chord.beat);
+            }
+            continue;
+        }
+        out << theory::symbol(chord, key);
         if(!chord.scale) out << " (" << theory::roman(chord, key) << ")";
         out << "\n";
     }
+    if(h.hasMarkov())
+        out << "  (a Markov region's chords change from pass to pass: followers re-voice to what is drawn, so their pitches change too; "
+               "set_harmony writes over a region only after removing it whole)\n";
+    if(h.variation.on()) {
+        const auto& v = h.variation;
+        out << "  variation:";
+        if(v.transposes()) out << " transpose chance " << shortNum(v.transposeChance, 2) << " up to " << v.transposeRange
+                               << (v.transposeDiatonic ? " scale steps" : " semitones") << ";";
+        if(v.inverts()) out << " inversion chance " << shortNum(v.inversionChance, 2) << " up to " << v.inversionRange << ";";
+        if(v.sequences()) {
+            out << " transposition sequence";
+            for(int s : v.sequence) out << " " << s;
+            out << ";";
+        }
+        out << "\n";
+    }
+    if(h.live()) out << "  seed " << h.seed << (h.seed == 0 ? " (draws anew each pass)" : " (same draws every pass)") << "\n";
     if(!h.followers.empty()) out << "  followed by " << h.followers.size() << " node(s)\n";
     // (The chords above are as written; these knobs change how they sound.)
     if(h.transformed())
@@ -736,7 +823,8 @@ inline std::string barsDetail(const Sequence& sequence, const SongInfo& info, do
         if(chord.beat + chord.length <= from + 1e-9 || chord.beat >= to - 1e-9) continue;
         const auto key = ofxOceanodeTimelineHarmonyTheory::keyAt(h, chord.beat);
         out << "  chord beats " << num(chord.beat) << "-" << num(chord.beat + chord.length) << ": "
-            << ofxOceanodeTimelineHarmonyTheory::symbol(chord, key) << "\n";
+            << (chord.isMarkov() ? markovHeader(chord.markov.front()) + " (steps in get_state(\"song\"))"
+                                 : ofxOceanodeTimelineHarmonyTheory::symbol(chord, key)) << "\n";
     }
     for(const auto& track : sequence.tracks) describeTrack(out, sequence, track, info, hooks, from, to, true);
     return out.str();

@@ -84,6 +84,10 @@ provider interface, which `scTimelineAssistant::install()` registers.
   period, the Mute and FX tracks, then the mixer. The first request of a
   conversation carries it, so most questions need no tool call.
   `get_state("bars 5-8")`, `get_track` and `get_node` drill down.
+  A Markov region prints as MARKOV with its steps and their jumps (regions
+  with the same steps print them once); piano lanes show Avoid repeats, Keep
+  in range and how mutation moves pitch; Drum Grid hits show their chance
+  group (`g1`, which `set_drum_row` also writes).
 
 ## Edit tools (phase 2)
 
@@ -96,6 +100,9 @@ notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
   a refusal says why and changes nothing. Writes address a clip's content, so
   stretched, reversed or offset clips are refused; in a clip whose content
   repeats, the first pass is written and every repeat plays it.
+- **Markov regions are kept.** `set_harmony` refuses to write over a Markov
+  region, or part of one, unless an earlier entry of the same call removes it
+  whole (`"0 - 32; 0 Cm9 16; ..."`); the refusal says so.
 - **Echo.** Each result shows what now plays there, as `get_track` prints it.
 - **One undo step per request.** The editor closes any open history edit on
   every idle frame, so an edit cannot stay open across tool rounds. Instead
@@ -306,12 +313,18 @@ the project as a new preset first), a flash on changed tracks, A/B.
 - `assistant/prompt.md`: the instructions (phase-1 scope; the model's own
   musical knowledge leads, recipes and notes are defaults).
 - `assistant/timeline/`: how the timeline works (tracks, clips, lanes, Drum
-  Grid, harmony following, Mute and FX tracks).
-- `assistant/recipes/`: style recipes, written as tendencies.
+  Grid, harmony following, Mute and FX tracks, Markov regions, lane
+  options and chance groups, Follow pitfalls).
+- `assistant/recipes/`: style recipes, written as tendencies: future garage
+  (with what the "futgar" song settled on), jazz noir (the "bohren" songs),
+  ambient glitch ("sandglassdust"), abstract drum'n'bass (the Echo Map
+  passes). Learned from the user's songs and their reactions (2026-12-29).
 - `ofxOceanodeSuperCollider/assistant/nodes/`: node notes (SampleBox,
   AnalogBox with its matrix layout and the filter-made pitch glide,
   SuperSaw, TB303, PolyComb with Follow input, Filter4Pole, WaspBox, Mixer
-  Pro with Adapt Wrap); `assistant/library/`: where sounds are.
+  Pro with Adapt Wrap; SoundPalette: the instruments and library macros the
+  user's recent songs use, and the ones they rejected); `assistant/library/`:
+  where sounds are.
 
 ## Tests
 
@@ -335,6 +348,10 @@ the project as a new preset first), a flash on changed tracks, A/B.
 - `tests/assistant_state_regression.py`: preset 68's timeline through the real
   model: the song state's size and content, bars 5-8, one track, lookups.
   Skipped when the preset is not in the app's data folder.
+- `tests/assistant_markov_state_regression.py`: GENERATIVE_MUSIC
+  207--BOHREN_MARKOV: its Markov regions and lane options in the state, the
+  set_harmony guard, a chance group written and shown, one undo. Skipped
+  when the preset is not there.
 - `ofxOceanodeSuperCollider/tools/assistant/mixer_state_test.py`: preset 68's
   Mixer Pro as text.
 - `ofxOceanodeSuperCollider/tools/assistant/live_run.py`: a manual run of one

@@ -111,6 +111,7 @@ public:
         for(const auto& chord : sequence.harmony.chords) {
             harmony += "c" + num(chord.beat, 4) + "," + num(chord.length, 4) + "," + std::to_string(chord.root) + "," + std::to_string(chord.bass) + chord.quality;
             for(int v : chord.intervals) harmony += "." + std::to_string(v);
+            if(chord.isMarkov()) harmony += "m" + markovHeader(chord.markov.front()) + markovStepsText(chord.markov.front(), "");
         }
         parts["harmony"] = hash(harmony);
         parts["play"] = hash(json.contains("play") ? json["play"].dump() : std::string());
@@ -185,7 +186,8 @@ inline bool parseNotes(const std::string& text, std::vector<ParsedNote>& out, st
 }
 
 // "31 v1; 26.6 v.6 p.5 r2 +2st d2 f-.3": beat, then optional velocity,
-// probability, ratchet, pitch in semitones, decay multiplier, filter.
+// probability, ratchet, pitch in semitones, decay multiplier, filter, chance
+// group (hits of one group roll together).
 inline bool parseHits(const std::string& text, std::vector<std::pair<double, ofxOceanodeTimelineDrumStep>>& out, std::string& error) {
     for(const auto& entry : splitTrimmed(text, ';')) {
         const auto tokens = splitTrimmed(entry, ' ');
@@ -202,7 +204,8 @@ inline bool parseHits(const std::string& text, std::vector<std::pair<double, ofx
             else if(token.size() > 1 && token[0] == 'r' && parseNumber(token.substr(1), value) && value >= 1.0 && value <= 8.0) hit.ratchet = static_cast<int>(std::lround(value));
             else if(token.size() > 1 && token[0] == 'd' && parseNumber(token.substr(1), value) && value >= 0.1 && value <= 24.0) hit.duration = static_cast<float>(value);
             else if(token.size() > 1 && token[0] == 'f' && parseNumber(token.substr(1), value) && value >= -1.0 && value <= 1.0) hit.filter = static_cast<float>(value);
-            else { error = "Unreadable \"" + token + "\" in hit \"" + entry + "\" (v velocity 0..1, p probability 0..1, r ratchet 1..8, +Nst pitch, d decay x0.1..24, f filter -1..1)."; return false; }
+            else if(token.size() > 1 && token[0] == 'g' && parseNumber(token.substr(1), value) && value >= 1.0 && value <= 16.0) hit.chanceGroup = static_cast<int>(std::lround(value));
+            else { error = "Unreadable \"" + token + "\" in hit \"" + entry + "\" (v velocity 0..1, p probability 0..1, r ratchet 1..8, +Nst pitch, d decay x0.1..24, f filter -1..1, g chance group 1..16)."; return false; }
         }
         out.push_back({beat, hit});
     }
@@ -252,14 +255,14 @@ inline nlohmann::json editToolDefinitions() {
          {"row", described(text, "Row name (\"Snare\") or \"pad 3\"")},
          {"from_bar", integer}, {"to_bar", described(integer, "Last bar written, inclusive")},
          {"steps", described(text, "e.g. \".... X... .... X...\" or \"X... .... ..x. ....|X... ...x ..x. ....\"; \"\" for none")},
-         {"hits", described(text, "Extra hits separated by ';', each \"beat\" (timeline beat) then optional v<0..1> p<0..1> r<1..8> +Nst d<decay x> f<-1..1>; \"\" for none")},
+         {"hits", described(text, "Extra hits separated by ';', each \"beat\" (timeline beat) then optional v<0..1> p<0..1> r<1..8> +Nst d<decay x> f<-1..1> g<chance group 1..16: hits of a group play together or not at all>; \"\" for none")},
          {"new_pad", described(integer, "0 to edit an existing row; a pad number (1..) to create the row on that pad")}}));
     tools.push_back(tool("set_swing",
         "Swing of a Drum Grid clip: every other step of the swing grid is delayed by amount x grid. 0 is straight; about 0.28 on 0.25 is a garage shuffle.",
         {{"track", track}, {"clip", clip}, {"amount", described(number, "0 .. 0.75")}, {"grid_beats", described(number, "The swing grid in beats, usually 0.25 (16ths) or 0.5")}}));
     tools.push_back(tool("set_harmony",
         "Write chords on the Harmony track: each chord replaces what it covers. Followers (lanes that follow the harmony) "
-        "re-voice by themselves a moment later.",
+        "re-voice by themselves a moment later. A Markov region (MARKOV in the state) is refused unless the same call first removes it whole.",
         {{"chords", described(text, "Chords separated by ';', each \"beat symbol length\" in beats: \"0 F#m7 8; 8 F#m 8; 16 Em7 8; 24 Gmaj7 8\". "
                                     "Symbols as written in the state (F#m7, Gmaj7, Em7/B) or Roman numerals in the key (i7, bVII); \"-\" as the symbol removes the chords there.")}}));
     tools.push_back(tool("set_key", "Set the key from a beat on (0 for the whole song).",
@@ -631,7 +634,7 @@ inline std::string runEditTool(const std::string& name, const nlohmann::json& in
             return std::abs(a.beat + shift - b.beat) < 1e-4 && std::abs(a.velocity - b.velocity) < 1e-4 && a.pitch == b.pitch &&
                    std::abs(a.probability - b.probability) < 1e-4 && a.ratchet == b.ratchet && std::abs(a.duration - b.duration) < 1e-4 &&
                    std::abs(a.filter - b.filter) < 1e-4 && std::abs(a.stutter - b.stutter) < 1e-4 && std::abs(a.gate - b.gate) < 1e-4 &&
-                   std::abs(a.length - b.length) < 1e-4;
+                   std::abs(a.length - b.length) < 1e-4 && a.chanceGroup == b.chanceGroup;
         };
         auto periodic = [&](double period) {
             if(std::abs(std::round(content / period) * period - content) > 1e-6) return false;
@@ -712,6 +715,22 @@ inline std::string runEditTool(const std::string& name, const nlohmann::json& in
             entries.push_back(entry);
         }
         if(entries.empty()) return fail("No chords given.");
+        // A Markov region is the user's generator of chords: written over only
+        // once an earlier "-" of this call removes it whole (beat and length).
+        {
+            std::vector<const ofxOceanodeTimelineHarmonyChord*> removed;
+            for(const auto& entry : entries) {
+                for(const auto& c : sequence.harmony.chords) {
+                    if(!c.isMarkov() || c.beat + c.length <= entry.beat + 1e-6 || c.beat >= entry.beat + entry.length - 1e-6) continue;
+                    const bool whole = std::abs(c.beat - entry.beat) < 1e-6 && std::abs(c.length - entry.length) < 1e-6;
+                    if(entry.remove && whole) { removed.push_back(&c); continue; }
+                    if(std::find(removed.begin(), removed.end(), &c) != removed.end()) continue;
+                    return fail("Beats " + num(c.beat) + "-" + num(c.beat + c.length) + " are a Markov region (chords drawn as it plays): "
+                                "writing there would replace it. Only if the user asked to replace it, remove it whole first in the same call: \"" +
+                                num(c.beat) + " - " + num(c.length) + "; ...\". Nothing was changed.");
+                }
+            }
+        }
         run.apply([&]() {
             auto& h = sequence.harmony;
             h.shown = true;
