@@ -462,9 +462,60 @@ int main(int, char**) {
               "No key set: moved from C major");
     }
 
+    // ---- The chord map.
+    {
+        harmonybox::Key cMajor;   // C major
+        harmonybox::Key aMinor; aMinor.tonic = 9; aMinor.mode = harmonybox::MODE_MINOR;
+        auto chord = [](const char* text) { harmonybox::Chord c; harmonybox::parseChord(text, c); return c; };
+        auto find = [](const std::vector<theory::MapChord>& map, const char* name) -> const theory::MapChord* {
+            for(const auto& m : map) if(m.chord.name(true) == name || m.chord.name(false) == name) return &m;
+            return nullptr;
+        };
+        auto noRepeats = [](const std::vector<theory::MapChord>& map, const harmonybox::Chord& centre) {
+            for(size_t a = 0; a < map.size(); ++a) {
+                if(map[a].chord.same(centre)) return false;
+                for(size_t b = a + 1; b < map.size(); ++b) if(map[a].chord.same(map[b].chord)) return false;
+            }
+            return true;
+        };
+        // C in C major: the key's other six, the colours, and L and R (Em, Am) only once, in the key's ring.
+        const auto c = chord("C");
+        const auto map = theory::chordMap(c, cMajor, false);
+        int keyRing = 0;
+        for(const auto& m : map) if(m.ring == 1) ++keyRing;
+        check(keyRing == 6, "Chord map: the key's six other chords around C");
+        check(noRepeats(map, c), "Chord map: no chord twice, never the centre");
+        const auto* em = find(map, "Em"); const auto* am = find(map, "Am");
+        check(em && em->ring == 1 && am && am->ring == 1, "Chord map: L and R of C (Em, Am) stay in the key's ring");
+        const auto* cm = find(map, "Cm"); const auto* ab = find(map, "Ab"); const auto* bb = find(map, "Bb");
+        check(cm && ab && ab->ring == 2 && bb && bb->ring == 2, "Chord map: C's parallel minor, and bVI, bVII borrowed");
+        check(find(map, "D7") && find(map, "E7") && find(map, "Db"), "Chord map: secondary dominants, the Neapolitan");
+        const auto* e = find(map, "E");
+        check(e && e->ring == 3, "Chord map: C's chromatic mediant E");
+        // G7: its resolution C is the likeliest next; its tritone substitute is there.
+        const auto g7 = chord("G7");
+        const auto fromG7 = theory::chordMap(g7, cMajor, true);
+        const auto* cmaj7 = find(fromG7, "Cmaj7");
+        float best = 0.0f;
+        for(const auto& m : fromG7) best = std::max(best, m.likely);
+        check(cmaj7 && cmaj7->likely >= best - 1e-6f, "Chord map: after G7, Cmaj7 is the likeliest");
+        check(find(fromG7, "Db7") != nullptr, "Chord map: G7's tritone substitute");
+        check(noRepeats(fromG7, g7), "Chord map (sevenths): no chord twice");
+        // Am in A minor: the parallel major's chords are the borrowed ones (D, E, F#m).
+        const auto fromAm = theory::chordMap(chord("Am"), aMinor, false);
+        const auto* d = find(fromAm, "D");
+        check(d && d->ring == 2 && d->relation.find("major") != std::string::npos, "Chord map: A minor borrows D from A major");
+        check(noRepeats(fromAm, chord("Am")), "Chord map (minor): no chord twice");
+        // A scale region's chord, and a chord with no triad (sus4): rings 1 and 2 only.
+        theory::ChordData dorian = theory::fromScale(2, {0, 2, 3, 5, 7, 9, 10}, 0.0, 4.0);
+        check(!theory::chordMap(theory::toChord(dorian), cMajor, false).empty(), "Chord map: a scale region's chord is a centre");
+        const auto sus = theory::chordMap(chord("Csus4"), cMajor, false);
+        check(std::none_of(sus.begin(), sus.end(), [](const auto& m) { return m.ring == 3; }), "Chord map: no P, L, R around a sus4");
+    }
+
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Harmony passed: a key moved with its chords, chord groups (moved, stretched, placed), piano tools follow with no roll open (one step), scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
-                 "save/load, undo, Global Pitch following.\n";
+                 "save/load, undo, Global Pitch following, the chord map.\n";
     return 0;
 }
 '''

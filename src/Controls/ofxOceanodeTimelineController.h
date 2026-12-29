@@ -1202,6 +1202,20 @@ private:
     int harmonyWheelFrame = -10;   // the last frame the mouse was over a Harmony region: the wheel is its own then
     ofxOceanodeTimelineHarmonyChord harmonyPick;   // the type popup's picked chord or scale (Insert writes it)
     bool harmonySevenths = false, openHarmonyType = false;
+    // The chord map (Harmony > Map): a window of the chords near a centre
+    // one, by ring (the key's, its colours, moves from the centre). Click to
+    // hear, double-click to write at its cursor, right-click to centre there.
+    // The centre follows a chord selected on the track; the cursor is where
+    // the next written chord goes (-1: the playhead's bar).
+    void drawChordMap(ofxOceanodeTimelineManager& timeline, double writeBeat, double bar);
+    bool chordMapOpen = false;
+    bool chordMapHasCentre = false;
+    ofxOceanodeTimelineHarmonyChord chordMapCentre;
+    double chordMapCursor = -1.0;
+    int chordMapStep = 2;              // index of its step lengths (1 beat, 1/2 bar, 1 bar, 2 bars)
+    int chordMapBass = -1;             // the last heard chord's bass: the next is heard around it
+    std::vector<double> chordMapSeenSelection;   // the track's selection it last centred on
+    const void* chordMapOf = nullptr;            // the Harmony track it shows (another timeline: start over)
     // The track a clicked chord plays on: the Hear choice, else the instrument
     // track selected when the click began (harmonyPressTrack), else the
     // selected one, else the first whose rolls show the harmony, else the

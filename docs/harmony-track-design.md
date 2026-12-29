@@ -625,3 +625,41 @@ frame, the scheduler's look ahead and an engine all get the same chords.
   stored notes show the reference draw. Tests:
   `tests/harmony_markov_regression.py`, `tests/harmony_markov_engine_regression.py`
   (on an engine, across a loop wrap).
+
+## The chord map (2026-12-30)
+
+A window for finding a progression by ear: **Map**, under the palette on the
+Harmony row, opens it (one per Timeline window).
+
+- **The centre** is the chord you are at: a chord selected on the track (the
+  last of a selection), else the chord before the cursor (it follows the
+  playhead until you pick one), else the key's I.
+- **Three rings around it**, each chord placed by its root round the circle
+  of fifths (the key's tonic at the top, the dominant side to the right; a
+  ring's chords that would touch are pushed apart along it):
+  1. *The key:* its seven chords (triads or sevenths, the palette's 3/7).
+  2. *Colours:* secondary dominants (V7 of ii, iii, IV, V, vi), the parallel
+     mode's chords the key lacks (borrowed), the Neapolitan, and the
+     centre's tritone substitute when it is a dominant.
+  3. *Moves from the centre:* the Neo-Riemannian P, L and R (one note moves)
+     and its four chromatic mediants. Only around a major or minor triad
+     (a seventh's 1-3-5); none around a sus or a diminished chord.
+  No chord shows twice: L and R of C (Em, Am) stay in the key's ring.
+- **Glow:** how well a chord follows the centre: half the functional pull
+  (tonic → subdominant → dominant → tonic, the Markov editor's table), half
+  how often the common progressions (`progressions()`) take that step; a
+  dominant's resolution down a fifth is the strongest, its tritone
+  resolution next.
+- **Trail:** the last four chords before the cursor, as arrows between their
+  places (those on the map).
+- **Click** hears it (on the Hear target, as it sounds), with its bass kept
+  near the last heard chord's (register kept, not voice-led).
+  **Double-click** writes it at the cursor for the step (1 beat, 1/2 bar, 1 bar,
+  2 bars), selects it, moves the cursor after it and makes it the centre: a
+  progression is a walk across the map, each step one undo.
+  **Right-click** goes there without writing. **Playhead** returns the cursor
+  to the playhead's bar.
+- Theory: `chordMap()` in `ofxOceanodeTimelineHarmony.h`, tested in
+  `tests/harmony_regression.py`.
+- Not done: a Tonnetz layout; voice-led audition; likely-next from the
+  project's own songs or `chord_progressions.json`; reading ChordBox presets.

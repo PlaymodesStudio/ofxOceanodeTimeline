@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <sstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -569,6 +570,112 @@ inline std::vector<ChordData> chordsFromNotes(const std::vector<HeldNote>& notes
         else kept.push_back(c);
     }
     return kept;
+}
+
+// ---- The chord map: the chords near one, to find a progression by ear ----
+// Around a centre chord, in a key, three rings:
+//  1. the key's own chords (its function: tonic, subdominant, dominant);
+//  2. its colours: secondary dominants, chords borrowed from the parallel
+//     mode, the Neapolitan, and the centre's substitutes;
+//  3. moves from the centre: the Neo-Riemannian P, L, R (one note moves)
+//     and its chromatic mediants (a third away, common-tone or none).
+// No chord twice, and never the centre itself. `likely`: 0..1, how well it
+// follows the centre (a dominant's resolution, the common progressions'
+// steps, the functional pull tonic → subdominant → dominant → tonic).
+struct MapChord {
+    harmonybox::Chord chord;
+    int ring = 1;
+    std::string relation;
+    float likely = 0.0f;
+};
+// A chord's function in a key: 0 tonic, 1 subdominant, 2 dominant; -1 a
+// root outside the key's scale.
+inline int functionIn(const harmonybox::Chord& c, const harmonybox::Key& key) {
+    const auto& steps = harmonybox::modeScale(key.mode);
+    for(int d = 0; d < 7; ++d)
+        if(harmonybox::pc(key.tonic + steps[d]) == harmonybox::pc(c.root)) return (d == 0 || d == 2 || d == 5) ? 0 : (d == 1 || d == 3) ? 1 : 2;
+    return -1;
+}
+inline std::vector<MapChord> chordMap(const harmonybox::Chord& centre, const harmonybox::Key& key, bool sevenths) {
+    using harmonybox::pc;
+    std::vector<MapChord> out;
+    auto add = [&](const harmonybox::Chord& c, int ring, const std::string& relation) {
+        if(c.same(centre)) return;
+        for(const auto& m : out) if(m.chord.same(c)) return;
+        out.push_back({c, ring, relation, 0.0f});
+    };
+    auto make = [](int root, const std::string& quality) { return harmonybox::makeChord(pc(root), quality); };
+    // 1. The key's chords.
+    static const char* const functionNames[3] = {"Tonic function", "Subdominant function", "Dominant function"};
+    const auto diatonic = diatonicChords(key, sevenths);
+    for(const auto& c : diatonic) add(c, 1, functionNames[std::max(0, functionIn(c, key))]);
+    // 2. Colours. A secondary dominant (V7) of each of the key's chords but
+    // the tonic (whose dominant is the key's own) and a diminished one.
+    for(size_t d = 1; d < diatonic.size(); ++d) {
+        if(diatonic[d].isDiminished()) continue;
+        add(make(diatonic[d].root + 7, "7"), 2, "Secondary dominant: V7 of " + harmonybox::roman(diatonic[d], key));
+    }
+    // Borrowed: the parallel mode's chords (major ↔ natural minor) the key has not.
+    harmonybox::Key parallel = key;
+    parallel.mode = harmonybox::minorMode(key.mode) ? harmonybox::MODE_MAJOR : harmonybox::MODE_MINOR;
+    for(const auto& c : diatonicChords(parallel, sevenths))
+        if(std::none_of(diatonic.begin(), diatonic.end(), [&](const auto& k) { return k.same(c); }))
+            add(c, 2, std::string("Borrowed from ") + (parallel.mode == harmonybox::MODE_MAJOR ? "major" : "minor"));
+    add(make(key.tonic + 1, sevenths ? "maj7" : ""), 2, "Neapolitan (bII)");
+    if(centre.isDominant()) add(make(centre.root + 6, "7"), 2, "Tritone substitute");
+    // 3. Moves from the centre, on its triad (a seventh's 1-3-5).
+    const bool major = centre.has(4) && centre.has(7), minor = centre.has(3) && centre.has(7) && !centre.has(4);
+    if(major || minor) {
+        const std::string majorQ = sevenths ? "maj7" : "", minorQ = sevenths ? "m7" : "m";
+        const int r = centre.root;
+        if(major) {
+            add(make(r, minorQ), 3, "P: parallel minor (the third falls)");
+            add(make(r + 9, minorQ), 3, "R: relative minor (the fifth rises)");
+            add(make(r + 4, minorQ), 3, "L: leading-tone exchange (the root falls)");
+        } else {
+            add(make(r, majorQ), 3, "P: parallel major (the third rises)");
+            add(make(r + 3, majorQ), 3, "R: relative major (the root falls)");
+            add(make(r + 8, majorQ), 3, "L: leading-tone exchange (the fifth rises)");
+        }
+        const std::string q = major ? majorQ : minorQ;
+        add(make(r + 4, q), 3, "Chromatic mediant: a major third up");
+        add(make(r + 8, q), 3, "Chromatic mediant: a major third down");
+        add(make(r + 3, q), 3, "Chromatic mediant: a minor third up");
+        add(make(r + 9, q), 3, "Chromatic mediant: a minor third down");
+    }
+    // How well each follows the centre.
+    auto kind = [](const harmonybox::Chord& c) { return c.isDiminished() ? 2 : c.isMinor() ? 1 : 0; };
+    auto alike = [&](const harmonybox::Chord& a, const harmonybox::Chord& b) { return pc(a.root) == pc(b.root) && kind(a) == kind(b); };
+    // The common progressions' steps (round each loop) from a chord like the centre.
+    std::vector<int> counts(out.size(), 0);
+    int most = 0;
+    for(const auto& [name, numerals] : progressions()) {
+        std::vector<harmonybox::Chord> chords;
+        std::istringstream words(numerals);
+        for(std::string w; words >> w;) { harmonybox::Chord c; if(parseRoman(w, key, c)) chords.push_back(c); }
+        for(size_t i = 0; i < chords.size(); ++i) {
+            const auto& a = chords[i];
+            const auto& b = chords[(i + 1) % chords.size()];
+            if(!alike(a, centre) || alike(a, b)) continue;
+            for(size_t m = 0; m < out.size(); ++m) if(alike(out[m].chord, b)) most = std::max(most, ++counts[m]);
+        }
+    }
+    static const float pull[3][3] = {{0.15f, 0.7f, 0.35f}, {0.15f, 0.15f, 0.7f}, {1.0f, 0.1f, 0.1f}};
+    const int from = functionIn(centre, key);
+    for(size_t m = 0; m < out.size(); ++m) {
+        auto& entry = out[m];
+        const int to = functionIn(entry.chord, key);
+        const float functional = from >= 0 && to >= 0 ? pull[from][to] : 0.2f;
+        const float common = most > 0 ? static_cast<float>(counts[m]) / static_cast<float>(most) : 0.0f;
+        float likely = 0.5f * functional + 0.5f * common;
+        // A dominant goes down a fifth (or, its tritone substitute, down a semitone).
+        if(centre.isDominant()) {
+            if(pc(entry.chord.root - centre.root) == 5) likely = std::max(likely, 1.0f);
+            else if(pc(entry.chord.root - centre.root) == 11) likely = std::max(likely, 0.7f);
+        }
+        entry.likely = std::clamp(likely, 0.0f, 1.0f);
+    }
+    return out;
 }
 
 inline std::vector<int> chordStack(const Data& h, double beat, int pitch);
