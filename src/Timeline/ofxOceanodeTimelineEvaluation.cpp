@@ -430,8 +430,8 @@ std::vector<ofxOceanodeTimelinePianoNote> mutatedPianoNotes(const ofxOceanodeTim
 }
 
 // Avoid repeats (the lane's option): a line keeps the moves it was written
-// with: two notes in a row (not
-// overlapping) written on different pitches never sound the same one, which a
+// with: two notes in a row (a legato overlap at the tail still counts)
+// written on different pitches never sound the same one, which a
 // mutation or the harmony being followed could do (both landing on one chord
 // tone). The later note steps on, the way it was written to move: to the next
 // place of the harmony it follows, else a semitone. Repeats written as repeats
@@ -446,7 +446,9 @@ void keepWrittenMoves(const ofxOceanodeTimelineLane& lane, const std::vector<ofx
     namespace theory = ofxOceanodeTimelineHarmonyTheory;
     for(size_t k = 1; k < order.size(); ++k) {
         const size_t i = order[k - 1], j = order[k];
-        if(notes[j].startBeat < notes[i].startBeat + notes[i].durationBeats - 1e-6) continue;   // a chord, not a line
+        // A chord, not a line: the later note starts while the earlier one is
+        // still in its first half. A legato line only overlaps at the tail.
+        if(notes[j].startBeat < notes[i].startBeat + notes[i].durationBeats * 0.5 - 1e-6) continue;
         if(asWritten[j].pitch == asWritten[i].pitch || notes[j].pitch != notes[i].pitch) continue;
         const int written = asWritten[j].pitch > asWritten[i].pitch ? 1 : -1;
         int moved = -1;
