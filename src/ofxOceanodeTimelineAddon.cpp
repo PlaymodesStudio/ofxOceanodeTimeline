@@ -310,6 +310,39 @@ public:
             manager.requestNewTimeline(request);
             ImGui::CloseCurrentPopup();
         };
+        // "Add to Timeline as Channel": a channel track playing an instrument
+        // node (its graph and strip follow it), on one of the candidates.
+        auto channelItem = [&](ofxOceanodeNodeModel& played, const std::string& label, const std::vector<TimelineRef>& candidates) {
+            if(ofxOceanodeTimelineAudioGraph::provider() == nullptr || candidates.empty()) return;
+            const bool reaches = manager.canAdoptChannel(played);
+            const bool routable = !reaches && manager.canRouteChannel(played);
+            auto adopt = [&](const TimelineRef& ref) {
+                manager.requestAdoptChannel(ref, played, routable);   // (at the update: the canvas may be drawing its nodes)
+                ImGui::CloseCurrentPopup();
+            };
+            const std::string adoptLabel = routable ? label + " (route to a Mixer Pro)" : label;
+            ImGui::BeginDisabled(!reaches && !routable);
+            if(candidates.size() == 1) {
+                if(ImGui::Selectable(adoptLabel.c_str())) adopt(candidates.front());
+            } else if(ImGui::BeginMenu(adoptLabel.c_str())) {
+                for(const auto& ref : candidates)
+                    if(ImGui::MenuItem((timelineLabel(ref) + "##channel" + ofxOceanodeTimelineManager::timeSourceId(ref)).c_str())) adopt(ref);
+                ImGui::EndMenu();
+            }
+            ImGui::EndDisabled();
+            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", reaches ? "A channel track playing it: its graph shows in the Track graph, its mixer strip follows the track."
+                                  : routable ? "Its sound reaches no Mixer Pro strip yet: it gets a new strip on this canvas's Mixer Pro\n"
+                                               "(one is made, with its output, if there is none), then a channel track plays it. One undo step."
+                                             : "It has no audio output to route (or make a track with + Track > Instrument).");
+        };
+        // The timelines a node's tracks can go on: its canvas's and the ones around it.
+        auto timelinesAround = [&](ofxOceanodeNodeModel& node) {
+            std::vector<TimelineRef> candidates;
+            for(const auto& canvas : canvasesAround(node.getParents()))
+                for(const auto& ref : manager.timelinesOfCanvas(canvas)) candidates.push_back(ref);
+            return candidates;
+        };
         // A macro: its timelines (any number), each opened in the editor,
         // placed as clips, set free or followed by the nodes inside.
         if(auto* macro = dynamic_cast<ofxOceanodeNodeMacro*>(&model); macro != nullptr && macro->getContainer()){
@@ -415,6 +448,32 @@ public:
                         [&](const TimelineRef& ref) { manager.setNodesFollowClips(ref, !manager.nodesFollowClips(ref)); });
             perTimeline("Open its timeline in a new window", "The timeline in a Timeline window of its own.",
                         always, never, [&](const TimelineRef& ref) { manager.openTimelineWindow(ref); });
+            // The instruments inside it (at any depth) as channel tracks on a
+            // timeline around the macro: a subgraph patched into a mixer by hand.
+            std::vector<ofxOceanodeNodeModel*> played;
+            std::function<void(ofxOceanodeContainer&)> collect = [&](ofxOceanodeContainer& container) {
+                for(auto* node : container.getAllModules()) {
+                    auto& inner = node->getNodeModel();
+                    ofxOceanodeTimelineInstrument found;
+                    if(inner.getTimelineInstrument(found) && !found.chords && (found.gate != nullptr || found.pitch != nullptr))
+                        played.push_back(&inner);
+                    if(auto* nested = dynamic_cast<ofxOceanodeNodeMacro*>(&inner); nested != nullptr && nested->getContainer())
+                        collect(*nested->getContainer());
+                }
+            };
+            collect(*macro->getContainer());
+            const auto around = timelinesAround(model);
+            if(!played.empty() && !around.empty() && ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
+                if(played.size() == 1) channelItem(*played.front(), "Add to Timeline as Channel", around);
+                else if(ImGui::BeginMenu("Add to Timeline as Channel")) {
+                    for(auto* node : played) {
+                        ImGui::PushID(node);
+                        channelItem(*node, node->getParameterGroup().getName(), around);
+                        ImGui::PopID();
+                    }
+                    ImGui::EndMenu();
+                }
+            }
         }
         // An instrument (a synth that takes notes): a piano-roll row playing
         // it, set up in the timeline's dialog; a chord bank: a track with a
@@ -428,9 +487,7 @@ public:
                                      : "A piano-roll row playing this instrument, set up in the timeline's dialog.";
             auto* parameter = instrument.gate != nullptr ? instrument.gate : instrument.pitch;
             const auto canvases = canvasesAround(model.getParents());
-            std::vector<TimelineRef> candidates;
-            for(const auto& canvas : canvases)
-                for(const auto& ref : manager.timelinesOfCanvas(canvas)) candidates.push_back(ref);
+            const auto candidates = timelinesAround(model);
             auto addOn = [&](const TimelineRef& ref) {
                 if(chords) {
                     auto* sequence = manager.timelineFor(ref);
@@ -442,29 +499,7 @@ public:
             };
             ImGui::Separator();
             // A channel track too, when its sound reaches a mixer strip (a DAW track: its graph and strip follow it).
-            if(!chords && ofxOceanodeTimelineAudioGraph::provider() != nullptr && !candidates.empty()) {
-                const bool reaches = manager.canAdoptChannel(model);
-                const bool routable = !reaches && manager.canRouteChannel(model);
-                auto adopt = [&](const TimelineRef& ref) {
-                    manager.requestAdoptChannel(ref, model, routable);   // (at the update: the canvas may be drawing its nodes)
-                    ImGui::CloseCurrentPopup();
-                };
-                const char* adoptLabel = routable ? "Add to Timeline as Channel (route to a Mixer Pro)" : "Add to Timeline as Channel";
-                ImGui::BeginDisabled(!reaches && !routable);
-                if(candidates.size() == 1) {
-                    if(ImGui::Selectable(adoptLabel)) adopt(candidates.front());
-                } else if(ImGui::BeginMenu(adoptLabel)) {
-                    for(const auto& ref : candidates)
-                        if(ImGui::MenuItem((timelineLabel(ref) + "##channel" + ofxOceanodeTimelineManager::timeSourceId(ref)).c_str())) adopt(ref);
-                    ImGui::EndMenu();
-                }
-                ImGui::EndDisabled();
-                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("%s", reaches ? "A channel track playing it: its graph shows in the Track graph, its mixer strip follows the track."
-                                      : routable ? "Its sound reaches no Mixer Pro strip yet: it gets a new strip on this canvas's Mixer Pro\n"
-                                                   "(one is made, with its output, if there is none), then a channel track plays it. One undo step."
-                                                 : "It has no audio output to route (or make a track with + Track > Instrument).");
-            }
+            if(!chords) channelItem(model, "Add to Timeline as Channel", candidates);
             if(candidates.empty()) {
                 if(ImGui::Selectable((std::string(label) + ": New Timeline...").c_str())) newTimelineOn(canvases.back(), parameter);
                 if(ImGui::IsItemHovered())
