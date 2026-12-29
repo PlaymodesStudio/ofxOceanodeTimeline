@@ -5058,7 +5058,8 @@ bool ofxOceanodeTimelineManager::isTrackMutedWithFolders(const ofxOceanodeTimeli
     size_t steps = 0;
     for(const auto* at = &track; at != nullptr && steps <= sequence.tracks.size(); at = sequence.parentOf(*at), ++steps)
         if(at->muted) return true;
-    return false;
+    // (Its Song's Track Switch: serviceSongControls.)
+    return isTrackSwitchedOff(track);
 }
 
 bool ofxOceanodeTimelineManager::isTrackSoloedWithFolders(const ofxOceanodeTimelineTrack& track) const {

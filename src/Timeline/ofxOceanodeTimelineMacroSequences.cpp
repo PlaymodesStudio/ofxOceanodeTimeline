@@ -1825,6 +1825,7 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
     forgetChannelMemo();   // (tracks deleted or duplicated with their graphs)
     serviceMixerTracks();
     forgetChannelMemo();   // (buses and returns added or taken out)
+    serviceSongControls();
     syncMixerTracks();
     if(pendingChannels.empty() && pendingStripLooks.empty() && pendingEffectEdits.empty() &&
        pendingWaveChannels.empty() && pendingChannelWidth == 0) return;
@@ -3239,6 +3240,101 @@ std::vector<std::pair<int, std::string>> ofxOceanodeTimelineManager::returnsFor(
     return returns;
 }
 
+void ofxOceanodeTimelineManager::serviceSongControls() {
+    auto* provider = ofxOceanodeTimelineAudioGraph::provider();
+    if(provider == nullptr) {
+        switchedOffTracks.clear();
+        return;
+    }
+    // Each canvas with timelines: its Song's controls, and the timelines on
+    // it in order (the first with channel tracks is the Song's: its tempo).
+    std::map<std::string, std::vector<std::pair<TimelineRef, ofxOceanodeTimelineSequence*>>> byCanvas;
+    for(const auto& entry : allTimelineSequences()) byCanvas[entry.first.canvas].push_back(entry);
+    std::set<std::string> off;
+    std::set<std::string> songs;
+    for(const auto& [canvasId, timelines] : byCanvas) {
+        auto* canvas = canvasContainer(canvasId);
+        if(canvas == nullptr) continue;
+        const auto controls = provider->songControls(*canvas);
+        if(controls.bpm == nullptr && controls.trackSwitch == nullptr) continue;
+        // Track Switch: index i is the i-th channel track of these timelines,
+        // in track order (folders, buses, returns and plain tracks not counted).
+        if(controls.trackSwitch != nullptr && controls.trackSwitch->valueType() == typeid(std::vector<int>).name()) {
+            const auto& switches = controls.trackSwitch->cast<std::vector<int>>().getParameter().get();
+            size_t index = 0;
+            for(const auto& [ref, sequence] : timelines)
+                for(const auto& track : sequence->tracks) {
+                    if(!track.isChannelTrack()) continue;
+                    if(index < switches.size() && switches[index] == 0) off.insert(channelKey(track));
+                    ++index;
+                }
+        }
+        if(controls.bpm == nullptr || controls.bpm->valueType() != typeid(float).name()) continue;
+        // BPM: the tempo of the Song's timeline.
+        const TimelineRef* songRef = nullptr;
+        for(const auto& [ref, sequence] : timelines)
+            if(std::any_of(sequence->tracks.begin(), sequence->tracks.end(), [](const auto& t) { return t.isChannelTrack(); })) {
+                songRef = &ref;
+                break;
+            }
+        if(songRef == nullptr) songRef = &timelines.front().first;
+        auto* sequence = timelineFor(*songRef);
+        if(sequence == nullptr) continue;
+        // Where its tempo is set, and whether it is set by hand at all (not a
+        // dependent timeline's host, a BPM lane, an external clock or a ratio
+        // of the clock's): then the control only shows it.
+        const auto source = clockSourceOf(*songRef);
+        auto* root = ofxOceanodeShared::getRootContainer();
+        float tempo = 0.0f;
+        bool settable = false;
+        if(source == ClockSource::Free) {
+            const auto& play = sequence->play;
+            const auto transport = transportFor(*songRef);
+            tempo = transport != nullptr ? transport->getState().bpm : play.bpm;
+            settable = !play.bpmAutomationEnabled && !play.followClockTempo;
+            if(settable) tempo = play.bpm;
+        } else if(source == ClockSource::Global && root != nullptr) {
+            const auto transport = root->getTransport();
+            tempo = root->getTransportState().bpm;
+            settable = !(transport != nullptr && transport->hasExternalClock()) && !isBpmAutomationEnabled();
+        } else {
+            const auto transport = transportFor(*songRef);
+            tempo = transport != nullptr ? transport->getState().bpm : 0.0f;
+        }
+        auto& bpm = controls.bpm->cast<float>().getParameter();
+        songs.insert(canvasId);
+        auto seen = songTempoSeen.find(canvasId);
+        auto showTempo = [&]() {
+            if(tempo > 0.0f) bpm.set(ofClamp(tempo, bpm.getMin(), bpm.getMax()));
+            songTempoSeen[canvasId] = {bpm.get(), tempo};
+        };
+        // First sight (a project loaded, a Song made): the tempo stands.
+        if(seen == songTempoSeen.end()) { showTempo(); continue; }
+        constexpr float kSame = 1.0e-3f;
+        if(std::abs(bpm.get() - seen->second.control) > kSame) {
+            // The control moved (a cable, a hand on the pin): the tempo follows.
+            const float wanted = ofClamp(bpm.get(), 1.0f, 999.0f);
+            if(!settable) { showTempo(); continue; }
+            if(source == ClockSource::Free) {
+                auto settings = sequence->play;
+                settings.bpm = wanted;
+                setPlaySettings(*songRef, settings);
+            } else if(root != nullptr) {
+                // (Not retimed: a control may glide, every frame a new tempo.)
+                root->setBpm(wanted, false);
+            }
+            seen->second = {bpm.get(), wanted};
+        } else if(tempo > 0.0f && std::abs(tempo - seen->second.tempo) > kSame) {
+            // The tempo moved elsewhere (the toolbar, a tap, a lane): shown.
+            showTempo();
+        }
+    }
+    // Songs gone: seen afresh when they come back.
+    for(auto it = songTempoSeen.begin(); it != songTempoSeen.end();)
+        it = songs.count(it->first) > 0 ? std::next(it) : songTempoSeen.erase(it);
+    switchedOffTracks = std::move(off);
+}
+
 void ofxOceanodeTimelineManager::requestMixerTrack(const TimelineRef& ref, const std::string& role) {
     pendingMixerTracks.push_back({normalizedRef(ref), role, std::string(), true});
 }
@@ -3390,7 +3486,8 @@ void ofxOceanodeTimelineManager::syncMixerTracks() {
                     mix(track.id);
                     mix(track.parentId);
                     mix(track.name);
-                    hash ^= static_cast<uint64_t>(track.color.getHex()) * 4 + (track.muted ? 1 : 0) + (track.solo ? 2 : 0);
+                    hash ^= static_cast<uint64_t>(track.color.getHex()) * 8 + (track.muted ? 1 : 0) + (track.solo ? 2 : 0) +
+                            (isTrackSwitchedOff(track) ? 4 : 0);
                     hash *= 1099511628211ULL;
                 }
         const std::string signature = std::to_string(hash);
@@ -3460,11 +3557,13 @@ void ofxOceanodeTimelineManager::syncMixerTracks() {
                 sent = wanted;
             }
             // Its mute and solo are its strip's (only when the track's change:
-            // set in the mixer by hand, they stay).
-            const std::string state = std::string(track.muted ? "M" : "-") + (track.solo ? "S" : "-");
+            // set in the mixer by hand, they stay). Switched off by its Song's
+            // Track Switch, it is muted there too (its tail cut, as M does).
+            const bool muted = track.muted || isTrackSwitchedOff(track);
+            const std::string state = std::string(muted ? "M" : "-") + (track.solo ? "S" : "-");
             auto& sentState = mixerLooksSent[track.channelCanvas + "|" + track.channelSource + "|state"];
             if(sentState != state) {
-                provider->setStripControl(*mixer, 0, strip, "Mute", track.muted ? 1.0f : 0.0f);
+                provider->setStripControl(*mixer, 0, strip, "Mute", muted ? 1.0f : 0.0f);
                 provider->setStripControl(*mixer, 0, strip, "Solo", track.solo ? 1.0f : 0.0f);
                 sentState = state;
             }

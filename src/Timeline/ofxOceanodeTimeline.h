@@ -2475,6 +2475,19 @@ private:
     std::string mixerSyncSignature;
     std::map<const ofxOceanodeNodeModel*, int> highlightedStrips;
     std::map<std::string, std::string> mixerLooksSent;   // what each strip was last given
+    // The Song macro's controls (the provider's songControls), each update:
+    // its BPM is the tempo of the timeline whose channel tracks it holds,
+    // both ways (a change on either side reaches the other); its Track
+    // Switch silences channel tracks (switchedOffTracks), as their M does,
+    // without touching what is saved. Never a timeline edit.
+    void serviceSongControls();
+    struct SongTempoSeen { float control = 0.0f, tempo = 0.0f; };
+    std::map<std::string, SongTempoSeen> songTempoSeen;   // by canvas
+    std::set<std::string> switchedOffTracks;               // channelKey of each channel track off
+    static std::string channelKey(const ofxOceanodeTimelineTrack& track) { return track.channelCanvas + "|" + track.channelSource; }
+    bool isTrackSwitchedOff(const ofxOceanodeTimelineTrack& track) const {
+        return !switchedOffTracks.empty() && track.isChannelTrack() && switchedOffTracks.count(channelKey(track)) > 0;
+    }
     void serviceTrackRequests();
     std::deque<std::string> channelErrors;
     mutable std::string failedLoadPath; // timeline.json that could not be read

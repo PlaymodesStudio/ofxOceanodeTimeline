@@ -163,6 +163,20 @@ public:
     // The Song's mixer on `canvas` (made, with the Song, when `make`,
     // `channels` wide); nullptr when none. During the root update.
     virtual ofxOceanodeNodeModel* songMixer(ofxOceanodeContainer& /*canvas*/, bool /*make*/, int /*channels*/) { return nullptr; }
+    // The Song macro's controls on `canvas`: routers inside it (pins on it)
+    // the timeline reads each update. bpm (float): the tempo of the timeline
+    // whose tracks it holds, both ways; trackSwitch (int vector): one value
+    // per channel track in track order, 0 silences it (past the end: on).
+    // The transpose (float, semitones) is the audio addon's own: it moves
+    // the notes its notes' nodes pass on. Their Values; nullptr for one the
+    // Song lacks (a Song made before them), all nullptr with no Song.
+    // Never makes anything: cheap enough to ask each update.
+    struct SongControls {
+        ofxOceanodeAbstractParameter* bpm = nullptr;
+        ofxOceanodeAbstractParameter* transpose = nullptr;
+        ofxOceanodeAbstractParameter* trackSwitch = nullptr;
+    };
+    virtual SongControls songControls(ofxOceanodeContainer& /*canvas*/) { return {}; }
     // A new bus or return at the end, named and coloured (a return: a shared
     // reverb, its reverb on and fully wet). Its index; -1 when it can't.
     virtual int addMixerStrip(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, const std::string& /*name*/,

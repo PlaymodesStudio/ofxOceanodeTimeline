@@ -31,6 +31,17 @@ public:
         return true;
     }
 };
+// The Song macro's control pins, as the provider would hand them over.
+class SongPins : public ofxOceanodeNodeModel {
+public:
+    SongPins() : ofxOceanodeNodeModel("Song Pins") {}
+    ofParameter<float> bpm;
+    ofParameter<std::vector<int>> trackSwitch;
+    void setup() override {
+        addParameter(bpm.set("BPM", 120, 20, 300));
+        addParameter(trackSwitch.set("Track Switch", {1}, {0}, {1}));
+    }
+};
 class Silent : public ofxOceanodeNodeModel {
 public:
     Silent() : ofxOceanodeNodeModel("Silent") {}
@@ -45,6 +56,14 @@ struct FakeProvider : ofxOceanodeTimelineAudioGraphProvider {
         return {{"Key Synth", "Key Synth", "Test", ofxOceanodeTimelineAudioModel::Role::Instrument}};
     }
     int lastChannels = 0;
+    SongPins* song = nullptr;
+    SongControls songControls(ofxOceanodeContainer&) override {
+        SongControls controls;
+        if(song == nullptr) return controls;
+        controls.bpm = &static_cast<ofxOceanodeAbstractParameter&>(song->getParameterGroup().get("BPM"));
+        controls.trackSwitch = &static_cast<ofxOceanodeAbstractParameter&>(song->getParameterGroup().get("Track Switch"));
+        return controls;
+    }
     ofxOceanodeNodeModel* createChannel(ofxOceanodeContainer& canvas, const std::string& model, const std::string&,
                                         const ofColor&, int channels, std::string& error) override {
         lastChannels = channels;
@@ -88,6 +107,7 @@ int main(int, char**) {
     auto registry = std::make_shared<ofxOceanodeNodeRegistry>();
     registry->registerModel<KeySynth>("Test");
     registry->registerModel<Silent>("Test");
+    registry->registerModel<SongPins>("Test");
     auto types = std::make_shared<ofxOceanodeTypesRegistry>();
     auto owner = std::make_shared<ofxOceanodeContainer>(registry, types); owner->setCanvasID("Canvas");
     auto& model = ofxOceanodeTimeline::attach(*owner);
@@ -271,9 +291,51 @@ int main(int, char**) {
         }
     }
 
+    // The Song's controls: Track Switch silences the i-th channel track
+    // (playback only: its M and the saved file stay), BPM is the tempo both ways.
+    {
+        auto* pinsNode = owner->createNodeFromName("Song Pins");
+        provider.song = pinsNode == nullptr ? nullptr : dynamic_cast<SongPins*>(&pinsNode->getNodeModel());
+        check(provider.song != nullptr, "Song pins made");
+        auto& first = sequence->tracks.front();
+        check(first.isChannelTrack(), "The first track is a channel");
+        if(provider.song != nullptr && first.isChannelTrack()) {
+            model.serviceChannelRequests();
+            check(model.isTrackAudible(first), "Track Switch {1}: on");
+            provider.song->trackSwitch.set({0});
+            model.serviceChannelRequests();
+            check(!model.isTrackAudible(first) && !first.muted, "Track Switch {0}: off, its M untouched");
+            check(model.toJson().dump().find("Track Switch") == std::string::npos, "Not saved by the timeline");
+            provider.song->trackSwitch.set({1, 0, 0});
+            model.serviceChannelRequests();
+            check(model.isTrackAudible(first), "Back on");
+            provider.song->trackSwitch.set({});
+            model.serviceChannelRequests();
+            check(model.isTrackAudible(first), "Past the end: on");
+
+            // BPM: the tempo shown at first sight, then a change of the pin sets the tempo.
+            auto* root = ofxOceanodeShared::getRootContainer();
+            if(root != nullptr) {
+                const float tempo = root->getTransportState().bpm;
+                check(std::abs(provider.song->bpm.get() - tempo) < 1e-3f, "BPM shows the tempo at first sight");
+                provider.song->bpm.set(97.0f);
+                model.serviceChannelRequests();
+                check(std::abs(root->getTransportState().bpm - 97.0f) < 1e-3f, "BPM sets the global tempo");
+                root->setBpm(133.0f, false);
+                model.serviceChannelRequests();
+                check(std::abs(provider.song->bpm.get() - 133.0f) < 1e-3f, "A tempo set elsewhere reaches BPM");
+                model.serviceChannelRequests();
+                check(std::abs(root->getTransportState().bpm - 133.0f) < 1e-3f, "No echo");
+            } else std::cout << "(no root container in this fixture: BPM not checked)\n";
+        }
+        provider.song = nullptr;
+        model.serviceChannelRequests();
+        check(model.isTrackAudible(sequence->tracks.front()), "No Song controls: nothing switched off");
+    }
+
     ofxOceanodeTimelineAudioGraph::setProvider(nullptr);
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Channel tracks passed: queue, track, undo, save/load, older files, copies, strip sync, errors, kits, replace.\n";
+    std::cout << "Channel tracks passed: queue, track, undo, save/load, older files, copies, strip sync, errors, kits, replace, Song controls.\n";
     return 0;
 }
 '''
