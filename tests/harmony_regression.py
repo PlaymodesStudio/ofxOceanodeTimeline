@@ -513,6 +513,42 @@ int main(int, char**) {
         check(std::none_of(sus.begin(), sus.end(), [](const auto& m) { return m.ring == 3; }), "Chord map: no P, L, R around a sus4");
     }
 
+    // ---- The chord map's other tabs: Tonnetz, function grid, modal interchange.
+    {
+        auto chord = [](const char* text) { harmonybox::Chord c; harmonybox::parseChord(text, c); return c; };
+        harmonybox::Key cMajor;
+        // Tonnetz: C on the up-triangle at the origin; its three edges are Cm (P), Em (L), Am (R).
+        int origin = 0; bool up = false;
+        check(theory::tonnetzOrigin(chord("C"), origin, up) && up && theory::tonnetzTriad(origin, 0, 0, true).name(false) == "C",
+              "Tonnetz: C at the origin, an up-triangle");
+        check(theory::tonnetzTriad(origin, 0, 0, false).name(false) == "Em" && theory::tonnetzTriad(origin, -1, 0, false).name(false) == "Am" &&
+              theory::tonnetzTriad(origin, 0, -1, false).name(false) == "Cm", "Tonnetz: C's edges are Em (L), Am (R), Cm (P)");
+        check(theory::tonnetzOrigin(chord("Am7"), origin, up) && !up && theory::tonnetzTriad(origin, 0, 0, false).name(false) == "Am",
+              "Tonnetz: Am7's triad at the origin, a down-triangle");
+        check(!theory::tonnetzOrigin(chord("Bdim"), origin, up), "Tonnetz: a diminished chord has no triangle");
+        // Function grid: G7 a key dominant, Fm borrowed subdominant, D7 a secondary dominant; no chord twice.
+        const auto grid = theory::functionGrid(cMajor, true);
+        auto cell = [&](const char* name) -> const theory::GridChord* {
+            for(const auto& g : grid) if(g.chord.name(true) == name || g.chord.name(false) == name) return &g;
+            return nullptr;
+        };
+        const auto* g7 = cell("G7"); const auto* fm7 = cell("Fm7"); const auto* d7 = cell("D7"); const auto* cmaj7 = cell("Cmaj7");
+        check(g7 && g7->column == 2 && g7->row == 0 && cmaj7 && cmaj7->column == 0 && cmaj7->row == 0, "Function grid: Cmaj7 tonic, G7 dominant, in the key");
+        check(fm7 && fm7->column == 1 && fm7->row == 1, "Function grid: Fm7 borrowed, subdominant");
+        check(d7 && d7->column == 2 && d7->row == 2 && d7->label == "V7/V", "Function grid: D7 is V7/V");
+        bool twice = false;
+        for(size_t a = 0; a < grid.size(); ++a) for(size_t b = a + 1; b < grid.size(); ++b) twice = twice || grid[a].chord.same(grid[b].chord);
+        check(!twice, "Function grid: no chord twice");
+        // Modal interchange on C: Dorian's IV is F, Phrygian's bII is Db, Lydian's II is D, Mixolydian's bVII is Bb.
+        const auto modes = theory::modalInterchange(0, false);
+        check(modes.size() == harmonybox::NUM_MODES && modes[harmonybox::MODE_DORIAN][3].name(false) == "F" &&
+              modes[harmonybox::MODE_PHRYGIAN][1].name(true) == "Db" && modes[harmonybox::MODE_LYDIAN][1].name(false) == "D" &&
+              modes[harmonybox::MODE_MIXOLYDIAN][6].name(true) == "Bb", "Modal interchange: the borrowed degrees on C");
+        // likelyAfter: after G7, C first; the centre itself scores 0.
+        const auto scores = theory::likelyAfter(chord("G7"), {chord("C"), chord("Am"), chord("G7")}, cMajor);
+        check(scores[0] >= scores[1] && scores[2] == 0.0f, "likelyAfter: G7 to C beats G7 to Am; the centre scores 0");
+    }
+
     // ---- A progression loaded from elsewhere (the Load menu, ChordBox's To Harmony track).
     {
         auto chord = [](const char* text) { harmonybox::Chord c; harmonybox::parseChord(text, c); return c; };
@@ -534,7 +570,7 @@ int main(int, char**) {
 
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Harmony passed: a key moved with its chords, chord groups (moved, stretched, placed), piano tools follow with no roll open (one step), scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
-                 "save/load, undo, Global Pitch following, the chord map, loaded progressions.\n";
+                 "save/load, undo, Global Pitch following, the chord map (and its Tonnetz, grid, modes), loaded progressions.\n";
     return 0;
 }
 '''

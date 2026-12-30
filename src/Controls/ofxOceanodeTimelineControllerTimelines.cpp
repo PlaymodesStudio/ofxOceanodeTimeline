@@ -4221,89 +4221,26 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
     if(target.empty()) ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.4f, 1.0f), "Nothing to hear it on: add an instrument track (or pick one in Hear).");
     else ImGui::TextDisabled("Click: hear.  Double-click: write it and go there.  Right-click: go there.  Glow: likely next.");
 
-    // ---- The map ----
-    const auto map = theory::chordMap(centre, key, harmonySevenths);
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float side = std::max(200.0f * scale, std::min(avail.x, avail.y));
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const ImVec2 mid(origin.x + avail.x * 0.5f, origin.y + side * 0.5f);
+    // ---- Shared by the tabs ----
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float pillHeight = ImGui::GetFontSize() * 2.3f;
-    const float outer = side * 0.5f - pillHeight * 0.6f;
-    const float radii[4] = {0.0f, outer * 0.40f, outer * 0.70f, outer * 0.98f};
-    static const char* const ringNames[4] = {"", "the key", "colours", "moves"};
-    for(int ring = 1; ring <= 3; ++ring) {
-        dl->AddCircle(mid, radii[ring], IM_COL32(255, 255, 255, 22), 96, 1.0f);
-        // (At the bottom: the tritone's place, where the key has no chord.)
-        const ImVec2 size = ImGui::CalcTextSize(ringNames[ring]);
-        dl->AddText(ImVec2(mid.x - size.x * 0.5f, mid.y + radii[ring] - size.y - 2.0f), IM_COL32(255, 255, 255, 70), ringNames[ring]);
-    }
-    // Each chord's place: its ring, its root round the circle of fifths;
-    // chords of a ring that would touch are pushed apart along it.
-    struct Placed { ImVec2 pos; float halfWidth = 0.0f; std::string name, numeral; };
-    std::vector<Placed> placed(map.size());
-    std::vector<float> angle(map.size());
     const float pi = 3.14159265f;
-    for(size_t i = 0; i < map.size(); ++i) {
-        const int fifths = harmonybox::pc((map[i].chord.root - key.tonic) * 7);
-        angle[i] = -pi * 0.5f + fifths * (2.0f * pi / 12.0f);
-        placed[i].name = nameOf(map[i].chord);
-        placed[i].numeral = harmonybox::roman(map[i].chord, key);
-        placed[i].halfWidth = std::max(ImGui::CalcTextSize(placed[i].name.c_str()).x, ImGui::CalcTextSize(placed[i].numeral.c_str()).x) * 0.5f + 6.0f * scale;
-    }
-    for(int ring = 1; ring <= 3; ++ring) {
-        std::vector<size_t> members;
-        for(size_t i = 0; i < map.size(); ++i) if(map[i].ring == ring) members.push_back(i);
-        if(members.size() < 2) continue;
-        for(int pass = 0; pass < 40; ++pass) {
-            std::sort(members.begin(), members.end(), [&](size_t a, size_t b) { return angle[a] < angle[b]; });
-            bool moved = false;
-            for(size_t k = 0; k < members.size(); ++k) {
-                const size_t a = members[k], b = members[(k + 1) % members.size()];
-                float gap = angle[b] - angle[a];
-                while(gap < 0.0f) gap += 2.0f * pi;
-                const float need = (std::max(placed[a].halfWidth, pillHeight * 0.5f) + std::max(placed[b].halfWidth, pillHeight * 0.5f) + 3.0f * scale) / radii[ring];
-                if(gap >= need) continue;
-                angle[a] -= (need - gap) * 0.5f;
-                angle[b] += (need - gap) * 0.5f;
-                moved = true;
-            }
-            for(size_t i : members) { while(angle[i] < -pi) angle[i] += 2.0f * pi; while(angle[i] >= pi) angle[i] -= 2.0f * pi; }
-            if(!moved) break;
-        }
-    }
-    for(size_t i = 0; i < map.size(); ++i)
-        placed[i].pos = ImVec2(mid.x + std::cos(angle[i]) * radii[map[i].ring], mid.y + std::sin(angle[i]) * radii[map[i].ring]);
-    // The progression up to the cursor (its last four chords), as a trail.
-    {
-        std::vector<harmonybox::Chord> trail;
-        for(const auto& c : harmony.chords)
-            if(c.beat < cursor - 1e-6 && !c.isMarkov()) trail.push_back(theory::toChord(c));
-        if(trail.size() > 4) trail.erase(trail.begin(), trail.end() - 4);
-        auto where = [&](const harmonybox::Chord& c, ImVec2& at) {
-            if(c.same(centre)) { at = mid; return true; }
-            for(size_t i = 0; i < map.size(); ++i) if(map[i].chord.same(c)) { at = placed[i].pos; return true; }
-            return false;
-        };
-        for(size_t k = 0; k + 1 < trail.size(); ++k) {
-            ImVec2 a, b;
-            if(!where(trail[k], a) || !where(trail[k + 1], b)) continue;
-            const float fade = 60.0f + 120.0f * static_cast<float>(k + 1) / static_cast<float>(trail.size());
-            dl->AddLine(a, b, IM_COL32(255, 255, 255, static_cast<int>(fade)), 2.0f * scale);
-            // An arrowhead short of the chord it goes to.
-            const float dx = b.x - a.x, dy = b.y - a.y, length = std::sqrt(dx * dx + dy * dy);
-            if(length < 30.0f * scale) continue;
-            const float ux = dx / length, uy = dy / length;
-            const ImVec2 tip(b.x - ux * pillHeight * 0.6f, b.y - uy * pillHeight * 0.6f);
-            const float w = 5.0f * scale;
-            dl->AddTriangleFilled(tip, ImVec2(tip.x - ux * 2.0f * w - uy * w, tip.y - uy * 2.0f * w + ux * w),
-                                  ImVec2(tip.x - ux * 2.0f * w + uy * w, tip.y - uy * 2.0f * w - ux * w), IM_COL32(255, 255, 255, static_cast<int>(fade)));
-        }
-    }
+    // Hovered: its tooltip, and the clicks (hear, write, go there).
+    auto interact = [&](const harmonybox::Chord& c, const std::string& relation, float likely, bool isCentre) {
+        const std::string name = nameOf(c), numeral = harmonybox::roman(c, key);
+        ImGui::SetTooltip("%s  (%s)\n%s%s\n\nClick: hear it.  Double-click: write it at bar %d (%s) and go there.  Right-click: go there.",
+                          name.c_str(), numeral.c_str(), relation.c_str(),
+                          isCentre ? "" : ("\nFollows " + nameOf(centre) + ": " + std::to_string(static_cast<int>(std::lround(likely * 100.0f))) + "%").c_str(),
+                          barNumber, stepNames[chordMapStep]);
+        if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) write(c);
+        else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) hear(c);
+        else if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !isCentre) goTo(c);
+    };
     // A chord: a pill with its name and numeral, coloured by function; a
-    // glow as strong as it is likely to follow the centre.
+    // glow as strong as it is likely to follow the centre. Faint: there,
+    // but nothing new (a mode's chord the key has already).
     auto node = [&](const std::string& id, const harmonybox::Chord& c, ImVec2 pos, float halfWidth, const std::string& name,
-                    const std::string& numeral, float likely, const std::string& relation, bool isCentre) {
+                    const std::string& numeral, float likely, const std::string& relation, bool isCentre, bool faint = false) {
         const float halfHeight = pillHeight * 0.5f * (isCentre ? 1.15f : 1.0f);
         const ImVec2 a(pos.x - halfWidth, pos.y - halfHeight), b(pos.x + halfWidth, pos.y + halfHeight);
         ImGui::SetCursorScreenPos(a);
@@ -4314,32 +4251,303 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
             dl->AddRect(ImVec2(a.x - 3.0f * scale, a.y - 3.0f * scale), ImVec2(b.x + 3.0f * scale, b.y + 3.0f * scale),
                         IM_COL32(255, 200, 90, alpha), halfHeight, 0, 2.5f * scale);
         }
-        dl->AddRectFilled(a, b, harmonyChordFill(c, key, false), halfHeight);
+        const ImU32 fill = harmonyChordFill(c, key, false);
+        dl->AddRectFilled(a, b, faint ? ((fill & 0x00FFFFFFu) | (80u << 24)) : fill, halfHeight);
         if(hovered) dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, 40), halfHeight);
-        if(isCentre || hovered) dl->AddRect(a, b, IM_COL32(255, 255, 255, isCentre ? 230 : 150), halfHeight, 0, isCentre ? 2.0f * scale : 1.0f);
+        if(isCentre || hovered || c.same(centre))
+            dl->AddRect(a, b, IM_COL32(255, 255, 255, isCentre || c.same(centre) ? 230 : 150), halfHeight, 0, isCentre || c.same(centre) ? 2.0f * scale : 1.0f);
         const ImVec2 nameSize = ImGui::CalcTextSize(name.c_str()), numeralSize = ImGui::CalcTextSize(numeral.c_str());
-        dl->AddText(ImVec2(pos.x - nameSize.x * 0.5f, pos.y - nameSize.y + 1.0f), IM_COL32(245, 245, 245, 255), name.c_str());
-        dl->AddText(ImVec2(pos.x - numeralSize.x * 0.5f, pos.y + 1.0f), IM_COL32(205, 205, 215, 200), numeral.c_str());
-        if(hovered) {
-            ImGui::SetTooltip("%s  (%s)\n%s%s\n\nClick: hear it.  Double-click: write it at bar %d (%s) and go there.  Right-click: go there.",
-                              name.c_str(), numeral.c_str(), relation.c_str(),
-                              isCentre ? "" : ("\nFollows " + nameOf(centre) + ": " + std::to_string(static_cast<int>(std::lround(likely * 100.0f))) + "%").c_str(),
-                              barNumber, stepNames[chordMapStep]);
-            if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) write(c);
-            else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) hear(c);
-            else if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !isCentre) goTo(c);
+        dl->AddText(ImVec2(pos.x - nameSize.x * 0.5f, pos.y - nameSize.y + 1.0f), IM_COL32(245, 245, 245, faint ? 130 : 255), name.c_str());
+        dl->AddText(ImVec2(pos.x - numeralSize.x * 0.5f, pos.y + 1.0f), IM_COL32(205, 205, 215, faint ? 100 : 200), numeral.c_str());
+        if(hovered) interact(c, relation, likely, isCentre);
+    };
+    auto pillHalfWidth = [&](const std::string& name, const std::string& numeral) {
+        return std::max(ImGui::CalcTextSize(name.c_str()).x, ImGui::CalcTextSize(numeral.c_str()).x) * 0.5f + 6.0f * scale;
+    };
+    // How many notes two chords share.
+    auto common = [](const harmonybox::Chord& a, const harmonybox::Chord& b) { return harmonybox::maskCount(static_cast<uint16_t>(a.mask() & b.mask())); };
+
+    // ---- Neighbours: three rings round the centre ----
+    auto neighbours = [&]() {
+        const auto map = theory::chordMap(centre, key, harmonySevenths);
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const float side = std::max(200.0f * scale, std::min(avail.x, avail.y));
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const ImVec2 mid(origin.x + avail.x * 0.5f, origin.y + side * 0.5f);
+        const float outer = side * 0.5f - pillHeight * 0.6f;
+        const float radii[4] = {0.0f, outer * 0.40f, outer * 0.70f, outer * 0.98f};
+        static const char* const ringNames[4] = {"", "the key", "colours", "moves"};
+        for(int ring = 1; ring <= 3; ++ring) {
+            dl->AddCircle(mid, radii[ring], IM_COL32(255, 255, 255, 22), 96, 1.0f);
+            // (At the bottom: the tritone's place, where the key has no chord.)
+            const ImVec2 size = ImGui::CalcTextSize(ringNames[ring]);
+            dl->AddText(ImVec2(mid.x - size.x * 0.5f, mid.y + radii[ring] - size.y - 2.0f), IM_COL32(255, 255, 255, 70), ringNames[ring]);
+        }
+        // Each chord's place: its ring, its root round the circle of fifths;
+        // chords of a ring that would touch are pushed apart along it.
+        struct Placed { ImVec2 pos; float halfWidth = 0.0f; std::string name, numeral; };
+        std::vector<Placed> placed(map.size());
+        std::vector<float> angle(map.size());
+        for(size_t i = 0; i < map.size(); ++i) {
+            const int fifths = harmonybox::pc((map[i].chord.root - key.tonic) * 7);
+            angle[i] = -pi * 0.5f + fifths * (2.0f * pi / 12.0f);
+            placed[i].name = nameOf(map[i].chord);
+            placed[i].numeral = harmonybox::roman(map[i].chord, key);
+            placed[i].halfWidth = std::max(ImGui::CalcTextSize(placed[i].name.c_str()).x, ImGui::CalcTextSize(placed[i].numeral.c_str()).x) * 0.5f + 6.0f * scale;
+        }
+        for(int ring = 1; ring <= 3; ++ring) {
+            std::vector<size_t> members;
+            for(size_t i = 0; i < map.size(); ++i) if(map[i].ring == ring) members.push_back(i);
+            if(members.size() < 2) continue;
+            for(int pass = 0; pass < 40; ++pass) {
+                std::sort(members.begin(), members.end(), [&](size_t a, size_t b) { return angle[a] < angle[b]; });
+                bool moved = false;
+                for(size_t k = 0; k < members.size(); ++k) {
+                    const size_t a = members[k], b = members[(k + 1) % members.size()];
+                    float gap = angle[b] - angle[a];
+                    while(gap < 0.0f) gap += 2.0f * pi;
+                    const float need = (std::max(placed[a].halfWidth, pillHeight * 0.5f) + std::max(placed[b].halfWidth, pillHeight * 0.5f) + 3.0f * scale) / radii[ring];
+                    if(gap >= need) continue;
+                    angle[a] -= (need - gap) * 0.5f;
+                    angle[b] += (need - gap) * 0.5f;
+                    moved = true;
+                }
+                for(size_t i : members) { while(angle[i] < -pi) angle[i] += 2.0f * pi; while(angle[i] >= pi) angle[i] -= 2.0f * pi; }
+                if(!moved) break;
+            }
+        }
+        for(size_t i = 0; i < map.size(); ++i)
+            placed[i].pos = ImVec2(mid.x + std::cos(angle[i]) * radii[map[i].ring], mid.y + std::sin(angle[i]) * radii[map[i].ring]);
+        // The progression up to the cursor (its last four chords), as a trail.
+        {
+            std::vector<harmonybox::Chord> trail;
+            for(const auto& c : harmony.chords)
+                if(c.beat < cursor - 1e-6 && !c.isMarkov()) trail.push_back(theory::toChord(c));
+            if(trail.size() > 4) trail.erase(trail.begin(), trail.end() - 4);
+            auto where = [&](const harmonybox::Chord& c, ImVec2& at) {
+                if(c.same(centre)) { at = mid; return true; }
+                for(size_t i = 0; i < map.size(); ++i) if(map[i].chord.same(c)) { at = placed[i].pos; return true; }
+                return false;
+            };
+            for(size_t k = 0; k + 1 < trail.size(); ++k) {
+                ImVec2 a, b;
+                if(!where(trail[k], a) || !where(trail[k + 1], b)) continue;
+                const float fade = 60.0f + 120.0f * static_cast<float>(k + 1) / static_cast<float>(trail.size());
+                dl->AddLine(a, b, IM_COL32(255, 255, 255, static_cast<int>(fade)), 2.0f * scale);
+                // An arrowhead short of the chord it goes to.
+                const float dx = b.x - a.x, dy = b.y - a.y, length = std::sqrt(dx * dx + dy * dy);
+                if(length < 30.0f * scale) continue;
+                const float ux = dx / length, uy = dy / length;
+                const ImVec2 tip(b.x - ux * pillHeight * 0.6f, b.y - uy * pillHeight * 0.6f);
+                const float w = 5.0f * scale;
+                dl->AddTriangleFilled(tip, ImVec2(tip.x - ux * 2.0f * w - uy * w, tip.y - uy * 2.0f * w + ux * w),
+                                      ImVec2(tip.x - ux * 2.0f * w + uy * w, tip.y - uy * 2.0f * w - ux * w), IM_COL32(255, 255, 255, static_cast<int>(fade)));
+            }
+        }
+        for(size_t i = 0; i < map.size(); ++i)
+            node("##chordMap" + std::to_string(i), map[i].chord, placed[i].pos, placed[i].halfWidth, placed[i].name, placed[i].numeral,
+                 map[i].likely, map[i].relation, false);
+        {
+            const std::string name = nameOf(centre), numeral = harmonybox::roman(centre, key);
+            const float halfWidth = std::max(ImGui::CalcTextSize(name.c_str()).x, ImGui::CalcTextSize(numeral.c_str()).x) * 0.5f + 10.0f * scale;
+            node("##chordMapCentre", centre, mid, halfWidth, name, numeral, 0.0f, chordMapHasCentre ? "The centre" : "The centre: the chord before the cursor", true);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + side));
+        ImGui::Dummy(ImVec2(1.0f, 1.0f));
+    };
+
+    // ---- Tonnetz: the triads on the note lattice ----
+    // Fifths to the right, major thirds up-right, minor thirds up-left; an
+    // up-triangle a major triad, a down-triangle a minor one. Each edge is a
+    // one-note move (P, L, R); the centre's triad in the middle.
+    auto tonnetz = [&]() {
+        int origin = key.tonic;
+        bool up = true;
+        if(!theory::tonnetzOrigin(centre, origin, up)) {
+            origin = key.tonic;
+            up = true;
+            ImGui::TextDisabled("%s has no major or minor triad: the key's tonic in the middle.", nameOf(centre).c_str());
+        }
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        const float edge = 64.0f * scale, height = edge * 0.8660254f;
+        auto lattice = [&](float i, float j) { return ImVec2(i * edge + j * edge * 0.5f, -j * height); };
+        // The middle triangle's centroid at the canvas's middle.
+        const ImVec2 c0 = up ? ImVec2((lattice(0, 0).x + lattice(1, 0).x + lattice(0, 1).x) / 3.0f, (lattice(0, 0).y + lattice(1, 0).y + lattice(0, 1).y) / 3.0f)
+                             : ImVec2((lattice(1, 0).x + lattice(0, 1).x + lattice(1, 1).x) / 3.0f, (lattice(1, 0).y + lattice(0, 1).y + lattice(1, 1).y) / 3.0f);
+        const ImVec2 mid(o.x + avail.x * 0.5f, o.y + avail.y * 0.5f);
+        auto at = [&](int i, int j) { const ImVec2 p = lattice(static_cast<float>(i), static_cast<float>(j)); return ImVec2(p.x - c0.x + mid.x, p.y - c0.y + mid.y); };
+        // The whole canvas takes the clicks (no window drag); the triangle under the mouse plays.
+        ImGui::InvisibleButton("##chordMapTonnetz", ImVec2(std::max(1.0f, avail.x), std::max(1.0f, avail.y)));
+        const bool canvasHovered = ImGui::IsItemHovered();
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        dl->PushClipRect(o, ImVec2(o.x + avail.x, o.y + avail.y), true);
+        // The 24 triads' scores after the centre, once.
+        std::vector<harmonybox::Chord> triads;
+        for(int r = 0; r < 12; ++r) { triads.push_back(harmonybox::makeChord(r, "")); triads.push_back(harmonybox::makeChord(r, "m")); }
+        const auto scores = theory::likelyAfter(centre, triads, key);
+        auto scoreOf = [&](const harmonybox::Chord& c) { return scores[static_cast<size_t>(harmonybox::pc(c.root) * 2 + (c.isMinor() ? 1 : 0))]; };
+        auto inside = [](ImVec2 p, ImVec2 a, ImVec2 b, ImVec2 c) {
+            auto cross = [](ImVec2 u, ImVec2 v, ImVec2 w) { return (v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x); };
+            const float d1 = cross(a, b, p), d2 = cross(b, c, p), d3 = cross(c, a, p);
+            return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+        };
+        const int rows = static_cast<int>(std::ceil(avail.y * 0.5f / height)) + 2;
+        const int cols = static_cast<int>(std::ceil(avail.x * 0.5f / edge)) + rows + 2;
+        bool found = false;
+        harmonybox::Chord hoveredChord;
+        bool hoveredCentre = false;
+        for(int j = -rows; j <= rows; ++j)
+            for(int i = -cols; i <= cols; ++i)
+                for(int half = 0; half < 2; ++half) {
+                    const bool isUp = half == 0;
+                    const ImVec2 a = isUp ? at(i, j) : at(i + 1, j), b = isUp ? at(i + 1, j) : at(i + 1, j + 1), c = at(i, j + 1);
+                    const float minX = std::min({a.x, b.x, c.x}), maxX = std::max({a.x, b.x, c.x});
+                    const float minY = std::min({a.y, b.y, c.y}), maxY = std::max({a.y, b.y, c.y});
+                    if(maxX < o.x || minX > o.x + avail.x || maxY < o.y || minY > o.y + avail.y) continue;
+                    const auto triad = theory::tonnetzTriad(origin, i, j, isUp);
+                    const bool middle = i == 0 && j == 0 && isUp == up;
+                    const bool same = middle || triad.same(centre);   // (the middle: the centre's triad, even of a seventh)
+                    const bool over = canvasHovered && !found && inside(mouse, a, b, c);
+                    ImU32 fill = harmonyChordFill(triad, key, false);
+                    if(!key.contains(triad.root) || !key.contains(triad.root + (triad.isMinor() ? 3 : 4)) || !key.contains(triad.root + 7))
+                        fill = (fill & 0x00FFFFFFu) | (110u << 24);   // (notes outside the key: dimmer)
+                    dl->AddTriangleFilled(a, b, c, fill);
+                    if(over) dl->AddTriangleFilled(a, b, c, IM_COL32(255, 255, 255, 50));
+                    const float likely = scoreOf(triad);
+                    if(likely > 0.45f && !same)
+                        dl->AddTriangle(a, b, c, IM_COL32(255, 200, 90, static_cast<int>(std::clamp((likely - 0.45f) / 0.55f, 0.0f, 1.0f) * 200.0f) + 40), 2.0f * scale);
+                    if(same) dl->AddTriangle(a, b, c, IM_COL32(255, 255, 255, middle ? 235 : 110), middle ? 2.5f * scale : 1.0f);
+                    const ImVec2 centroid((a.x + b.x + c.x) / 3.0f, (a.y + b.y + c.y) / 3.0f);
+                    const std::string name = nameOf(triad);
+                    const ImVec2 size = ImGui::CalcTextSize(name.c_str());
+                    dl->AddText(ImVec2(centroid.x - size.x * 0.5f, centroid.y - size.y * 0.5f), IM_COL32(245, 245, 245, 230), name.c_str());
+                    if(over) { found = true; hoveredChord = triad; hoveredCentre = middle || triad.same(centre); }
+                }
+        // The lattice's edges and its notes.
+        for(int j = -rows; j <= rows + 1; ++j)
+            for(int i = -cols; i <= cols + 1; ++i) {
+                const ImVec2 p = at(i, j);
+                if(p.x < o.x - edge || p.x > o.x + avail.x + edge || p.y < o.y - edge || p.y > o.y + avail.y + edge) continue;
+                dl->AddLine(p, at(i + 1, j), IM_COL32(20, 20, 24, 255), 1.5f);
+                dl->AddLine(p, at(i, j + 1), IM_COL32(20, 20, 24, 255), 1.5f);
+                dl->AddLine(at(i + 1, j), at(i, j + 1), IM_COL32(20, 20, 24, 255), 1.5f);
+                const int note = theory::tonnetzNote(origin, i, j);
+                const std::string label = harmonybox::pcName(note, key.flats());
+                const ImVec2 size = ImGui::CalcTextSize(label.c_str());
+                const bool inKey = key.contains(note);
+                dl->AddCircleFilled(p, size.x * 0.5f + 4.0f * scale, inKey ? IM_COL32(48, 48, 56, 255) : IM_COL32(32, 32, 36, 255));
+                dl->AddText(ImVec2(p.x - size.x * 0.5f, p.y - size.y * 0.5f), inKey ? IM_COL32(230, 230, 235, 255) : IM_COL32(150, 150, 155, 255), label.c_str());
+            }
+        dl->PopClipRect();
+        if(found) {
+            const int shared = common(hoveredChord, centre);
+            const std::string relation = hoveredCentre ? std::string("The centre's triad")
+                                       : shared == 2 ? "One note moves from " + nameOf(centre) + " (a shared edge: P, L or R)"
+                                       : std::to_string(shared) + " note" + (shared == 1 ? "" : "s") + " shared with " + nameOf(centre);
+            interact(hoveredChord, relation, hoveredCentre ? 0.0f : scoreOf(hoveredChord), hoveredCentre);
         }
     };
-    for(size_t i = 0; i < map.size(); ++i)
-        node("##chordMap" + std::to_string(i), map[i].chord, placed[i].pos, placed[i].halfWidth, placed[i].name, placed[i].numeral,
-             map[i].likely, map[i].relation, false);
-    {
-        const std::string name = nameOf(centre), numeral = harmonybox::roman(centre, key);
-        const float halfWidth = std::max(ImGui::CalcTextSize(name.c_str()).x, ImGui::CalcTextSize(numeral.c_str()).x) * 0.5f + 10.0f * scale;
-        node("##chordMapCentre", centre, mid, halfWidth, name, numeral, 0.0f, chordMapHasCentre ? "The centre" : "The centre: the chord before the cursor", true);
+
+    // ---- Functions: the key's chords by function and by where they come from ----
+    auto functions = [&]() {
+        const auto grid = theory::functionGrid(key, harmonySevenths);
+        std::vector<harmonybox::Chord> chords;
+        for(const auto& g : grid) chords.push_back(g.chord);
+        const auto scores = theory::likelyAfter(centre, chords, key);
+        static const char* const columnNames[3] = {"Tonic", "Subdominant", "Dominant"};
+        static const char* const rowNames[3] = {"In the key", "Borrowed", "Secondary,\nsubstitutes"};
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        const float avail = ImGui::GetContentRegionAvail().x;
+        const float labelWidth = 90.0f * scale, gap = 4.0f * scale;
+        const float columnWidth = (avail - labelWidth) / 3.0f;
+        float y = o.y;
+        for(int c = 0; c < 3; ++c) {
+            const ImVec2 size = ImGui::CalcTextSize(columnNames[c]);
+            dl->AddText(ImVec2(o.x + labelWidth + columnWidth * (c + 0.5f) - size.x * 0.5f, y), IM_COL32(220, 220, 225, 255), columnNames[c]);
+        }
+        y += ImGui::GetTextLineHeightWithSpacing() + gap;
+        for(int r = 0; r < 3; ++r) {
+            // Each column's chords flow and wrap in its width; the row is as tall as its tallest column.
+            float rowHeight = pillHeight;
+            std::vector<std::pair<size_t, ImVec2>> places;
+            for(int c = 0; c < 3; ++c) {
+                float x = 0.0f, line = 0.0f;
+                for(size_t k = 0; k < grid.size(); ++k) {
+                    if(grid[k].row != r || grid[k].column != c) continue;
+                    const float half = pillHalfWidth(nameOf(grid[k].chord), grid[k].label);
+                    if(x > 0.0f && x + 2.0f * half > columnWidth - gap) { x = 0.0f; line += pillHeight + gap; }
+                    places.push_back({k, ImVec2(o.x + labelWidth + columnWidth * c + gap + x + half, y + line + pillHeight * 0.5f)});
+                    x += 2.0f * half + gap;
+                }
+                rowHeight = std::max(rowHeight, line + pillHeight);
+            }
+            dl->AddRectFilled(ImVec2(o.x, y - gap * 0.5f), ImVec2(o.x + avail, y + rowHeight + gap * 0.5f), IM_COL32(255, 255, 255, r % 2 == 0 ? 10 : 4));
+            dl->AddText(ImVec2(o.x + 4.0f * scale, y + 2.0f * scale), IM_COL32(200, 200, 205, 220), rowNames[r]);
+            for(const auto& [k, pos] : places)
+                node("##chordMapGrid" + std::to_string(k), grid[k].chord, pos, pillHalfWidth(nameOf(grid[k].chord), grid[k].label), nameOf(grid[k].chord),
+                     grid[k].label, scores[k], std::string(columnNames[grid[k].column]) + " function, " +
+                     (r == 0 ? "in the key" : r == 1 ? "borrowed from the parallel mode" : "a secondary dominant or substitute"), false);
+            y += rowHeight + gap * 2.0f;
+        }
+        ImGui::SetCursorScreenPos(ImVec2(o.x, y));
+        ImGui::Dummy(ImVec2(1.0f, 1.0f));
+    };
+
+    // ---- Modes: each degree's chord in every mode on the key's tonic ----
+    auto modes = [&]() {
+        const auto table = theory::modalInterchange(key.tonic, harmonySevenths);
+        const auto own = theory::diatonicChords(key, harmonySevenths);
+        // Brightest to darkest, then the minor key's other two.
+        static const int order[] = {harmonybox::MODE_LYDIAN, harmonybox::MODE_MAJOR, harmonybox::MODE_MIXOLYDIAN, harmonybox::MODE_DORIAN,
+                                    harmonybox::MODE_MINOR, harmonybox::MODE_PHRYGIAN, harmonybox::MODE_LOCRIAN, harmonybox::MODE_HARMONIC,
+                                    harmonybox::MODE_MELODIC};
+        std::vector<harmonybox::Chord> chords;
+        for(const auto& row : table) for(const auto& c : row) chords.push_back(c);
+        const auto scores = theory::likelyAfter(centre, chords, key);
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        const float avail = ImGui::GetContentRegionAvail().x;
+        const float labelWidth = 104.0f * scale, gap = 3.0f * scale;
+        const float cellWidth = (avail - labelWidth) / 7.0f;
+        float y = o.y;
+        for(int d = 0; d < 7; ++d) {
+            const std::string number = std::to_string(d + 1);
+            const ImVec2 size = ImGui::CalcTextSize(number.c_str());
+            dl->AddText(ImVec2(o.x + labelWidth + cellWidth * (d + 0.5f) - size.x * 0.5f, y), IM_COL32(200, 200, 205, 220), number.c_str());
+        }
+        y += ImGui::GetTextLineHeightWithSpacing() + gap;
+        for(int mode : order) {
+            const bool current = mode == key.mode;
+            if(current) dl->AddRectFilled(ImVec2(o.x, y - gap * 0.5f), ImVec2(o.x + avail, y + pillHeight + gap * 0.5f), IM_COL32(170, 120, 60, 60), 3.0f);
+            const std::string label = harmonybox::pcName(key.tonic, key.flats()) + " " + harmonybox::modeNames()[mode];
+            dl->AddText(ImVec2(o.x + 4.0f * scale, y + (pillHeight - ImGui::GetFontSize()) * 0.5f), IM_COL32(220, 220, 225, current ? 255 : 200), label.c_str());
+            for(int d = 0; d < 7 && d < static_cast<int>(table[mode].size()); ++d) {
+                const auto& c = table[mode][d];
+                const bool inKey = std::any_of(own.begin(), own.end(), [&](const auto& k) { return k.same(c); });
+                const std::string name = nameOf(c), numeral = harmonybox::roman(c, key);
+                const float half = std::min(pillHalfWidth(name, numeral), cellWidth * 0.5f - gap);
+                node("##chordMapMode" + std::to_string(mode * 7 + d), c, ImVec2(o.x + labelWidth + cellWidth * (d + 0.5f), y + pillHeight * 0.5f), half, name,
+                     numeral, scores[static_cast<size_t>(mode * 7 + d)],
+                     "Degree " + std::to_string(d + 1) + " of " + label + (inKey ? " (the key has it)" : " (borrowed into " + theory::keyName(key) + ")"),
+                     false, inKey && !current);
+            }
+            y += pillHeight + gap * 2.0f;
+        }
+        ImGui::SetCursorScreenPos(ImVec2(o.x, y));
+        ImGui::Dummy(ImVec2(1.0f, 1.0f));
+    };
+
+    if(ImGui::BeginTabBar("##chordMapTabs")) {
+        if(ImGui::BeginTabItem("Neighbours")) { neighbours(); ImGui::EndTabItem(); }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Three rings round the centre: the key's chords, its colours, moves from the centre");
+        if(ImGui::BeginTabItem("Tonnetz")) { tonnetz(); ImGui::EndTabItem(); }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("The triads on the note lattice: neighbouring triangles share two notes (one note moves)");
+        if(ImGui::BeginTabItem("Functions")) { functions(); ImGui::EndTabItem(); }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("The key's chords by function (tonic, subdominant, dominant) and where they come from");
+        if(ImGui::BeginTabItem("Modes")) { modes(); ImGui::EndTabItem(); }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Each degree's chord in every mode on the key's tonic: what each mode lends the key");
+        ImGui::EndTabBar();
     }
-    ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + side));
-    ImGui::Dummy(ImVec2(1.0f, 1.0f));
     ImGui::End();
     chordMapOpen = open;
 }

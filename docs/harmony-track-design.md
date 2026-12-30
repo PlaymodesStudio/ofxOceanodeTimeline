@@ -661,8 +661,27 @@ Harmony row, opens it (one per Timeline window).
   to the playhead's bar.
 - Theory: `chordMap()` in `ofxOceanodeTimelineHarmony.h`, tested in
   `tests/harmony_regression.py`.
-- Not done: a Tonnetz layout; voice-led audition; likely-next from the
-  project's own songs or `chord_progressions.json`.
+- Tabs (2026-12-30): **Neighbours** (the rings above), **Tonnetz**,
+  **Functions**, **Modes**. All share the centre, the cursor, the step, 3/7
+  and the clicks (click hear, double-click write and go there, right-click
+  go there), and glow by the same score (`likelyAfter()`).
+  - *Tonnetz:* the triads on the note lattice (fifths to the right, major
+    thirds up-right, minor thirds up-left; an up-triangle major, a
+    down-triangle minor), the centre's triad in the middle (a seventh's
+    1-3-5; a chord with no major or minor triad: the key's tonic). Each edge
+    is a one-note move (P, L, R); triads with notes outside the key are
+    dimmer; notes of the key are brighter. Triads only (3/7 does not apply).
+    `tonnetzTriad()`, `tonnetzOrigin()`.
+  - *Functions:* columns tonic, subdominant, dominant; rows in the key,
+    borrowed from the parallel mode, and secondary dominants and substitutes
+    (V7 of each, subV7, vii°7, the Neapolitan, iv, I6 or a Picardy I).
+    `functionGrid()`.
+  - *Modes:* each degree's chord in all nine modes on the key's tonic,
+    brightest (Lydian) to darkest (Locrian), then harmonic and melodic
+    minor; the key's mode highlighted, chords the key already has faint.
+    `modalInterchange()`.
+- Not done: voice-led audition; likely-next from the project's own songs or
+  `chord_progressions.json`; a trail outside Neighbours.
 
 ## Load: ChordBox's saved progressions (2026-12-30)
 
