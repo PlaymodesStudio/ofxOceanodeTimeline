@@ -410,7 +410,9 @@ public:
     // ---- Macro tracks: clips that play a macro canvas's timeline ----
     // (Made by createTimelineTrack below, with the timeline placed.)
     // A clip on a macro track. A content length of 0 uses one pass of what
-    // the track plays (macroPassLength).
+    // the track plays (macroPassLength). It plays the pattern the placed
+    // timeline shows when that timeline uses more than one, else follows it
+    // (placedPattern -1).
     std::string createMacroClip(const std::string& trackId, double startBeat, double durationBeats = 0.0);
     std::string createMacroClip(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
                                 double startBeat, double durationBeats = 0.0);
@@ -447,12 +449,32 @@ public:
     // One pass of a macro timeline: the end of its last clip, at least a bar
     // of its own meter.
     double macroTimelineLength(const ofxOceanodeTimelineSequence& macroSequence) const;
+    // ...of one of its patterns (-1: the one it is on).
+    double macroTimelineLength(const ofxOceanodeTimelineSequence& macroSequence, int pattern) const;
     // One pass of what a timeline track's clips play: the longest of those
     // timelines (carriedTimelines), a bar of the host when there is none.
-    double macroPassLength(const ofxOceanodeTimelineSequence& host, const ofxOceanodeTimelineTrack& track);
-    // Gives a macro clip that pass as its content length. One lasting a
-    // whole number of passes is resized to as many. False: not a macro clip.
+    // pattern: the placed timeline's pattern a clip plays (-1: the one it is on).
+    double macroPassLength(const ofxOceanodeTimelineSequence& host, const ofxOceanodeTimelineTrack& track, int pattern = -1);
+    // Gives a macro clip that pass (of its pattern) as its content length.
+    // One lasting a whole number of passes is resized to as many. False:
+    // not a macro clip.
     bool fitMacroClipToPass(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId);
+    // The pattern a timeline clip plays (placedPattern), its content length
+    // fitted to that pattern's pass as fitMacroClipToPass does. False: not a
+    // timeline clip, or no change.
+    bool setPlacedPattern(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
+                          int pattern);
+    // ---- Arrangements: timelines placing a pattern timeline, clip by clip ----
+    // A new timeline on the same canvas ("<name> Song") with a track placing
+    // `patterns` and one clip per pattern it uses, in order, one pass each.
+    // {} when it cannot place it.
+    TimelineRef makeArrangement(const TimelineRef& patterns);
+    // The clips of a timeline track of `host` written out into a new pattern
+    // of the timeline they place (the one after its last): each clip's
+    // pattern, pass by pass, cut at the clip's end, as it plays. Clips that
+    // are reversed, stretched or start their content from an offset are
+    // left out (counted in `skipped`). The new pattern (-1: nothing written).
+    int printArrangement(ofxOceanodeTimelineSequence& host, const std::string& trackId, int* skipped = nullptr);
     // A timeline's beats per bar: the global meter for the root canvas's
     // default timeline while it is linked to the global transport, else its own.
     double beatsPerBarOf(const ofxOceanodeTimelineSequence& sequence) const;
@@ -617,6 +639,7 @@ public:
         std::vector<ofxOceanodeTimelineClipGroup> groups; // among the copied clips
         double firstBeat = 0.0; // Clips: where the earliest one starts
         int count = 0;          // tracks or clips copied
+        int pattern = 0;        // the pattern they were copied from (tracks: of their clips)
     };
     // Copies tracks (a folder with its contents; never the Macro Morphing
     // Track: its sources belong to its timeline). Returns how many.
@@ -625,6 +648,9 @@ public:
     int copyClips(const ofxOceanodeTimelineSequence& sequence,
                   const std::vector<std::pair<std::string, std::string>>& clips);
     const TrackClipboard& trackClipboard() const { return copied; }
+    // True when the copied clips came from another pattern of this timeline
+    // (pasted, they go back onto their own tracks: pasteClips' ontoOwnTracks).
+    bool clipboardFromOtherPattern(const ofxOceanodeTimelineSequence& sequence) const;
     // Pastes the copied tracks after `afterTrackId` (in its folder; empty:
     // at the end), with their targets, clips, note groups and clip groups.
     // A track that cannot be in that timeline is left out (a second Global
@@ -636,9 +662,12 @@ public:
     // spacing; the targets the track lacks are added to it. trackId empty:
     // onto new tracks (one per copied clip's track) at the end. A clip that
     // cannot go on that track (audio onto automation...) is left out.
-    // Returns the new clips (track id, clip id).
+    // Returns the new clips (track id, clip id). ontoOwnTracks: pasted into
+    // the timeline they were copied from, each clip goes onto the track it
+    // was copied from (trackId only for one that is gone): a copy between
+    // patterns.
     std::vector<std::pair<std::string, std::string>> pasteClips(ofxOceanodeTimelineSequence& sequence,
-        const std::string& trackId, double startBeat, std::string* skipped = nullptr);
+        const std::string& trackId, double startBeat, std::string* skipped = nullptr, bool ontoOwnTracks = false);
     // A parameter's right-click "Add to Timeline": a new clip driving it on
     // a track of that timeline (a new track when trackId is empty), a new
     // lane driving it in one of the track's clips, or one more target of an
@@ -790,6 +819,14 @@ public:
     // A timeline's play settings (nullptr: unknown timeline).
     const ofxOceanodeTimelinePlaySettings* playSettings(const TimelineRef& ref);
     void setPlaySettings(const TimelineRef& ref, const ofxOceanodeTimelinePlaySettings& settings);
+    // Patterns (ofxOceanodeTimelineSequence::pattern): the timeline's current
+    // pattern, 0-based (-1: unknown timeline), and switching to another, at
+    // once, playing or not: its tracks then hold that pattern's clips. Not an
+    // edit (no undo step; undoing an edit made in another pattern goes back
+    // to it). Saved with the timeline. False when nothing changed.
+    int getPattern(const TimelineRef& ref);
+    bool setPattern(const TimelineRef& ref, int pattern);
+    bool setPattern(ofxOceanodeTimelineSequence& sequence, int pattern);
     // A timeline's own colour (its scope bar's tint), the main one's
     // included; false when it keeps its kind's colour.
     bool customTimelineColor(const TimelineRef& ref, ofColor& color);
@@ -1789,6 +1826,8 @@ private:
         ofJson data;
         std::vector<ofxOceanodeTimelineTrack> tracks;
         std::vector<ofxOceanodeTimelineClipGroup> groups;
+        std::map<int, std::vector<ofxOceanodeTimelineClipGroup>> patternGroups;
+        int pattern = 0;
         ofxOceanodeTimelinePlaySettings play;
         ofxOceanodeTimelineHarmony harmony;
         uint64_t nextTrack = 1, nextBinding = 1, nextClip = 1, nextLane = 1, nextGroup = 1;
@@ -1837,6 +1876,10 @@ private:
         // timeSourceId). The track's clips of that source place it.
         std::string morphSource;
         std::string morphHost;
+        // A pattern of the timeline that clips placing it ask for
+        // (ofxOceanodeTimelineClip::placedPattern), as a copy of its own; -1:
+        // the timeline as it is (the pattern it is on).
+        int pattern = -1;
     };
     std::vector<PlayedMacro> playedMacros;
     // A macro timeline the main timeline reaches: through the macro track
@@ -1879,8 +1922,11 @@ private:
     // macro track or a skipped clip leave nothing open.
     std::unordered_map<const ofxOceanodeTimelineParameterBinding*, std::string> restWhenInactiveCache;
     void rebuildPlayedMacros();
-    const PlayedMacro* playedMacroAt(const std::string& canvas, const std::string& timeline, bool reversed = false) const;
-    const PlayedMacro* playedMacroAt(const ofxOceanodeTimelineTrack& track, bool reversed = false) const;
+    // pattern >= 0: that pattern's copy, else (none made: the timeline is on
+    // that pattern) the timeline's own.
+    const PlayedMacro* playedMacroAt(const std::string& canvas, const std::string& timeline, bool reversed = false,
+                                     int pattern = -1) const;
+    const PlayedMacro* playedMacroAt(const ofxOceanodeTimelineTrack& track, bool reversed = false, int pattern = -1) const;
     const PlayedMacro* playedMacroOf(const ofxOceanodeTimelineSequence& sequence) const;
     // A sequence as reversed macro clips play it: clips mirrored over length.
     void mirrorSequence(ofxOceanodeTimelineSequence& sequence, double length) const;
@@ -2196,7 +2242,8 @@ private:
     // settings): timeline.json, sequence.json, undo snapshots and clip files
     // all go through it. A sequence keeps its id, canvas and further
     // timelines across a read.
-    ofJson trackToJson(const ofxOceanodeTimelineTrack& track) const;
+    // currentPattern: the pattern of track.clips (its other patterns' clips are saved too).
+    ofJson trackToJson(const ofxOceanodeTimelineTrack& track, int currentPattern = 0) const;
     ofJson sequenceContentToJson(const ofxOceanodeTimelineSequence& sequence) const;
     void sequenceContentFromJson(ofxOceanodeTimelineSequence& sequence, const ofJson& json);
     // A canvas's timelines ("timelines", "nextTimelineNumber"), and back
@@ -2479,10 +2526,14 @@ private:
     // its BPM is the tempo of the timeline whose channel tracks it holds,
     // both ways (a change on either side reaches the other); its Track
     // Switch silences channel tracks (switchedOffTracks), as their M does,
-    // without touching what is saved. Never a timeline edit.
+    // without touching what is saved; its Pattern is the pattern of that
+    // timeline, both ways. Never a timeline edit.
     void serviceSongControls();
     struct SongTempoSeen { float control = 0.0f, tempo = 0.0f; };
     std::map<std::string, SongTempoSeen> songTempoSeen;   // by canvas
+    // Its Pattern (from 1), as BPM: the control and the timeline's pattern last seen.
+    struct SongPatternSeen { int control = 0, pattern = 0; };
+    std::map<std::string, SongPatternSeen> songPatternSeen; // by canvas
     std::set<std::string> switchedOffTracks;               // channelKey of each channel track off
     static std::string channelKey(const ofxOceanodeTimelineTrack& track) { return track.channelCanvas + "|" + track.channelSource; }
     bool isTrackSwitchedOff(const ofxOceanodeTimelineTrack& track) const {

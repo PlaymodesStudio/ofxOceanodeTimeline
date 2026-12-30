@@ -974,6 +974,66 @@ playhead. The node saves that it has the port, so its cable survives a
 project load. The port and separator go away when the timeline has no
 Marker Track.
 
+## Patterns
+
+A timeline holds several **patterns**, as FL Studio does: every pattern has
+the same tracks (their targets, instruments, mixer strips and settings), and
+each has clips of its own on them. The **Pattern** field in the scope bar
+picks the one shown and played (drag it, or double-click to type 1..99). A
+timeline starts on pattern 1 and, as long as it stays on pattern 1 with no
+other pattern used, works and saves exactly as before.
+
+- Switching keeps playing: from the next frame the tracks play the new
+  pattern's clips, and the old pattern's notes and gates are released.
+- Everything that edits, draws, exports or plays clips sees only the pattern
+  shown. A new pattern starts empty.
+- **Copy and paste between patterns**: select clips, Cmd+C, switch pattern,
+  Cmd+V with no track selected: each clip lands on the track it came from, at
+  the same beat (no new tracks). With a track selected, or within one
+  pattern, a paste works as before (onto that track, at the playhead).
+- Clip groups belong to their pattern. Duplicating a track, or copying it and
+  pasting it into another timeline, takes every pattern's clips along, each
+  pattern's onto the same pattern number.
+- A switch is not an edit (no undo step). Undoing an edit made in another
+  pattern goes back to that pattern.
+- Not paged: the Harmony track, the Wave tracks' volume and filter curves,
+  the BPM lane and the loop stay the same in every pattern.
+- **Song macro**: its **Pattern** router (a pin on the Song, from 1) is the
+  pattern of the Song's timeline, both ways: a cable or a hand on it switches
+  the timeline, and a switch made elsewhere shows on it. A Song made before
+  gets the router when its next channel track is made.
+
+The current pattern is saved as `"pattern"` (0-based) beside the timeline's
+id; another pattern's clips carry `"pattern"` among the track's clips. A
+file without either is all pattern 1.
+
+### Arranging patterns
+
+A song is a row of patterns on another timeline: an **arrangement**. Its
+timeline track places the pattern timeline, and each clip on it (a block)
+plays one pattern, from its start, whatever pattern the pattern timeline
+shows. Blocks move, copy, resize, repeat, mute and reverse like any clip; the
+change at a block's edge is exact (it is scheduled ahead like any clip edge).
+
+- **Make an arrangement**: right-click the Pattern field, **Make an
+  arrangement of these patterns**: a new timeline ("<name> Song") placing
+  this one, a block per pattern it uses, in order, and a window on it.
+  Placed, the pattern timeline is Dependent: it plays through the
+  arrangement (alone, it still plays its current pattern).
+- **A block's pattern**: its menu's **Pattern** field (sets every selected
+  block; 0 follows whatever the pattern timeline shows). The block says it
+  ("[P2]") and draws that pattern's clips. A new block takes the pattern
+  shown, once the timeline uses more than one. One pass of a block is its
+  pattern's length.
+- **Unfolded**, the arrangement shows the pattern timeline's rows; blocks of
+  another pattern than the one shown are dimmed and labelled, and a click on
+  one shows that pattern, to edit it there.
+- **Print**: a block's menu, **Print this track's arrangement into a new
+  pattern**, writes the whole song out as ordinary clips into a new pattern
+  of the pattern timeline (cut at each block's end), to edit by hand. Blocks
+  reversed, stretched or started from an offset are left out (it says how
+  many). One undo step on the pattern timeline.
+
 ## Several timelines, each with its clock source
 
 There is no main timeline, and no fixed Timeline window: every timeline
@@ -1046,6 +1106,8 @@ the timeline placing it.
 - **Meter**: the global time signature for a timeline linked to the global
   transport, else the timeline's own (edited in the player's **...** popup
   too).
+- **Pattern**: which set of clips the timeline's tracks hold (see
+  [Patterns](#patterns)).
 - **Loop**: the timeline's own, whatever its clock source (linked to the
   global transport, it wraps that transport's position in it; the transport
   itself runs on). The ruler edits the same one.

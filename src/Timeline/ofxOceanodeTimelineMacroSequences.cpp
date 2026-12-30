@@ -1076,6 +1076,7 @@ int ofxOceanodeTimelineManager::copyTracks(const ofxOceanodeTimelineSequence& se
                                            const std::vector<std::string>& trackIds) {
     TrackClipboard clipboard;
     clipboard.kind = TrackClipboard::Kind::Tracks;
+    clipboard.pattern = sequence.pattern;
     TimelineRef ref;
     if(refOf(sequence, ref)) { clipboard.canvas = normalizedCanvas(ref.canvas); clipboard.timeline = ref.timeline; }
     const std::set<std::string> chosen(trackIds.begin(), trackIds.end());
@@ -1112,6 +1113,7 @@ int ofxOceanodeTimelineManager::copyClips(const ofxOceanodeTimelineSequence& seq
                                           const std::vector<std::pair<std::string, std::string>>& clips) {
     TrackClipboard clipboard;
     clipboard.kind = TrackClipboard::Kind::Clips;
+    clipboard.pattern = sequence.pattern;
     TimelineRef ref;
     if(refOf(sequence, ref)) { clipboard.canvas = normalizedCanvas(ref.canvas); clipboard.timeline = ref.timeline; }
     const std::set<std::pair<std::string, std::string>> chosen(clips.begin(), clips.end());
@@ -1120,6 +1122,7 @@ int ofxOceanodeTimelineManager::copyClips(const ofxOceanodeTimelineSequence& seq
         if(track.isMorphTrack || track.isFolder) continue;
         ofxOceanodeTimelineTrack portable = track;
         portable.clips.clear();
+        portable.patternClips.clear(); // (only the copied clips)
         for(const auto& clip : track.clips)
             if(chosen.count({track.id, clip.id}) > 0) portable.clips.push_back(clip);
         if(portable.clips.empty()) continue;
@@ -1223,6 +1226,17 @@ std::vector<std::string> ofxOceanodeTimelineManager::pasteTracks(ofxOceanodeTime
         if(!copiedTrackFits(source, sequence, ref)) { dropped.insert(source.id); left.push_back(source.name); continue; }
         auto track = source;
         rebaseCopiedTrack(track, sequence, ref.canvas);
+        // Its clips are the copied pattern's: each pattern's go to the same
+        // pattern here, the one this timeline is on into its clips.
+        const bool realigned = clipboard.pattern != sequence.pattern;
+        if(realigned) {
+            if(!track.clips.empty()) track.patternClips[clipboard.pattern] = std::move(track.clips);
+            track.clips.clear();
+            if(const auto found = track.patternClips.find(sequence.pattern); found != track.patternClips.end()) {
+                track.clips = std::move(found->second);
+                track.patternClips.erase(found);
+            }
+        }
         const auto folder = tracks.find(source.parentId);
         track.parentId = folder != tracks.end() ? folder->second : parent;
         size_t index = sequence.tracks.size();
@@ -1231,8 +1245,9 @@ std::vector<std::string> ofxOceanodeTimelineManager::pasteTracks(ofxOceanodeTime
         const auto id = insertTrackCopy(sequence, std::move(track), source.name, index);
         if(id.empty()) { dropped.insert(source.id); left.push_back(source.name); continue; }
         tracks[source.id] = id;
+        // (The copied groups are the copied pattern's clips': only on that pattern.)
         const auto& pasted = getTrack(sequence, id)->clips;
-        for(size_t i = 0; i < source.clips.size() && i < pasted.size(); ++i)
+        for(size_t i = 0; !realigned && i < source.clips.size() && i < pasted.size(); ++i)
             clips[{source.id, source.clips[i].id}] = {id, pasted[i].id};
         previous = id;
         made.push_back(id);
@@ -1255,8 +1270,14 @@ std::vector<std::string> ofxOceanodeTimelineManager::pasteTracks(ofxOceanodeTime
     return made;
 }
 
+bool ofxOceanodeTimelineManager::clipboardFromOtherPattern(const ofxOceanodeTimelineSequence& sequence) const {
+    TimelineRef ref;
+    return copied.kind == TrackClipboard::Kind::Clips && copied.pattern != sequence.pattern && !copied.timeline.empty() &&
+           refOf(sequence, ref) && normalizedCanvas(ref.canvas) == copied.canvas && ref.timeline == copied.timeline;
+}
+
 std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::pasteClips(ofxOceanodeTimelineSequence& sequence,
-    const std::string& trackId, double startBeat, std::string* skipped) {
+    const std::string& trackId, double startBeat, std::string* skipped, bool ontoOwnTracks) {
     std::vector<std::pair<std::string, std::string>> made;
     if(copied.kind != TrackClipboard::Kind::Clips || !std::isfinite(startBeat)) return made;
     TimelineRef ref;
@@ -1264,13 +1285,18 @@ std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::pas
     const auto clipboard = copied;
     const double shift = std::max(0.0, startBeat) - clipboard.firstBeat;
     const bool sameCanvas = normalizedCanvas(ref.canvas) == clipboard.canvas;
+    const bool sameTimeline = sameCanvas && !clipboard.timeline.empty() && ref.timeline == clipboard.timeline;
     std::map<std::pair<std::string, std::string>, std::pair<std::string, std::string>> clips;
     std::vector<std::string> left;
     for(const auto& source : clipboard.tracks) {
+        // Onto its own track: the track it was copied from, when this
+        // timeline still has it (another pattern of the same timeline).
+        std::string target = trackId;
+        if(ontoOwnTracks && sameTimeline && getTrack(sequence, source.id) != nullptr) target = source.id;
         auto track = source;
         rebaseCopiedTrack(track, sequence, ref.canvas);
         for(auto& clip : track.clips) clip.startBeat = std::max(0.0, clip.startBeat + shift);
-        if(trackId.empty()) {
+        if(target.empty()) {
             // Onto a track of their own, as the copied one was.
             if(!copiedTrackFits(source, sequence, ref)) { left.push_back(source.name); continue; }
             const auto id = insertTrackCopy(sequence, std::move(track), source.name, sequence.tracks.size());
@@ -1282,7 +1308,7 @@ std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::pas
             }
             continue;
         }
-        auto* destination = getTrack(sequence, trackId);
+        auto* destination = getTrack(sequence, target);
         if(destination == nullptr || destination->isFolder) return made;
         // Audio onto audio, keyframes onto keyframes, a macro's passes onto
         // a track playing the same one; automation onto automation.
@@ -1298,7 +1324,7 @@ std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::pas
         std::map<std::string, std::string> bindings;
         std::set<std::string> added;
         for(const auto& binding : track.bindings) {
-            destination = getTrack(sequence, trackId);
+            destination = getTrack(sequence, target);
             std::string id;
             for(const auto& existing : destination->bindings)
                 if(existing.parameterPath == binding.parameterPath) { id = existing.id; break; }
@@ -1312,7 +1338,7 @@ std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::pas
             }
             bindings[binding.id] = id;
         }
-        destination = getTrack(sequence, trackId);
+        destination = getTrack(sequence, target);
         auto mapped = [&](const std::string& id) {
             const auto found = bindings.find(id);
             return found == bindings.end() ? std::string() : found->second;
@@ -1329,7 +1355,7 @@ std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::pas
             if(!fresh || copy.members().empty()) continue;
             size_t number = 1;
             do { copy.id = "timeline_notes_" + ofToString(number++); }
-            while(getNoteGroup(sequence, trackId, copy.id) != nullptr);
+            while(getNoteGroup(sequence, target, copy.id) != nullptr);
             destination->noteGroups.push_back(std::move(copy));
         }
         for(auto& clip : track.clips) {
@@ -1344,8 +1370,8 @@ std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::pas
                 }
             }
             const std::string sourceClipId = clip.id;
-            const std::string id = createClip(sequence, trackId, clip.name, clip.startBeat, clip.durationBeats);
-            auto* pasted = getClip(sequence, trackId, id);
+            const std::string id = createClip(sequence, target, clip.name, clip.startBeat, clip.durationBeats);
+            auto* pasted = getClip(sequence, target, id);
             if(pasted == nullptr) { left.push_back(clip.name); continue; }
             auto copy = clip;
             copy.id = id;
@@ -1359,13 +1385,13 @@ std::vector<std::pair<std::string, std::string>> ofxOceanodeTimelineManager::pas
                 lane.id = sequence.makeUniqueLaneId();
                 ++sequence.nextLaneNumber;
                 ofxOceanodeTimelineSyncLfoControlIds(lane);
-                if(auto* target = getClip(sequence, trackId, id)) target->lanes.push_back(std::move(lane));
+                if(auto* landed = getClip(sequence, target, id)) landed->lanes.push_back(std::move(lane));
             }
-            clips[{source.id, sourceClipId}] = {trackId, id};
-            made.emplace_back(trackId, id);
+            clips[{source.id, sourceClipId}] = {target, id};
+            made.emplace_back(target, id);
         }
         for(const auto& id : added)
-            if(const auto* binding = getBinding(sequence, trackId, id)) refreshTimelineFlag(sequence, binding->parameterPath);
+            if(const auto* binding = getBinding(sequence, target, id)) refreshTimelineFlag(sequence, binding->parameterPath);
     }
     for(const auto& group : clipboard.groups) {
         std::vector<std::pair<std::string, std::string>> members;
@@ -3251,12 +3277,12 @@ void ofxOceanodeTimelineManager::serviceSongControls() {
     std::map<std::string, std::vector<std::pair<TimelineRef, ofxOceanodeTimelineSequence*>>> byCanvas;
     for(const auto& entry : allTimelineSequences()) byCanvas[entry.first.canvas].push_back(entry);
     std::set<std::string> off;
-    std::set<std::string> songs;
+    std::set<std::string> songs, patternSongs;
     for(const auto& [canvasId, timelines] : byCanvas) {
         auto* canvas = canvasContainer(canvasId);
         if(canvas == nullptr) continue;
         const auto controls = provider->songControls(*canvas);
-        if(controls.bpm == nullptr && controls.trackSwitch == nullptr) continue;
+        if(controls.bpm == nullptr && controls.trackSwitch == nullptr && controls.pattern == nullptr) continue;
         // Track Switch: index i is the i-th channel track of these timelines,
         // in track order (folders, buses, returns and plain tracks not counted).
         if(controls.trackSwitch != nullptr && controls.trackSwitch->valueType() == typeid(std::vector<int>).name()) {
@@ -3268,6 +3294,30 @@ void ofxOceanodeTimelineManager::serviceSongControls() {
                     if(index < switches.size() && switches[index] == 0) off.insert(channelKey(track));
                     ++index;
                 }
+        }
+        // Pattern: the pattern of the Song's timeline (the first with channel
+        // tracks), shown from 1. A change of the control switches it; a switch
+        // elsewhere (the toolbar, an undo) is shown on it.
+        if(controls.pattern != nullptr && controls.pattern->valueType() == typeid(int).name()) {
+            ofxOceanodeTimelineSequence* songSequence = nullptr;
+            for(const auto& [ref, sequence] : timelines)
+                if(std::any_of(sequence->tracks.begin(), sequence->tracks.end(), [](const auto& t) { return t.isChannelTrack(); })) {
+                    songSequence = sequence;
+                    break;
+                }
+            if(songSequence == nullptr) songSequence = timelines.front().second;
+            auto& control = controls.pattern->cast<int>().getParameter();
+            patternSongs.insert(canvasId);
+            auto show = [&]() {
+                control.set(std::clamp(songSequence->pattern + 1, control.getMin(), control.getMax()));
+                songPatternSeen[canvasId] = {control.get(), songSequence->pattern};
+            };
+            const auto seen = songPatternSeen.find(canvasId);
+            if(seen == songPatternSeen.end()) show();   // first sight: the timeline's pattern stands
+            else if(control.get() != seen->second.control) {
+                setPattern(*songSequence, control.get() - 1);
+                songPatternSeen[canvasId] = {control.get(), songSequence->pattern};
+            } else if(songSequence->pattern != seen->second.pattern) show();
         }
         if(controls.bpm == nullptr || controls.bpm->valueType() != typeid(float).name()) continue;
         // BPM: the tempo of the Song's timeline.
@@ -3332,6 +3382,8 @@ void ofxOceanodeTimelineManager::serviceSongControls() {
     // Songs gone: seen afresh when they come back.
     for(auto it = songTempoSeen.begin(); it != songTempoSeen.end();)
         it = songs.count(it->first) > 0 ? std::next(it) : songTempoSeen.erase(it);
+    for(auto it = songPatternSeen.begin(); it != songPatternSeen.end();)
+        it = patternSongs.count(it->first) > 0 ? std::next(it) : songPatternSeen.erase(it);
     switchedOffTracks = std::move(off);
 }
 

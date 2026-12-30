@@ -14,6 +14,7 @@
 #include <unordered_set>
 #include <functional>
 #include <map>
+#include <tuple>
 #include <array>
 #include <memory>
 #include <optional>
@@ -430,6 +431,7 @@ private:
         bool clips = false;    // copied clips (else tracks)
         std::string trackId;   // tracks: after it; clips: onto it ("" new tracks)
         double beat = 0.0;     // clips: where the first one starts
+        bool ownTracks = false; // clips from another pattern: each onto its own track
     };
     TrackPasteRequest trackPaste;
     std::string pasteNotice; // what a paste left out, shown in a popup
@@ -632,6 +634,10 @@ private:
     // Back to the canvas at `depth` of the breadcrumb (0: the main canvas).
     void leaveScopesTo(size_t depth);
     void resetEditorForScope();
+    // The shown timeline switched pattern (the toolbar, its Song's Pattern
+    // router, an undo): its clips are others now, so no selection, drag or
+    // lane editor carries over. The clipboard stays (copy between patterns).
+    void resetEditorForPattern();
     // ---- Unfolded macro tracks: a macro's timeline edited in place ----
     // A macro track's timeline placed on the timeline shown: its sequence,
     // where its beats sit there (one repeat of one macro clip) and which
@@ -811,6 +817,13 @@ private:
                                                   const ofxOceanodeTimelineSequence& inner) const;
     mutable std::unordered_map<const ofxOceanodeTimelineSequence*, ofxOceanodeTimelineSequence> mirroredTimelines;
     mutable uint64_t mirroredTimelinesFrame = std::numeric_limits<uint64_t>::max();
+    // A timeline as a clip playing one of its patterns shows it (mirrored for
+    // a reversed clip): `inner` itself (or its mirror) when it is on that
+    // pattern or pattern is -1, else a copy switched to it, made once a frame.
+    ofxOceanodeTimelineSequence& patternTimeline(const ofxOceanodeTimelineManager& timeline,
+                                                 ofxOceanodeTimelineSequence& inner, int pattern, bool reversed) const;
+    mutable std::map<std::tuple<const ofxOceanodeTimelineSequence*, int, bool>, ofxOceanodeTimelineSequence> patternTimelines;
+    mutable uint64_t patternTimelinesFrame = std::numeric_limits<uint64_t>::max();
 
     // ---- Marker Track (ofxOceanodeTimelineTrack::isMarkerTrack) ----
     // Its markers are edited in the timeline shown (scope()), found by uid:
@@ -889,6 +902,8 @@ private:
     // between it and the roll (0: the default width).
     float pianoWindowPanelWidth = 0.0f;
     int projectChannelsAtEdit = 0;   // the project channel count when its field was grabbed
+    ofxOceanodeTimelineManager::TimelineRef patternSeenRef;   // the shown timeline's pattern last drawn
+    int patternSeen = -1;
     int projectChannelsToApply = 0;  // asked about in the "apply to every track" dialog
     // Space in it loops the clip: the timeline's loop as it was before, put
     // back when Space stops it there or the window closes.

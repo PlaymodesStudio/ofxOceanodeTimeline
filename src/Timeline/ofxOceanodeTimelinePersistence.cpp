@@ -599,7 +599,7 @@ void ofxOceanodeTimelineManager::bindingFromJson(const ofJson& bindingJson, ofxO
     binding.rowHeight = ofClamp(bindingJson.value("rowHeight", 28.0f), 20.0f, 300.0f);
 }
 
-ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& track) const {
+ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& track, int currentPattern) const {
     ofJson trackJson;
     trackJson["id"] = track.id;
     trackJson["name"] = track.name;
@@ -741,7 +741,7 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         });
     }
     trackJson["clips"] = ofJson::array();
-    for(const auto& clip : track.clips) {
+    auto clipToJson = [&](const ofxOceanodeTimelineClip& clip) {
         ofJson clipJson;
         clipJson["id"] = clip.id;
         clipJson["name"] = clip.name;
@@ -768,6 +768,7 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         }
         if(clip.macroSnapshot >= 0) clipJson["macroSnapshot"] = clip.macroSnapshot;
         if(clip.reversed) clipJson["reversed"] = true;
+        if(clip.placedPattern >= 0) clipJson["placedPattern"] = clip.placedPattern;
         if(track.isMorphTrack) {
             if(!clip.morphSource.empty()) clipJson["morphSource"] = clip.morphSource;
             // The transition into the clip: only what is not the default.
@@ -990,8 +991,21 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
             // written at clip and track level instead.
             clipJson["lanes"].push_back(std::move(laneJson));
         }
-        trackJson["clips"].push_back(std::move(clipJson));
-    }
+        return clipJson;
+    };
+    // Every pattern's clips, in pattern order whichever is current (so the
+    // content reads the same after a switch: undo history compares it), each
+    // saying its pattern (0-based) unless it is the first's. track.clips are
+    // those of currentPattern.
+    std::map<int, const std::vector<ofxOceanodeTimelineClip>*> byPattern;
+    for(const auto& [pattern, clips] : track.patternClips) byPattern[pattern] = &clips;
+    byPattern[currentPattern] = &track.clips;
+    for(const auto& [pattern, clips] : byPattern)
+        for(const auto& clip : *clips) {
+            auto clipJson = clipToJson(clip);
+            if(pattern != 0) clipJson["pattern"] = pattern;
+            trackJson["clips"].push_back(std::move(clipJson));
+        }
     return trackJson;
 }
 
@@ -1000,16 +1014,22 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
 ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimelineSequence& sequence) const {
     ofJson json;
     json["tracks"] = ofJson::array();
-    for(const auto& track : sequence.tracks) json["tracks"].push_back(trackToJson(track));
+    for(const auto& track : sequence.tracks) json["tracks"].push_back(trackToJson(track, sequence.pattern));
     json["clipGroups"] = ofJson::array();
-    for(const auto& group : sequence.clipGroups) {
+    auto groupToJson = [&](const ofxOceanodeTimelineClipGroup& group) {
         ofJson groupJson;
         groupJson["id"] = group.id;
         groupJson["members"] = ofJson::array();
         for(const auto& member : group.members)
             groupJson["members"].push_back({{"trackId", member.first}, {"clipId", member.second}});
         json["clipGroups"].push_back(std::move(groupJson));
-    }
+    };
+    // (Every pattern's groups, in pattern order: their clips are saved with
+    // the tracks. Which pattern is current is not content: sequenceToJson.)
+    std::map<int, const std::vector<ofxOceanodeTimelineClipGroup>*> groupsByPattern;
+    for(const auto& [pattern, groups] : sequence.patternClipGroups) groupsByPattern[pattern] = &groups;
+    groupsByPattern[sequence.pattern] = &sequence.clipGroups;
+    for(const auto& entry : groupsByPattern) for(const auto& group : *entry.second) groupToJson(group);
     json["play"] = playSettingsToJson(sequence.play);
     // Its harmony track, only when it has one (older files stay as they were).
     if(!sequence.harmony.empty()) {
@@ -1233,6 +1253,8 @@ void ofxOceanodeTimelineManager::fromJson(const ofJson& input) {
 void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequence& sequence, const ofJson& json) {
     sequence.tracks.clear();
     sequence.clipGroups.clear();
+    sequence.patternClipGroups.clear();
+    sequence.pattern = 0;
     sequence.play = {};
     sequence.harmony = {};
     if(json.is_object() && json.contains("harmony") && json["harmony"].is_object()) {
@@ -1337,6 +1359,8 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
     // loads, and consulted when resolving a group's members afterwards.
     std::map<std::string, std::string> loadedTrackIdRemap;
     std::map<std::string, std::string> loadedClipIdRemap;
+    // The clips of a pattern other than the current one, by their id here: their pattern.
+    std::map<std::string, int> loadedClipPattern;
     auto uniqueLoadedId = [&](std::string candidate, const char* prefix,
                               uint64_t& counter, std::set<std::string>& usedIds) {
         if(!candidate.empty() && usedIds.insert(candidate).second) return candidate;
@@ -1599,6 +1623,7 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 }
                 clip.macroSnapshot = clipJson.value("macroSnapshot", -1);
                 clip.reversed = clipJson.value("reversed", false);
+                clip.placedPattern = std::clamp(clipJson.value("placedPattern", -1), -1, ofxOceanodeTimelineSequence::kMaxPatterns - 1);
                 if(track.isMorphTrack) {
                     clip.morphSource = clipJson.value("morphSource", std::string());
                     clip.reversed = false; // a source's graph only runs forwards
@@ -2068,6 +2093,10 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                         clip.lanes.push_back(std::move(lane));
                     }
                 }
+                // Another pattern's clip: set aside once everything is read.
+                if(clipJson.contains("pattern") && clipJson["pattern"].is_number_integer())
+                    loadedClipPattern[clip.id] = std::clamp(clipJson["pattern"].get<int>(), 0,
+                                                            ofxOceanodeTimelineSequence::kMaxPatterns - 1);
                 track.clips.push_back(std::move(clip));
             }
         }
@@ -2281,6 +2310,35 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
     for(const auto& group : sequence.clipGroups) sequence.nextGroupNumber = nextAfter(group.id, sequence.nextGroupNumber);
 
     if(json.contains("play") && json["play"].is_object()) playSettingsFromJson(json["play"], sequence.play);
+
+    // Patterns: the clips read are all on their tracks; those of a pattern
+    // other than the current one (a clip saying none is the first's) go
+    // aside, with the groups whose clips they are.
+    const int current = json.contains("pattern") && json["pattern"].is_number_integer()
+        ? std::clamp(json["pattern"].get<int>(), 0, ofxOceanodeTimelineSequence::kMaxPatterns - 1) : 0;
+    sequence.pattern = current;
+    if(!loadedClipPattern.empty() || current != 0) {
+        auto patternOf = [&](const std::string& clipId) {
+            const auto found = loadedClipPattern.find(clipId);
+            return found == loadedClipPattern.end() ? 0 : found->second;
+        };
+        for(auto& track : sequence.tracks) {
+            std::vector<ofxOceanodeTimelineClip> kept;
+            for(auto& clip : track.clips) {
+                const int pattern = patternOf(clip.id);
+                if(pattern == current) kept.push_back(std::move(clip));
+                else track.patternClips[pattern].push_back(std::move(clip));
+            }
+            track.clips = std::move(kept);
+        }
+        std::vector<ofxOceanodeTimelineClipGroup> keptGroups;
+        for(auto& group : sequence.clipGroups) {
+            const int pattern = group.members.empty() ? 0 : patternOf(group.members.front().second);
+            if(pattern == current) keptGroups.push_back(std::move(group));
+            else sequence.patternClipGroups[pattern].push_back(std::move(group));
+        }
+        sequence.clipGroups = std::move(keptGroups);
+    }
 }
 namespace {
 
@@ -2640,6 +2698,8 @@ ofJson ofxOceanodeTimelineManager::sequenceToJson(const ofxOceanodeTimelineSeque
     ofJson json = sequenceContentToJson(sequence);
     json["version"] = kPresetVersion;
     if(!sequence.timelineId.empty()) json["id"] = sequence.timelineId;
+    // The current pattern, only when not the first (older files stay as they were).
+    if(sequence.pattern != 0) json["pattern"] = sequence.pattern;
     const auto transport = playTransportToJson(sequence.play);
     json["tempo"] = transport["tempo"];
     json["loop"] = transport["loop"];

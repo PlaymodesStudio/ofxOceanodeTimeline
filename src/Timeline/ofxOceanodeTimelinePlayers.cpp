@@ -1196,9 +1196,15 @@ std::string ofxOceanodeTimelineManager::createMacroClip(ofxOceanodeTimelineSeque
     if(track == nullptr || !track->isMacroTrack()) return std::string();
     // One pass of what the track plays, in beats: it follows the host's tempo
     // beat for beat.
-    const double length = macroPassLength(sequence, *track);
+    // The pattern the placed timeline shows, once it uses several (an
+    // arrangement's block); else it follows the timeline.
+    int pattern = -1;
+    if(const auto* placed = placedTimeline(sequence, *track); placed != nullptr && placed->lastUsedPattern() > 0)
+        pattern = placed->pattern;
+    const double length = macroPassLength(sequence, *track, pattern);
     const auto id = createClip(sequence, trackId, track->name, startBeat, durationBeats > 0.0 ? durationBeats : length);
     if(auto* clip = getClip(sequence, trackId, id)) {
+        clip->placedPattern = pattern;
         clip->contentDurationBeats = length;
         clip->contentStretch = 1.0;
         clip->repeatContent = true;
@@ -1241,11 +1247,14 @@ bool ofxOceanodeTimelineManager::syncMacroTrackNames(ofxOceanodeTimelineSequence
 }
 
 double ofxOceanodeTimelineManager::macroPassLength(const ofxOceanodeTimelineSequence& host,
-                                                   const ofxOceanodeTimelineTrack& track) {
+                                                   const ofxOceanodeTimelineTrack& track, int pattern) {
     // The longest of the timelines its clips play: a macro placed as a whole
     // plays every timeline of the macro, whichever of them the track names.
+    // (The pattern is the placed one's, the first; the carried ones play as they are.)
     double length = 0.0;
-    for(const auto* played : carriedTimelines(host, track)) length = std::max(length, macroTimelineLength(*played));
+    const auto carried = carriedTimelines(host, track);
+    for(size_t i = 0; i < carried.size(); ++i)
+        length = std::max(length, macroTimelineLength(*carried[i], i == 0 ? pattern : -1));
     return length > 0.0 ? length : beatsPerBarOf(host);
 }
 
@@ -1259,12 +1268,122 @@ bool ofxOceanodeTimelineManager::fitMacroClipToPass(ofxOceanodeTimelineSequence&
     // new pass.
     const double passes = clip->durationBeats / std::max(1e-9, ofxOceanodeTimelineClipTime::cycleDuration(*clip));
     const double wholePasses = std::round(passes);
-    clip->contentDurationBeats = macroPassLength(sequence, *track);
+    clip->contentDurationBeats = macroPassLength(sequence, *track, clip->placedPattern);
     if(wholePasses >= 1.0 && std::abs(passes - wholePasses) < 1e-6)
         clip->durationBeats = wholePasses * ofxOceanodeTimelineClipTime::cycleDuration(*clip);
     invalidateEvaluationIndexes();
     invalidateSchedule();
     return true;
+}
+
+bool ofxOceanodeTimelineManager::setPlacedPattern(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                  const std::string& clipId, int pattern) {
+    const auto* track = getTrack(sequence, trackId);
+    auto* clip = getClip(sequence, trackId, clipId);
+    if(track == nullptr || clip == nullptr || !track->isMacroTrack()) return false;
+    pattern = std::clamp(pattern, -1, ofxOceanodeTimelineSequence::kMaxPatterns - 1);
+    if(clip->placedPattern == pattern) return false;
+    clip->placedPattern = pattern;
+    // A pass of that pattern (a whole number of passes stays as many).
+    fitMacroClipToPass(sequence, trackId, clipId);
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return true;
+}
+
+ofxOceanodeTimelineManager::TimelineRef ofxOceanodeTimelineManager::makeArrangement(const TimelineRef& patterns) {
+    auto* placed = timelineFor(patterns);
+    if(placed == nullptr) return {};
+    const auto patternList = placed->usedPatterns();
+    const std::string name = timelineName(patterns);
+    const TimelineRef song = addTimeline(patterns.canvas, (name.empty() ? std::string("Patterns") : name) + " Song");
+    auto* host = timelineFor(song);
+    if(host == nullptr) return {};
+    // (Placed from its own canvas: ".")
+    const auto track = createTimelineTrack(*host, TimelineRef{patterns.canvas, placed->timelineId});
+    if(track.empty()) { removeTimeline(song); return {}; }
+    if(auto* made = getTrack(*host, track)) made->name = name.empty() ? std::string("Patterns") : name;
+    double at = 0.0;
+    for(const int pattern : patternList.empty() ? std::vector<int>{0} : patternList) {
+        const auto clip = createMacroClip(*host, track, at);
+        if(clip.empty()) continue;
+        setPlacedPattern(*host, track, clip, pattern);
+        if(auto* made = getClip(*host, track, clip)) {
+            made->name = "P" + ofToString(pattern + 1);
+            at = made->startBeat + made->durationBeats;
+        }
+    }
+    invalidateEvaluationIndexes();
+    return song;
+}
+
+int ofxOceanodeTimelineManager::printArrangement(ofxOceanodeTimelineSequence& host, const std::string& trackId, int* skipped) {
+    if(skipped != nullptr) *skipped = 0;
+    const auto* track = getTrack(host, trackId);
+    if(track == nullptr || !track->isMacroTrack()) return -1;
+    auto* placed = placedTimeline(host, *track);
+    if(placed == nullptr) return -1;
+    const int target = placed->lastUsedPattern() + 1;
+    if(target >= ofxOceanodeTimelineSequence::kMaxPatterns) return -1;
+    auto clips = track->clips;   // (by value: the placed timeline may be the host's canvas's)
+    std::sort(clips.begin(), clips.end(), [](const auto& a, const auto& b) { return a.startBeat < b.startBeat; });
+    constexpr double kEpsilon = 1e-9;
+    bool wrote = false;
+    for(const auto& block : clips) {
+        if(block.muted) continue;
+        const double offset = ofxOceanodeTimelineClipTime::contentOffset(block);
+        const double stretch = ofxOceanodeTimelineClipTime::effectiveStretch(block);
+        if(block.reversed || offset > kEpsilon || std::abs(stretch - 1.0) > 1e-6) {
+            if(skipped != nullptr) ++*skipped;
+            continue;
+        }
+        const int pattern = block.placedPattern >= 0 ? block.placedPattern : placed->pattern;
+        const double end = block.startBeat + block.durationBeats;
+        const double cycle = std::max(1.0 / 24.0, block.repeatContent ? ofxOceanodeTimelineClipTime::sourceDuration(block)
+                                                                        : block.durationBeats);
+        for(double passStart = block.startBeat; passStart < end - kEpsilon; passStart += cycle) {
+            const double windowEnd = std::min(passStart + cycle, end);
+            for(auto& innerTrack : placed->tracks) {
+                // (The source and the destination are other patterns: the
+                // destination's vector may grow while the source is read.)
+                auto& destination = innerTrack.patternClips[target];
+                const std::vector<ofxOceanodeTimelineClip>* source = &innerTrack.clips;
+                if(pattern != placed->pattern) {
+                    const auto found = innerTrack.patternClips.find(pattern);
+                    if(found == innerTrack.patternClips.end()) continue;
+                    source = &found->second;
+                }
+                for(size_t i = 0; i < source->size(); ++i) {
+                    auto copy = (*source)[i];
+                    if(copy.startBeat >= cycle - kEpsilon) continue;   // past one pass of the block
+                    copy.startBeat += passStart;
+                    if(copy.startBeat >= windowEnd - kEpsilon) continue;
+                    if(copy.startBeat + copy.durationBeats > windowEnd + kEpsilon && !innerTrack.isWaveTrack) {
+                        // Cut at the block's end, its content at the same speed.
+                        copy.contentStretch = ofxOceanodeTimelineClipTime::effectiveStretch(copy);
+                        copy.repeatContent = true;
+                        copy.durationBeats = windowEnd - copy.startBeat;
+                    }
+                    copy.id = placed->makeUniqueClipId();
+                    ++placed->nextClipNumber;
+                    for(auto& lane : copy.lanes) {
+                        lane.id = placed->makeUniqueLaneId();
+                        ++placed->nextLaneNumber;
+                        ofxOceanodeTimelineSyncLfoControlIds(lane);
+                    }
+                    destination.push_back(std::move(copy));
+                    wrote = true;
+                }
+            }
+        }
+    }
+    for(auto& innerTrack : placed->tracks) {
+        const auto found = innerTrack.patternClips.find(target);
+        if(found != innerTrack.patternClips.end() && found->second.empty()) innerTrack.patternClips.erase(found);
+    }
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return wrote ? target : -1;
 }
 
 std::string ofxOceanodeTimelineManager::createMacroClip(const std::string& trackId, double startBeat, double durationBeats) {
@@ -1338,7 +1457,7 @@ bool ofxOceanodeTimelineManager::heldPlayheadBeat(const TimelineRef& given, doub
                         if(clip.muted || ofxOceanodeTimelineClipChanceSilenced(clip, outerContext)) continue;
                         const double end = clip.startBeat + std::max(1.0 / 24.0, clip.durationBeats);
                         if(end > at + 1e-9 || end <= latestEnd) continue;
-                        const auto* played = manager.playedMacroAt(track, clip.reversed);
+                        const auto* played = manager.playedMacroAt(track, clip.reversed, clip.placedPattern);
                         if(played == nullptr || played->canvas != ref.canvas) continue;
                         // The clip places it, or carries it with the placed
                         // timeline of its macro (placed as a whole).

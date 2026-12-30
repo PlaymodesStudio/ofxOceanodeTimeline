@@ -1062,6 +1062,10 @@ struct ofxOceanodeTimelineClip {
     // itself is shared and stays as written). Other clips reverse by
     // rewriting their content (reverseClip); Wave clips use waveReverse.
     bool reversed = false;
+    // A clip of a timeline track: the pattern of the placed timeline it plays
+    // (ofxOceanodeTimelineSequence::pattern, 0-based), whichever pattern that
+    // timeline shows; -1: the one it is on. Arrangements: blocks of patterns.
+    int placedPattern = -1;
     // A clip of a Macro Morphing Track (ofxOceanodeTimelineTrack::isMorphTrack)
     // plays one source of the track's engine: that source's id there. Where
     // it overlaps the clip before it, the two are in transition: morphIn says
@@ -1523,7 +1527,13 @@ struct ofxOceanodeTimelineTrack {
     bool muted = false;
     bool solo = false;
     std::vector<ofxOceanodeTimelineParameterBinding> bindings;
+    // The clips of the timeline's current pattern (ofxOceanodeTimelineSequence::pattern):
+    // everything that edits, draws or plays clips sees only these.
     std::vector<ofxOceanodeTimelineClip> clips;
+    // The other patterns' clips, by pattern (0-based), kept aside until the
+    // timeline switches to them (switchPattern swaps them with clips). No
+    // entry for an empty pattern, nor for the current one.
+    std::map<int, std::vector<ofxOceanodeTimelineClip>> patternClips;
     std::vector<ofxOceanodeTimelineNoteGroup> noteGroups;
     // A Wave Track is created via ofxOceanodeTimelineManager::createWaveTrack
     // and never gets any bindings -- it isn't automation for a parameter at
@@ -2268,6 +2278,22 @@ public:
     ofxOceanodeTimelinePlaySettings play;
     // Its id within its canvas ("tl_N"; empty for a copy or a scratch sequence).
     std::string timelineId;
+    // Patterns: every track is common to all of them; each pattern holds
+    // its own clips on those tracks (and its own clip groups). The current
+    // one (0-based, shown as 1..) is in each track's clips, the others in
+    // patternClips. A timeline that never switches is pattern 0 and saves
+    // as before.
+    static constexpr int kMaxPatterns = 99;
+    int pattern = 0;
+    std::map<int, std::vector<ofxOceanodeTimelineClipGroup>> patternClipGroups;
+    // Makes `next` the current pattern: each track's clips go aside and the
+    // next pattern's come in (empty when it has none yet). Data only: the
+    // manager's setPattern also refreshes playback.
+    void switchPattern(int next);
+    // The highest pattern holding a clip, the current one included (0: none other).
+    int lastUsedPattern() const;
+    // Every pattern holding a clip, in order (the current one included).
+    std::vector<int> usedPatterns() const;
 
     // Linear lookups by id (nullptr when missing).
     ofxOceanodeTimelineTrack* findTrack(const std::string& trackId);

@@ -137,6 +137,8 @@ ofxOceanodeTimelineManager::SequenceSnapshot ofxOceanodeTimelineManager::capture
     snapshot.data = sequenceContentToJson(sequence);
     snapshot.tracks = sequence.tracks;
     snapshot.groups = sequence.clipGroups;
+    snapshot.patternGroups = sequence.patternClipGroups;
+    snapshot.pattern = sequence.pattern;
     snapshot.play = sequence.play;
     snapshot.harmony = sequence.harmony;
     snapshot.nextTrack = sequence.nextTrackNumber;
@@ -152,6 +154,8 @@ ofxOceanodeTimelineManager::SequenceSnapshot ofxOceanodeTimelineManager::capture
             binding.liveOverrideValue.clear();
         }
         for(const auto& clip : track.clips) snapshot.bytes += clip.waveformPeaks.size() * sizeof(float);
+        for(const auto& stored : track.patternClips)
+            for(const auto& clip : stored.second) snapshot.bytes += clip.waveformPeaks.size() * sizeof(float);
     }
     return snapshot;
 }
@@ -165,6 +169,8 @@ void ofxOceanodeTimelineManager::restoreSequence(ofxOceanodeTimelineSequence& se
     const bool free = sequence.play.free;
     sequence.tracks = snapshot.tracks;
     sequence.clipGroups = snapshot.groups;
+    sequence.patternClipGroups = snapshot.patternGroups;
+    sequence.pattern = snapshot.pattern;   // (the pattern the edit was made in)
     sequence.play = snapshot.play;
     sequence.harmony = snapshot.harmony;
     sequence.play.free = free; // the clock source is not undone (its player would change hands)

@@ -167,6 +167,8 @@ public:
     // the timeline reads each update. bpm (float): the tempo of the timeline
     // whose tracks it holds, both ways; trackSwitch (int vector): one value
     // per channel track in track order, 0 silences it (past the end: on).
+    // pattern (int, from 1): the pattern the Song's timeline plays
+    // (ofxOceanodeTimelineSequence::pattern), both ways.
     // The transpose (float, semitones) is the audio addon's own: it moves
     // the notes its notes' nodes pass on. Their Values; nullptr for one the
     // Song lacks (a Song made before them), all nullptr with no Song.
@@ -175,6 +177,7 @@ public:
         ofxOceanodeAbstractParameter* bpm = nullptr;
         ofxOceanodeAbstractParameter* transpose = nullptr;
         ofxOceanodeAbstractParameter* trackSwitch = nullptr;
+        ofxOceanodeAbstractParameter* pattern = nullptr;
     };
     virtual SongControls songControls(ofxOceanodeContainer& /*canvas*/) { return {}; }
     // A new bus or return at the end, named and coloured (a return: a shared

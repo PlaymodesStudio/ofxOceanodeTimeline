@@ -887,7 +887,8 @@ std::vector<ofxOceanodeTimelineManager::PlayedSequence> ofxOceanodeTimelineManag
                 // A reversed clip plays the mirrored copy, its content read
                 // from the end of this clip's content (sequence beat z here is
                 // mirrorLength - content + z there).
-                const auto* played = morphTrack ? nullptr : playedMacroAt(track, clip.reversed);
+                // (And the pattern it asks for: that pattern's copy.)
+                const auto* played = morphTrack ? nullptr : playedMacroAt(track, clip.reversed, clip.placedPattern);
                 if(played == nullptr && !morphTrack) continue;
                 // The clip places the track's timeline and, a macro placed as
                 // a whole, the timelines of that macro no track places.
@@ -896,14 +897,14 @@ std::vector<ofxOceanodeTimelineManager::PlayedSequence> ofxOceanodeTimelineManag
                     // (Nothing while its source is not live.)
                     if(clip.morphSource.empty()) continue;
                     for(const auto& other : playedMacros)
-                        if(other.reversed == clip.reversed && other.morphSource == clip.morphSource &&
+                        if(other.reversed == clip.reversed && other.pattern < 0 && other.morphSource == clip.morphSource &&
                            other.morphHost == morphHost) carried.push_back(&other);
                     if(carried.empty()) continue;
                 } else {
                     carried.push_back(played);
                     for(const auto& other : playedMacros)
-                        if(&other != played && other.reversed == played->reversed && other.canvas == played->canvas &&
-                           other.inheritsFrom == played->timeline) carried.push_back(&other);
+                        if(&other != played && other.reversed == played->reversed && other.pattern < 0 &&
+                           other.canvas == played->canvas && other.inheritsFrom == played->timeline) carried.push_back(&other);
                 }
                 const double windowStart = std::max(from, start), windowEnd = std::min(to, end);
                 const int64_t firstCycle = clip.repeatContent
@@ -1142,12 +1143,88 @@ void ofxOceanodeTimelineManager::rebuildPlayedMacros() {
         playedMacros.push_back(std::move(played));
         playedMacros.push_back(std::move(mirrored));
     }
+    // Patterns: each pattern that clips placing a timeline ask for, other
+    // than the one it is on, gets copies of its own (forward and mirrored),
+    // made from the timeline as kept (switched, then made absolute: every
+    // pattern's clips as written).
+    std::map<std::pair<std::string, std::string>, std::set<int>> wanted;
+    auto ask = [&](const ofxOceanodeTimelineTrack& track) {
+        if(!track.isMacroTrack()) return;
+        const std::pair<std::string, std::string> key{track.macroCanvas == "." ? std::string() : track.macroCanvas, track.macroTimeline};
+        auto add = [&](const std::vector<ofxOceanodeTimelineClip>& clips) {
+            for(const auto& clip : clips) if(clip.placedPattern >= 0) wanted[key].insert(clip.placedPattern);
+        };
+        add(track.clips);
+        for(const auto& stored : track.patternClips) add(stored.second);
+    };
+    for(const auto& track : playedSequence.tracks) ask(track);
+    const size_t defaults = playedMacros.size();
+    for(size_t i = 0; i < defaults; ++i)
+        if(!playedMacros[i].reversed) for(const auto& track : playedMacros[i].sequence->tracks) ask(track);
+    if(wanted.empty()) return;
+    const auto sources = collectMacroSources();
+    for(size_t i = 0; i < sources.size() && 2 * i < defaults; ++i) {
+        const auto& source = sources[i];
+        // (Its fields by value: the copies below grow the list.)
+        PlayedMacro forward;
+        {
+            const auto& own = playedMacros[forwardIndex[i]];
+            forward.macroContainer = own.macroContainer;
+            forward.canvas = own.canvas;
+            forward.timeline = own.timeline;
+            forward.inheritsFrom = own.inheritsFrom;
+            forward.morphSource = own.morphSource;
+            forward.outerLatencyMs = own.outerLatencyMs;
+        }
+        const auto found = wanted.find({forward.canvas, forward.timeline});
+        if(found == wanted.end() || !forward.morphSource.empty()) continue;
+        for(const int pattern : found->second) {
+            if(pattern == source.sequence->pattern) continue; // the copy above is that pattern
+            PlayedMacro copy;
+            copy.macroContainer = forward.macroContainer;
+            copy.canvas = forward.canvas;
+            copy.timeline = forward.timeline;
+            copy.inheritsFrom = forward.inheritsFrom;
+            copy.outerLatencyMs = forward.outerLatencyMs;
+            copy.pattern = pattern;
+            auto switched = *source.sequence;
+            switched.switchPattern(pattern);
+            const double length = macroTimelineLength(switched);
+            copy.sequence = std::make_unique<ofxOceanodeTimelineSequence>(std::move(switched));
+            copy.sequence->base = nullptr;
+            makeAbsolute(*copy.sequence, source.canvas);
+            PlayedMacro mirrored;
+            mirrored.macroContainer = copy.macroContainer;
+            mirrored.canvas = copy.canvas;
+            mirrored.timeline = copy.timeline;
+            mirrored.inheritsFrom = copy.inheritsFrom;
+            mirrored.outerLatencyMs = copy.outerLatencyMs;
+            mirrored.pattern = pattern;
+            mirrored.reversed = true;
+            mirrored.mirrorLength = length;
+            mirrored.sequence = std::make_unique<ofxOceanodeTimelineSequence>(*copy.sequence);
+            mirrorSequence(*mirrored.sequence, mirrored.mirrorLength);
+            playedMacros.push_back(std::move(copy));
+            playedMacros.push_back(std::move(mirrored));
+        }
+    }
 }
 
 double ofxOceanodeTimelineManager::macroTimelineLength(const ofxOceanodeTimelineSequence& macroSequence) const {
     double end = 0.0;
     for(const auto& track : macroSequence.tracks)
         for(const auto& clip : track.clips) end = std::max(end, clip.startBeat + clip.durationBeats);
+    return std::max(beatsPerBarOf(macroSequence), end);
+}
+
+double ofxOceanodeTimelineManager::macroTimelineLength(const ofxOceanodeTimelineSequence& macroSequence, int pattern) const {
+    if(pattern < 0 || pattern == macroSequence.pattern) return macroTimelineLength(macroSequence);
+    double end = 0.0;
+    for(const auto& track : macroSequence.tracks) {
+        const auto found = track.patternClips.find(pattern);
+        if(found == track.patternClips.end()) continue;
+        for(const auto& clip : found->second) end = std::max(end, clip.startBeat + clip.durationBeats);
+    }
     return std::max(beatsPerBarOf(macroSequence), end);
 }
 
@@ -1184,17 +1261,24 @@ const ofxOceanodeTimelineManager::PlayedMacro* ofxOceanodeTimelineManager::playe
 
 const ofxOceanodeTimelineManager::PlayedMacro* ofxOceanodeTimelineManager::playedMacroAt(const std::string& canvas,
                                                                                          const std::string& timeline,
-                                                                                         bool reversed) const {
-    for(const auto& played : playedMacros)
-        if(played.canvas == canvas && played.timeline == timeline && played.reversed == reversed) return &played;
-    return nullptr;
+                                                                                         bool reversed, int pattern) const {
+    const PlayedMacro* own = nullptr;
+    for(const auto& played : playedMacros) {
+        if(played.canvas != canvas || played.timeline != timeline || played.reversed != reversed) continue;
+        if(pattern >= 0 && played.pattern == pattern) return &played;
+        if(played.pattern < 0 && own == nullptr) {
+            own = &played;
+            if(pattern < 0) return own;
+        }
+    }
+    return own;
 }
 
 // A played track's macroCanvas is absolute ("." the root canvas: copies of
 // the root's timelines keep it relative).
 const ofxOceanodeTimelineManager::PlayedMacro* ofxOceanodeTimelineManager::playedMacroAt(
-        const ofxOceanodeTimelineTrack& track, bool reversed) const {
-    return playedMacroAt(track.macroCanvas == "." ? std::string() : track.macroCanvas, track.macroTimeline, reversed);
+        const ofxOceanodeTimelineTrack& track, bool reversed, int pattern) const {
+    return playedMacroAt(track.macroCanvas == "." ? std::string() : track.macroCanvas, track.macroTimeline, reversed, pattern);
 }
 
 std::vector<ofxOceanodeTimelineSequence*> ofxOceanodeTimelineManager::evaluatedSequences() const {
@@ -3120,6 +3204,7 @@ uint64_t ofxOceanodeTimelineManager::sequenceSignature(const ofxOceanodeTimeline
         for(const auto& tension : play.bpmTensions) { hash.add(tension.inflection); hash.add(tension.steepness); }
         hash.add(play.timeSignatureNumerator); hash.add(play.timeSignatureDenominator);
     }
+    hash.add(sequence.pattern); // (its clips are the pattern's: hashed below)
     // Its harmony: played copies read it as it plays (Follow lanes drawn
     // anew each pass, the scheduler's look ahead), so an edit reaches them.
     hash.word(ofxOceanodeTimelineHarmonyTheory::soundingHash(sequence.harmony));
@@ -3187,7 +3272,7 @@ uint64_t ofxOceanodeTimelineManager::sequenceSignature(const ofxOceanodeTimeline
         for(const auto& clip : track.clips) {
             hash.add(clip.id); hash.add(clip.startBeat); hash.add(clip.durationBeats);
             hash.add(clip.contentDurationBeats); hash.add(clip.contentStretch); hash.add(clip.repeatContent); hash.add(clip.contentOffsetBeats);
-            hash.add(clip.reversed); hash.add(clip.macroSnapshot);
+            hash.add(clip.reversed); hash.add(clip.macroSnapshot); hash.add(clip.placedPattern);
             hash.add(clip.morphSource); hash.add(clip.morphIn.morph); hash.add(clip.morphIn.biPow);
             hash.add(clip.morphIn.logBlend); hash.add(clip.morphIn.inPlace); hash.add(clip.morphIn.stamp);
             hash.add(clip.muted); hash.add(clip.chance); hash.add(clip.chanceLink); hash.add(clip.isStateCapture);

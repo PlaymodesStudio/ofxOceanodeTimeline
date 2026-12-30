@@ -119,17 +119,67 @@ std::string ofxOceanodeTimelineSequence::makeUniqueBindingId() const {
 std::string ofxOceanodeTimelineSequence::makeUniqueClipId() const {
     std::string id;
     uint64_t number = nextClipNumber;
+    auto holds = [&](const std::vector<ofxOceanodeTimelineClip>& clips) {
+        return std::any_of(clips.begin(), clips.end(), [&](const auto& clip) { return clip.id == id; });
+    };
     do {
         id = makeId("timeline_clip", number++);
         bool used = false;
+        // (Other patterns' clips too: a clip id is unique in the whole timeline.)
         for(const auto& track : tracks) {
-            used = std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) {
-                return clip.id == id;
-            });
+            used = holds(track.clips);
+            for(const auto& stored : track.patternClips) used = used || holds(stored.second);
             if(used) break;
         }
         if(!used) return id;
     } while(true);
+}
+
+void ofxOceanodeTimelineSequence::switchPattern(int next) {
+    next = std::max(0, std::min(next, kMaxPatterns - 1));
+    if(next == pattern) return;
+    for(auto& track : tracks) {
+        if(!track.clips.empty()) {
+            // (Appended: never over clips already kept for this pattern.)
+            auto& kept = track.patternClips[pattern];
+            if(kept.empty()) kept = std::move(track.clips);
+            else kept.insert(kept.end(), std::make_move_iterator(track.clips.begin()), std::make_move_iterator(track.clips.end()));
+        }
+        track.clips.clear();
+        const auto found = track.patternClips.find(next);
+        if(found != track.patternClips.end()) {
+            track.clips = std::move(found->second);
+            track.patternClips.erase(found);
+        }
+    }
+    if(!clipGroups.empty()) {
+        auto& kept = patternClipGroups[pattern];
+        kept.insert(kept.end(), std::make_move_iterator(clipGroups.begin()), std::make_move_iterator(clipGroups.end()));
+    }
+    clipGroups.clear();
+    if(const auto found = patternClipGroups.find(next); found != patternClipGroups.end()) {
+        clipGroups = std::move(found->second);
+        patternClipGroups.erase(found);
+    }
+    pattern = next;
+}
+
+std::vector<int> ofxOceanodeTimelineSequence::usedPatterns() const {
+    std::set<int> used;
+    for(const auto& track : tracks) {
+        if(!track.clips.empty()) used.insert(pattern);
+        for(const auto& stored : track.patternClips) if(!stored.second.empty()) used.insert(stored.first);
+    }
+    return {used.begin(), used.end()};
+}
+
+int ofxOceanodeTimelineSequence::lastUsedPattern() const {
+    int last = 0;
+    for(const auto& track : tracks) {
+        if(!track.clips.empty()) last = std::max(last, pattern);
+        for(const auto& stored : track.patternClips) if(!stored.second.empty()) last = std::max(last, stored.first);
+    }
+    return last;
 }
 
 std::string ofxOceanodeTimelineSequence::makeUniqueLaneId() const {
@@ -138,13 +188,14 @@ std::string ofxOceanodeTimelineSequence::makeUniqueLaneId() const {
     do {
         id = makeId("timeline_lane", number++);
         bool used = false;
+        auto holds = [&](const std::vector<ofxOceanodeTimelineClip>& clips) {
+            for(const auto& clip : clips)
+                if(std::any_of(clip.lanes.begin(), clip.lanes.end(), [&](const auto& lane) { return lane.id == id; })) return true;
+            return false;
+        };
         for(const auto& track : tracks) {
-            for(const auto& clip : track.clips) {
-                used = std::any_of(clip.lanes.begin(), clip.lanes.end(), [&](const auto& lane) {
-                    return lane.id == id;
-                });
-                if(used) break;
-            }
+            used = holds(track.clips);
+            for(const auto& stored : track.patternClips) used = used || holds(stored.second);
             if(used) break;
         }
         if(!used) return id;

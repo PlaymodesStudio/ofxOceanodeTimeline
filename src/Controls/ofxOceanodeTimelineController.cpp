@@ -1825,6 +1825,20 @@ void ofxOceanodeTimelineController::restoreHistory(ofxOceanodeTimelineManager& t
     pendingJump = false;
 }
 
+void ofxOceanodeTimelineController::resetEditorForPattern() {
+    innerDrag = {};
+    laneEditors = {};
+    bpmEditor = {};
+    waveVolumeEditor = {};
+    selectedClips.clear();
+    clipSelectAnchor = {};
+    clipRangeSelectTo = {};
+    clipDragMode = ClipDragMode::None;
+    clipDragCommitted = false;
+    groupDragSnapshot.clear();
+    draggingClipId.clear();
+}
+
 void ofxOceanodeTimelineController::resetEditorForScope() {
     // Ids of tracks, clips and lanes belong to one sequence: nothing the
     // editor holds may carry over to another.
@@ -2415,6 +2429,13 @@ void ofxOceanodeTimelineController::draw() {
     // the preview of a dependent one), else the global transport it is
     // linked to. `own`: a transport of its own, with its own tempo and loop.
     const auto shownRef = scopeRef();
+    // Switched pattern since the last frame (here, its Song's router, an
+    // undo): drop what the editor holds of the other pattern's clips.
+    if(const int pattern = timeline.getPattern(shownRef); shownRef != patternSeenRef || pattern != patternSeen) {
+        if(shownRef == patternSeenRef && patternSeen >= 0) resetEditorForPattern();
+        patternSeenRef = shownRef;
+        patternSeen = pattern;
+    }
     const auto shownSource = timeline.clockSourceOf(shownRef);
     const bool dependent = shownSource == ofxOceanodeTimelineManager::ClockSource::Dependent;
     const auto shownTransport = timeline.transportFor(shownRef);
@@ -2696,6 +2717,39 @@ void ofxOceanodeTimelineController::draw() {
                 ImGui::EndCombo();
             }
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("Time signature");
+        }
+        // Pattern: which set of clips the tracks hold (every pattern has the
+        // same tracks). Shown from 1; the first is what a timeline always was.
+        if(const int pattern = timeline.getPattern(shownRef); pattern >= 0) {
+            groupSeparator();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Pattern");
+            ImGui::SameLine(0.0f, 4.0f);
+            int shownPattern = pattern + 1;
+            ImGui::SetNextItemWidth(34.0f);
+            if(ImGui::DragInt("##pattern", &shownPattern, 0.1f, 1, ofxOceanodeTimelineSequence::kMaxPatterns, "%d",
+                              ImGuiSliderFlags_AlwaysClamp))
+                timeline.setPattern(shownRef, shownPattern - 1);
+            // Right-click: an arrangement of these patterns (a timeline placing this one).
+            ImGui::OpenPopupOnItemClick("##patternMenu", ImGuiPopupFlags_MouseButtonRight);
+            if(ImGui::BeginPopup("##patternMenu")) {
+                if(ImGui::MenuItem("Make an arrangement of these patterns")) {
+                    const auto song = timeline.makeArrangement(shownRef);
+                    if(!song.timeline.empty()) timeline.openTimelineWindow(song);
+                }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("A new timeline placing this one: a clip per pattern it uses, in order.\n"
+                                      "Move, copy and resize them to lay out the song; each clip's Pattern field picks its pattern.");
+                ImGui::EndPopup();
+            }
+            if(ImGui::IsItemHovered()) {
+                const auto* shownSequenceData = timeline.timelineFor(shownRef);
+                const int last = shownSequenceData != nullptr ? shownSequenceData->lastUsedPattern() + 1 : 1;
+                ImGui::SetTooltip("Pattern %d. Every pattern has the same tracks, each with clips of its own.\n"
+                                  "Drag or double-click to type; switching keeps playing.\n"
+                                  "Highest pattern with clips: %d. Copy clips in one pattern, paste in another:\n"
+                                  "they land on the same tracks, at the same beats.", pattern + 1, last);
+            }
         }
         // The project's channel count (channel tracks): only when an audio
         // addon builds them.
@@ -4013,6 +4067,9 @@ void ofxOceanodeTimelineController::draw() {
         RowScope at;
         double from = 0.0, to = 0.0;      // beats of the timeline shown
         bool reversed = false;            // plays mirrored: shown, not edited
+        // Plays another pattern than the one its timeline shows (0-based):
+        // shown dimmed, not edited (reversed is set too); a click shows it.
+        int otherPattern = -1;
         bool muted = false;
         ofxOceanodeTimelineSequence* shown = nullptr;
     };
@@ -4134,12 +4191,12 @@ void ofxOceanodeTimelineController::draw() {
                     const auto& outerMap = outerPlacement.at.map;
                     for(const auto& clip : macroTrack.clips) {
                         if(macroTrack.isMorphTrack && clip.morphSource != morphSource) continue;   // another source's clip
-                        ofxOceanodeTimelineSequence* shown = inner;
+                        // Its pattern (of the timeline it places), when not the one shown.
+                        const int pattern = carriedIndex == 0 && clip.placedPattern >= 0 && clip.placedPattern != inner->pattern
+                            ? clip.placedPattern : -1;
+                        ofxOceanodeTimelineSequence* shown = &patternTimeline(timeline, *inner, pattern, clip.reversed);
                         double mirrorShift = 0.0;
-                        if(clip.reversed) {
-                            shown = &mirroredTimeline(timeline, *inner);
-                            mirrorShift = timeline.macroTimelineLength(*inner) - sourceDuration(clip);
-                        }
+                        if(clip.reversed) mirrorShift = timeline.macroTimelineLength(*inner, pattern) - sourceDuration(clip);
                         for(const auto& placement : macroClipPlacements(clip, mirrorShift, outerMap.toSequence(fromBeat),
                                                                         outerMap.toSequence(toBeat))) {
                             RowPlacement row;
@@ -4149,7 +4206,8 @@ void ofxOceanodeTimelineController::draw() {
                             row.from = std::max(outerPlacement.from, outerMap.toTimeline(placement.from));
                             row.to = std::min(outerPlacement.to, outerMap.toTimeline(placement.to));
                             if(row.to <= row.from + 1e-9) continue;
-                            row.reversed = clip.reversed;
+                            row.reversed = clip.reversed || pattern >= 0;
+                            row.otherPattern = pattern;
                             row.muted = outerPlacement.muted || clip.muted || macroTrack.muted;
                             row.shown = shown;
                             found.push_back(std::move(row));
@@ -4671,6 +4729,12 @@ void ofxOceanodeTimelineController::draw() {
                                                          left, right, rowMin.y + 3.0f, rowMax.y - 3.0f, true, highlighted);
                         if(span.second > span.first) hits.push_back({p, innerClip.id, span.first, span.second});
                     }
+                    // Another pattern than the one shown: dimmed, named.
+                    if(placement.otherPattern >= 0) {
+                        dl->AddRectFilled(ImVec2(left, rowMin.y + 1.0f), ImVec2(right, rowMax.y - 1.0f), IM_COL32(0, 0, 0, 110));
+                        const std::string name = "P" + ofToString(placement.otherPattern + 1);
+                        dl->AddText(ImVec2(left + 3.0f, rowMax.y - ImGui::GetTextLineHeight() - 2.0f), IM_COL32(255, 255, 255, 150), name.c_str());
+                    }
                     // A Macro Morphing Track's transitions, over the clips they
                     // join, where a macro clip plays the timeline forward.
                     if(shownTrack->isMorphTrack && !placement.reversed) {
@@ -4760,6 +4824,15 @@ void ofxOceanodeTimelineController::draw() {
                         if(mouse.x < hit->x1 || mouse.x > hit->x2) continue;
                         const auto& placement = placements[hit->placement];
                         const bool clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !anyClipInteractionClaimedThisFrame;
+                        if(placement.otherPattern >= 0) {
+                            ImGui::SetTooltip("This clip plays pattern %d of %s (it shows pattern %d).\nClick: show pattern %d here, to edit it.",
+                                              placement.otherPattern + 1, macroLabel.c_str(), inner->pattern + 1, placement.otherPattern + 1);
+                            if(clicked) {
+                                anyClipInteractionClaimedThisFrame = true;
+                                timeline.setPattern(*inner, placement.otherPattern);
+                            }
+                            break;
+                        }
                         if(placement.reversed) {
                             ImGui::SetTooltip("A reversed macro clip plays this mirrored.\nEdit it where a macro clip plays it forward,\nor double-click to open %s's timeline.", macroLabel.c_str());
                             if(clicked) {
@@ -5189,18 +5262,26 @@ void ofxOceanodeTimelineController::draw() {
         for(auto* host : hosts) {
             for(const auto& track : host->tracks) {
                 if(!track.isMacroTrack()) continue;
-                const double pass = timeline.macroPassLength(*host, track);
-                const auto key = std::make_pair(static_cast<const ofxOceanodeTimelineSequence*>(host), track.id);
-                const auto known = macroPassSeen.find(key);
-                const bool changed = known != macroPassSeen.end() && std::abs(known->second - pass) > 1e-6;
+                // A pass per pattern its clips play (patterns may differ in length).
+                std::map<int, double> passes;
+                for(const auto& clip : track.clips)
+                    if(passes.count(clip.placedPattern) == 0)
+                        passes[clip.placedPattern] = timeline.macroPassLength(*host, track, clip.placedPattern);
                 std::vector<std::string> following;
-                for(const auto& clip : track.clips) {
-                    const bool tooShort = clip.contentDurationBeats < pass - 1e-6;
-                    const bool atOldPass = changed && std::abs(clip.contentDurationBeats - known->second) < 1e-6;
-                    if(tooShort || atOldPass) following.push_back(clip.id);
+                for(const auto& [pattern, pass] : passes) {
+                    const auto key = std::make_pair(static_cast<const ofxOceanodeTimelineSequence*>(host),
+                                                    track.id + "#" + ofToString(pattern));
+                    const auto known = macroPassSeen.find(key);
+                    const bool changed = known != macroPassSeen.end() && std::abs(known->second - pass) > 1e-6;
+                    for(const auto& clip : track.clips) {
+                        if(clip.placedPattern != pattern) continue;
+                        const bool tooShort = clip.contentDurationBeats < pass - 1e-6;
+                        const bool atOldPass = changed && std::abs(clip.contentDurationBeats - known->second) < 1e-6;
+                        if(tooShort || atOldPass) following.push_back(clip.id);
+                    }
+                    seen[key] = pass;
                 }
                 for(const auto& clipId : following) timeline.fitMacroClipToPass(*host, track.id, clipId);
-                seen[key] = pass;
             }
         }
         macroPassSeen = std::move(seen);
@@ -6680,7 +6761,9 @@ void ofxOceanodeTimelineController::draw() {
                         if(timeline.morphSourceDirty(scope(timeline), clip.morphSource) ||
                            timeline.morphSourcePatchDirty(scope(timeline), clip.morphSource)) label += " *";
                     } else {
-                        label += track.isMacroTrack() ? std::string(clip.reversed ? " [timeline, reversed]" : " [timeline]")
+                        // A timeline clip playing one pattern says which (P1...).
+                        const std::string kind = clip.placedPattern >= 0 ? "P" + ofToString(clip.placedPattern + 1) : "timeline";
+                        label += track.isMacroTrack() ? " [" + kind + (clip.reversed ? ", reversed]" : "]")
                                                       : " [" + ofxOceanodeTimelinePresentation::clipSummary(clip, track.isWaveTrack) + "]";
                     }
                     dl->PushClipRect(ImVec2(textLeft + 4.0f, min.y + 3.0f), ImVec2(labelRight, max.y - 3.0f), true);
@@ -6775,12 +6858,11 @@ void ofxOceanodeTimelineController::draw() {
                 for(auto* inner : carried) {
                     // A reversed clip plays each timeline mirrored, read from
                     // the end of this clip's content.
-                    ofxOceanodeTimelineSequence* shown = inner;
+                    // (The pattern it plays, of the timeline it places: the first.)
+                    const int pattern = inner == carried.front() ? clip.placedPattern : -1;
+                    ofxOceanodeTimelineSequence* shown = &patternTimeline(timeline, *inner, pattern, clip.reversed);
                     double mirrorShift = 0.0;
-                    if(clip.reversed) {
-                        shown = &mirroredTimeline(timeline, *inner);
-                        mirrorShift = timeline.macroTimelineLength(*inner) - content;
-                    }
+                    if(clip.reversed) mirrorShift = timeline.macroTimelineLength(*inner, pattern) - content;
                     const auto placements = macroClipPlacements(clip, mirrorShift, beatAtOffset(left - min.x), beatAtOffset(right - min.x));
                     for(const auto& innerTrack : shown->tracks) {
                         if(innerTrack.isFolder) continue;
@@ -7315,7 +7397,7 @@ void ofxOceanodeTimelineController::draw() {
                 }
                 // A pass longer than the longest timeline it plays (a shorter
                 // one grows by itself: see macroPassSeen).
-                if(std::abs(clip.contentDurationBeats - timeline.macroPassLength(scope(timeline), track)) > 1e-6) {
+                if(std::abs(clip.contentDurationBeats - timeline.macroPassLength(scope(timeline), track, clip.placedPattern)) > 1e-6) {
                     if(ImGui::MenuItem("Fit to its longest timeline"))
                         timeline.fitMacroClipToPass(scope(timeline), track.id, clip.id);
                     if(ImGui::IsItemHovered())
@@ -7342,6 +7424,41 @@ void ofxOceanodeTimelineController::draw() {
                         editClip->macroSnapshot = std::max(-1, std::min(snapshot, 64));
                 if(ImGui::IsItemHovered())
                     ImGui::SetTooltip("Which of the macro's snapshots this clip recalls when it starts\n(-1: none). Each clip can start a different scene.");
+                // The pattern of its timeline it plays (0: the one that timeline
+                // is on). Set on every selected timeline clip with it.
+                int shownPattern = clip.placedPattern + 1;
+                ImGui::SetNextItemWidth(120.0f);
+                if(ImGui::InputInt("Pattern", &shownPattern)) {
+                    const int pattern = std::clamp(shownPattern, 0, ofxOceanodeTimelineSequence::kMaxPatterns) - 1;
+                    auto& sequence = scope(timeline);
+                    std::vector<std::pair<std::string, std::string>> targets{{track.id, clip.id}};
+                    if(selectedClips.count({track.id, clip.id}) > 0)
+                        for(const auto& selected : selectedClips)
+                            if(selected != targets.front())
+                                if(const auto* other = timeline.getTrack(sequence, selected.first); other != nullptr && other->isMacroTrack())
+                                    targets.push_back(selected);
+                    for(const auto& [trackId, clipId] : targets) timeline.setPlacedPattern(sequence, trackId, clipId, pattern);
+                }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Which pattern of its timeline this clip plays, whatever pattern that timeline shows\n"
+                                      "(0: the one it is on). An arrangement is a row of these clips. Sets every selected\n"
+                                      "timeline clip; one pass of the clip becomes that pattern's.");
+                if(ImGui::MenuItem("Print this track's arrangement into a new pattern")) {
+                    if(auto* placed = timeline.placedTimeline(scope(timeline), track)) {
+                        int skipped = 0;
+                        timeline.beginTimelineEdit(*placed);
+                        const int printed = timeline.printArrangement(scope(timeline), track.id, &skipped);
+                        timeline.endTimelineEdit(*placed);
+                        pasteNotice = printed < 0 ? std::string("Nothing to print: no clip of this track plays a pattern as written.")
+                            : "The arrangement is now pattern " + ofToString(printed + 1) + " of " + placed->play.name +
+                              ": the whole song, clip by clip, to edit by hand." +
+                              (skipped > 0 ? "\n\nLeft out: " + ofToString(skipped) + " clip(s) reversed, stretched or started from an offset." : "");
+                        requestPasteNoticePopup = true;
+                    }
+                }
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Writes what this track's clips play (each one's pattern, pass by pass) into a new pattern\n"
+                                      "of the timeline they place, as ordinary clips. Place that pattern with one clip to hear it.");
             }
             if(track.isMorphTrack) {
                 if(ImGui::MenuItem("Source...")) {
@@ -10494,6 +10611,12 @@ void ofxOceanodeTimelineController::pasteAtSelection(ofxOceanodeTimelineManager&
     std::string onto;
     for(const auto& track : tracks)
         if(!track.isFolder && selectedTracks.count(track.id) > 0) { onto = track.id; break; }
+    // Copied in another pattern of this timeline, with no track chosen: each
+    // clip onto the track it was copied from, at the beat it was at.
+    if(onto.empty() && timeline.clipboardFromOtherPattern(scope(timeline))) {
+        trackPaste = {true, true, std::string(), timeline.trackClipboard().firstBeat, true};
+        return;
+    }
     if(onto.empty())
         for(const auto& track : tracks) {
             for(const auto& clip : track.clips)
@@ -10511,7 +10634,7 @@ void ofxOceanodeTimelineController::serviceTrackPaste(ofxOceanodeTimelineManager
     auto& sequence = scope(timeline);
     std::string skipped;
     if(request.clips) {
-        const auto made = timeline.pasteClips(sequence, request.trackId, request.beat, &skipped);
+        const auto made = timeline.pasteClips(sequence, request.trackId, request.beat, &skipped, request.ownTracks);
         if(!made.empty()) {
             selectedTracks.clear();
             selectedClips = {made.begin(), made.end()};
@@ -10535,9 +10658,9 @@ void ofxOceanodeTimelineController::serviceTrackPaste(ofxOceanodeTimelineManager
 }
 
 void ofxOceanodeTimelineController::drawPasteNoticePopup() {
-    if(requestPasteNoticePopup) { ImGui::OpenPopup("Paste##trackPasteNotice"); requestPasteNoticePopup = false; }
+    if(requestPasteNoticePopup) { ImGui::OpenPopup("Note##trackPasteNotice"); requestPasteNoticePopup = false; }
     centerNextModal();
-    if(ImGui::BeginPopupModal("Paste##trackPasteNotice", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if(ImGui::BeginPopupModal("Note##trackPasteNotice", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 420.0f);
         ImGui::TextUnformatted(pasteNotice.c_str());
         ImGui::PopTextWrapPos();
@@ -10887,6 +11010,22 @@ ofxOceanodeTimelineSequence& ofxOceanodeTimelineController::mirroredTimeline(con
     const auto found = mirroredTimelines.find(&inner);
     if(found != mirroredTimelines.end()) return found->second;
     return mirroredTimelines.emplace(&inner, timeline.reversedMacroTimeline(inner)).first->second;
+}
+
+ofxOceanodeTimelineSequence& ofxOceanodeTimelineController::patternTimeline(const ofxOceanodeTimelineManager& timeline,
+                                                                           ofxOceanodeTimelineSequence& inner, int pattern,
+                                                                           bool reversed) const {
+    if(pattern < 0 || pattern == inner.pattern) return reversed ? mirroredTimeline(timeline, inner) : inner;
+    const uint64_t frame = static_cast<uint64_t>(ImGui::GetFrameCount());
+    if(frame != patternTimelinesFrame) { patternTimelines.clear(); patternTimelinesFrame = frame; }
+    const auto key = std::make_tuple(static_cast<const ofxOceanodeTimelineSequence*>(&inner), pattern, reversed);
+    if(const auto found = patternTimelines.find(key); found != patternTimelines.end()) return found->second;
+    auto switched = inner;
+    switched.switchPattern(pattern);
+    for(auto& track : switched.tracks) track.patternClips.clear();   // (only what is shown)
+    switched.patternClipGroups.clear();
+    if(reversed) switched = timeline.reversedMacroTimeline(switched);
+    return patternTimelines.emplace(key, std::move(switched)).first->second;
 }
 
 void ofxOceanodeTimelineController::servicePendingJump(ofxOceanodeTimelineManager& timeline) {

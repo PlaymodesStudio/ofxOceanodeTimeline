@@ -1352,7 +1352,12 @@ std::string ofxOceanodeTimelineManager::insertTrackCopy(ofxOceanodeTimelineSeque
         remap(group.pitchBindingId); remap(group.gateBindingId); remap(group.velocityBindingId); remap(group.durationBindingId);
         remap(group.filterBindingId); remap(group.stutterBindingId);
     }
-    for(auto& clip : duplicate.clips) {
+    // (Its other patterns' clips are copied too, with ids of their own.)
+    std::vector<ofxOceanodeTimelineClip*> copiedClips;
+    for(auto& clip : duplicate.clips) copiedClips.push_back(&clip);
+    for(auto& stored : duplicate.patternClips) for(auto& clip : stored.second) copiedClips.push_back(&clip);
+    for(auto* copiedClip : copiedClips) {
+        auto& clip = *copiedClip;
         clip.id = sequence.makeUniqueClipId(); ++sequence.nextClipNumber;
         for(auto& lane : clip.lanes) {
             lane.id = sequence.makeUniqueLaneId(); ++sequence.nextLaneNumber;
@@ -5344,6 +5349,40 @@ bool ofxOceanodeTimelineManager::setClipMuted(ofxOceanodeTimelineSequence& seque
     return true;
 }
 
+int ofxOceanodeTimelineManager::getPattern(const TimelineRef& ref) {
+    const auto* sequence = timelineFor(ref);
+    return sequence == nullptr ? -1 : sequence->pattern;
+}
+
+bool ofxOceanodeTimelineManager::setPattern(const TimelineRef& ref, int pattern) {
+    auto* sequence = timelineFor(ref);
+    return sequence != nullptr && setPattern(*sequence, pattern);
+}
+
+bool ofxOceanodeTimelineManager::setPattern(ofxOceanodeTimelineSequence& sequence, int pattern) {
+    pattern = std::clamp(pattern, 0, ofxOceanodeTimelineSequence::kMaxPatterns - 1);
+    if(pattern == sequence.pattern) return false;
+    // What the clips going aside hold in the engine, as removeClip lets go of it.
+    if(auto* engine = enginePlaying(sequence)) {
+        for(const auto& track : sequence.tracks)
+            for(const auto& clip : track.clips) {
+                engine->releaseWaveClipIfNeeded(track.id, clip.id);
+                if(!clip.isStateCapture) continue;
+                for(const auto& lane : clip.lanes)
+                    for(const auto& bindingId : lane.bindingIds) {
+                        engine->dropStateCaptureOverride(track.id, bindingId);
+                        if(const auto* binding = getBinding(sequence, track.id, bindingId))
+                            engine->stateCaptureLastAppliedValues.erase(absolutePathOf(sequence, binding->parameterPath));
+                    }
+            }
+    }
+    sequence.switchPattern(pattern);
+    // Heard at once: the engines follow, release what no longer plays (the
+    // old pattern's gates) and requeue.
+    refreshPlaybackEnablement();
+    return true;
+}
+
 void ofxOceanodeTimelineManager::refreshPlaybackEnablement() {
     invalidateEvaluationIndexes();
     if(!isEngine()) {
@@ -6927,7 +6966,7 @@ void ofxOceanodeTimelineManager::adoptInstrumentDurations() {
                     if(track.id != adoption.trackId || !adoptGroupKitRole(track, adoption.groupId, *adoption.role, adoption.binding)) continue;
                     normalizeNoteGroups(track);
                     if(snapshot.data.contains("tracks") && index < snapshot.data["tracks"].size())
-                        snapshot.data["tracks"][index] = trackToJson(track);
+                        snapshot.data["tracks"][index] = trackToJson(track, snapshot.pattern);
                 }
         };
         const auto history = sequenceHistories.find(sequence);
