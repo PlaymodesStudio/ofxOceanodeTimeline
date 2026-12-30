@@ -6,7 +6,9 @@
 //  docs/assistant.md): add_instrument (a new track playing a new instrument
 //  into its own mixer strip), add_effect / remove_effect (a track's chain),
 //  add_return (an aux return of the mixer), set_mute_track and set_fx_track
-//  (the Mute and FX track types, made or updated, with their gaps and blocks).
+//  (the Mute and FX track types, made or updated, with their gaps and blocks),
+//  place_audio (a sound file as a clip of a Wave track, a new one with its own
+//  node and strip, or one there is).
 //
 //  Nothing is patched by hand: every node goes through the paths the timeline
 //  already has for its "+ Track" menu and track graph (requestChannel,
@@ -32,7 +34,7 @@ using Defer = std::function<void(Poll)>;
 
 inline bool isGraphTool(const std::string& name) {
     return name == "add_instrument" || name == "add_effect" || name == "remove_effect" || name == "add_return" || name == "adopt_as_track" || name == "wrap_track" ||
-           name == "set_mute_track" || name == "set_fx_track";
+           name == "set_mute_track" || name == "set_fx_track" || name == "place_audio";
 }
 
 inline nlohmann::json graphToolDefinitions() {
@@ -89,6 +91,19 @@ inline nlohmann::json graphToolDefinitions() {
          {"targets", described(text, "\"all\", \"all except Kick\" or \"only Drums, Stabs\" (track names)")},
          {"effects", described(text, "Effect kinds separated by ';' (\"BeatRepeat Pro; Filter4Pole\"); \"\" to add none")},
          {"blocks", described(text, "Blocks as beat ranges separated by ';': \"14-16; 30-32\". \"\" for none")}}));
+    tools.push_back(tool("place_audio",
+        "Put a sound file on the timeline as a clip of a Wave track (audio that plays as recorded: loops, vocals, field recordings, "
+        "textures, a render). With track \"\" a new Wave track is made, with its own mixer strip; otherwise the clip goes on that Wave "
+        "track. The clip plays the file once at its own speed, or loops it over length_beats, or fits one pass of the file into "
+        "fit_beats (a loop at another tempo: a 4-bar loop fits into 16 beats). One undo step with the request.",
+        {{"track", described(text, "A Wave track's name, id or position; \"\" for a new one")},
+         {"name", described(text, "The new track's name (\"Rain\", \"Vocal chop\"); \"\" for the file's name. Ignored for a track there is")},
+         {"file", described(text, "A file as list_library lists it, or an absolute path (as get_sound returns it)")},
+         {"beat", described(Json{{"type", "number"}}, "Where the clip starts, in beats from the song's start (bar n starts at (n-1) x beats per bar)")},
+         {"length_beats", described(Json{{"type", "number"}}, "The clip's length in beats, the file repeating to fill it; 0 for one pass")},
+         {"fit_beats", described(Json{{"type", "number"}}, "How many beats one pass of the file lasts (it plays faster or slower); 0 for its own speed")},
+         {"keep_pitch", described(Json{{"type", "boolean"}}, "With fit_beats: stretch in time and keep the pitch (true), or tape speed, the pitch following (false)")},
+         {"gain_db", described(Json{{"type", "number"}}, "The clip's gain in dB (0 as recorded, -6 half as loud)")}}));
     return tools;
 }
 
@@ -171,7 +186,8 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
     if(ofxOceanodeTimelineManager::isEditLocked()) return fail("The timeline is locked (its padlock). Ask the user to unlock it.");
     auto* sequence = context.manager->findTimeline(context.ref);
     if(sequence == nullptr) return fail("No timeline is open. Make one with create_timeline, then go on.");
-    if(!edits.scope.wholeSong() && (name == "add_instrument" || name == "adopt_as_track" || name == "add_return" || name == "set_mute_track" || name == "set_fx_track"))
+    if(!edits.scope.wholeSong() && (name == "add_instrument" || name == "adopt_as_track" || name == "add_return" || name == "set_mute_track" || name == "set_fx_track" ||
+                                    (name == "place_audio" && str("track").empty())))
         return fail("This adds to the whole song: outside this request's scope (the user has a selection). Tell the user and ask them to clear it.");
     auto* manager = context.manager;
     const auto ref = context.ref;
@@ -564,6 +580,111 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
                 text += "Not every effect was made (" + std::to_string(laterTrack->fxEffects.size() - have) + " of " + std::to_string(wanted.size()) +
                         "): the app may show why. The mixer may be out of FX outputs.\n";
             else text += "Each effect's per-block values are set by the user in the FX track's window.\n";
+            return true;
+        });
+        return "";
+    }
+    if(name == "place_audio") {
+        auto number = [&](const char* key) { return input.contains(key) && input[key].is_number() ? input[key].get<double>() : 0.0; };
+        std::string path = str("file"), error;
+        if(path.empty()) return fail("Give a file: as list_library lists it, or the path get_sound returned.");
+        if(!resolveSampleFile(context, path, error)) return fail(error);
+        if(lowerCopy(std::filesystem::path(path).extension().string()) != ".wav")
+            return fail("Wave tracks play WAV files, and " + std::filesystem::path(path).filename().string() +
+                        " is not one: choose a .wav (sounds from get_sound's Freesound downloads are WAV).");
+        const double start = number("beat"), length = number("length_beats"), fit = number("fit_beats"), gainDb = number("gain_db");
+        if(start < 0.0) return fail("beat counts from 0 at the song's start.");
+        if(length < 0.0 || fit < 0.0) return fail("length_beats and fit_beats are 0 or more.");
+        if(gainDb > 24.0) return fail("gain_db above +24 dB is refused: lower it, or raise the strip instead.");
+        const bool keepPitch = input.contains("keep_pitch") && input["keep_pitch"].is_boolean() && input["keep_pitch"].get<bool>();
+        const SongInfo info = context.songInfo();
+        EditRun run{context, edits, *manager, *sequence, info};
+        std::string trackId;
+        const bool made = str("track").empty();
+        if(!made) {
+            const auto* track = findTrack(*sequence, str("track"));
+            if(track == nullptr) return fail("No track \"" + str("track") + "\".");
+            if(!track->isWaveTrack) return fail("\"" + track->name + "\" is a " + trackKind(*track) + ", not a Wave track: give a Wave track, or \"\" for a new one.");
+            if(!(error = run.checkTrack(*track)).empty()) return fail(error);
+            trackId = track->id;
+            if(!(error = run.checkUntouched(trackId, "the track \"" + track->name + "\"")).empty()) return fail(error);
+        }
+        const std::string fileName = std::filesystem::path(path).stem().string();
+        const std::string trackName = made ? (str("name").empty() ? fileName : str("name")) : std::string();
+        std::string clipId, why;
+        double placedLength = 0.0;
+        run.apply([&]() {
+            if(made) trackId = manager->createWaveTrack(*sequence, trackName);
+            if(trackId.empty()) { why = "The timeline did not make the track."; return; }
+            clipId = manager->createClip(*sequence, trackId, fileName, start, 1.0);
+            auto* clip = clipId.empty() ? nullptr : manager->getClip(*sequence, trackId, clipId);
+            if(clip != nullptr) {
+                clip->waveFilePath = path;
+                clip->waveGain = static_cast<float>(std::pow(10.0, gainDb / 20.0));
+                clip->waveNormalizeGain = 1.0f;
+            }
+            if(clip == nullptr || !manager->reloadWaveform(*sequence, trackId, clipId) || !(clip = manager->getClip(*sequence, trackId, clipId)) ||
+               clip->waveFileDurationMs <= 0.0) {
+                why = "The file could not be read as audio: " + path;
+                if(made) manager->removeTrack(*sequence, trackId); else if(!clipId.empty()) manager->removeClip(*sequence, trackId, clipId);
+                trackId.clear();
+                return;
+            }
+            // In beats at the song's tempo now (as a file dropped on the timeline).
+            const double sourceBeats = std::max(1.0 / 960.0, clip->waveFileDurationMs * std::max(1.0, info.bpm) / 60000.0);
+            const double pass = fit > 0.0 ? fit : sourceBeats;
+            clip->contentDurationBeats = sourceBeats;
+            clip->waveFileDurationBeats = sourceBeats;
+            clip->waveSourceStartBeat = 0.0;
+            clip->waveReverse = false;
+            clip->contentStretch = pass / sourceBeats;
+            clip->durationBeats = length > 0.0 ? length : pass;
+            // One pass exactly: the clip is its file; longer loops it, shorter cuts it.
+            clip->repeatContent = std::abs(clip->durationBeats - pass) > 1e-6;
+            clip->waveTimestretch = fit > 0.0 && keepPitch;
+            placedLength = clip->durationBeats;
+        });
+        if(trackId.empty()) return fail((why.empty() ? std::string("Nothing was placed.") : why) + " Nothing was changed.");
+        const auto* track = sequence->findTrack(trackId);
+        if(track == nullptr) return fail("The track is gone.");
+        if(!(error = run.checkRange(start, start + placedLength)).empty()) {
+            // (Outside the scope after all: the length came from the file.)
+            run.apply([&]() { if(made) manager->removeTrack(*sequence, trackId); else manager->removeClip(*sequence, trackId, clipId); });
+            return fail(error + " Nothing was kept.");
+        }
+        std::ostringstream out;
+        out << (made ? "Made Wave track \"" + track->name + "\" {" + track->id + "}" : "On Wave track \"" + track->name + "\"") << ": \"" << fileName
+            << "\" at beat " << num(start) << ", " << num(placedLength) << " beats";
+        for(const auto& clip : track->clips)
+            if(clip.id == clipId) {
+                const double pass = clip.contentDurationBeats * clip.contentStretch;
+                out << " (the file is " << num(clip.waveFileDurationMs / 1000.0, 2) << " s = " << num(clip.contentDurationBeats, 2) << " beats at "
+                    << num(info.bpm) << " BPM" << (std::abs(clip.contentStretch - 1.0) > 1e-6 ? ", fitted into " + num(pass, 2) + " beats" +
+                                                     (clip.waveTimestretch ? ", pitch kept" : ", tape speed: the pitch moves") : std::string())
+                    << (clip.repeatContent && clip.durationBeats > pass + 1e-6 ? ", looping" : clip.repeatContent ? ", cut short" : std::string()) << ")";
+            }
+        out << ".";
+        if(!made || audio == nullptr) return out.str() + (made ? " (No audio engine: the track has no mixer strip.)" : "");
+        // Its own node and mixer strip: made at the root's next update.
+        manager->requestWaveChannel(ref, trackId);
+        const auto began = std::chrono::steady_clock::now();
+        const std::string head = out.str();
+        defer([=, &edits](std::string& text, bool& failed) {
+            auto* seq = manager->findTimeline(ref);
+            const auto* later = seq != nullptr ? seq->findTrack(trackId) : nullptr;
+            if(later == nullptr) { failed = true; text = "The Wave track is gone."; return true; }
+            if(!later->isChannelTrack()) {
+                if(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() < kGraphWaitSeconds) return false;
+                text = head + " Its mixer strip was not made yet (the app may show why): tell the user, it may not sound until it has one.";
+                return true;
+            }
+            // (The timeline recorded the strip itself, with its patch part: a step of the request's.)
+            edits.baseline(*manager, *seq);
+            edits.stepRecorded = false;
+            ++edits.steps;
+            edits.stepSequence = seq;
+            ++contentSerial();
+            text = head + " It plays into its own mixer strip \"" + later->name + "\" (set_mixer).";
             return true;
         });
         return "";

@@ -29,6 +29,7 @@
 #include "ofxOceanodeTimelineAssistantSurvey.h"
 #include "ofxOceanodeTimelineAssistantSound.h"
 #include "ofxOceanodeTimelineAssistantHear.h"
+#include "ofxOceanodeTimelineAssistantSources.h"
 #include "ofxOceanodeConnection.h"
 #include "ofxOceanodeCanvas.h"
 #include "ofxOceanodeShared.h"
@@ -125,7 +126,7 @@ inline nlohmann::json convertToolDefinitions() {
 }
 
 // Every tool of a conversation, as the request lists them. audio: with the
-// audio addon's (sound, graph, render). The API limits strict tools (a strict
+// audio addon's (sound, graph, render, and its sound sources). The API limits strict tools (a strict
 // tool's input is guaranteed to fit its schema): 20 at most, and their
 // schemas together must compile to a grammar it accepts (20 of these did
 // not). So only the edit tools are strict (their notation is the most
@@ -139,6 +140,9 @@ inline nlohmann::json allToolDefinitions(bool audio) {
         for(const auto& tool : graphToolDefinitions()) tools.push_back(tool);
     }
     for(const auto& tool : hearToolDefinitions(audio)) tools.push_back(tool);
+    // Splice and Freesound, when the audio addon can reach them.
+    if(auto* provider = ofxOceanodeTimelineAssistantProviders::provider(); audio && provider != nullptr)
+        for(const auto& tool : sourceToolDefinitions(provider->soundSources())) tools.push_back(tool);
     for(const auto& tool : convertToolDefinitions()) tools.push_back(tool);
     for(auto& tool : tools)
         if(!isEditTool(tool.value("name", std::string()))) tool.erase("strict");

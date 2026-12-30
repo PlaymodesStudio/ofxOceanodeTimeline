@@ -1,6 +1,6 @@
 # Adding instruments, effects and tracks
 
-You can also build: `add_instrument` (a new track with its instrument and mixer strip), `add_effect` / `remove_effect` (a track's chain), `add_return` (an aux reverb return), `set_mute_track` and `set_fx_track` (the Mute and FX track types), and `adopt_as_track` (a hand-patched instrument becomes a track).
+You can also build: `add_instrument` (a new track with its instrument and mixer strip), `add_effect` / `remove_effect` (a track's chain), `add_return` (an aux reverb return), `set_mute_track` and `set_fx_track` (the Mute and FX track types), `place_audio` (a sound file as a clip of a Wave track), and `adopt_as_track` (a hand-patched instrument becomes a track).
 
 - These take a moment: the app builds and wires the nodes itself, then the tool answers. A track or effect that does not appear is reported; read the state before trying again.
 - **Plan first.** Adding a part is never a small edit: say what you will add and why (the instrument, its role, its register), and wait for Go unless the user already asked for exactly that.

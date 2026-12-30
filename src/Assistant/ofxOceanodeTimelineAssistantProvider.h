@@ -5,7 +5,8 @@
 //  What an audio addon tells the composition assistant (docs/assistant.md).
 //  The timeline knows nothing of sound: an addon such as
 //  ofxOceanodeSuperCollider registers one provider with setProvider() and
-//  adds its node notes, its mixer as text and its sample libraries. With no
+//  adds its node notes, its mixer as text, its sample libraries and the
+//  sound sources it can search (Splice, Freesound). With no
 //  provider the assistant still reads the timeline, names nodes from the
 //  saved patch and lists node controls generically.
 //
@@ -16,8 +17,10 @@
 #pragma once
 
 #include "ofJson.h"
+#include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -107,6 +110,26 @@ public:
         int rank = 0;
     };
     virtual std::vector<LibraryRoot> sampleRoots() { return {}; }
+
+    // ---- Sound sources beyond the folders: the user's Splice library, freesound.org ----
+    // Work that takes a moment (a database read, a web request, a download):
+    // the addon fills it on a worker and sets `done` last; the assistant
+    // polls it every frame. A job may outlive the request that asked for it.
+    struct SoundJob {
+        std::atomic<bool> done{false};
+        std::string text;    // search: the listing; fetch: the file's absolute path
+        std::string note;    // fetch: what to tell the user (a licence, a credit)
+        std::string error;   // "" when it worked
+    };
+    // The sources there are ("splice", "freesound"); none: no such tools.
+    virtual std::vector<std::string> soundSources() { return {}; }
+    // A search of one source. `query`: text (words), type ("oneshot", "loop"
+    // or ""), bpm (0 any), key ("" any, "F#", "Am"), max_seconds (0 any),
+    // page (1..). Each listed sound has an id ("splice:123", "freesound:456").
+    virtual std::shared_ptr<SoundJob> searchSounds(const std::string& /*source*/, const nlohmann::json& /*query*/) { return nullptr; }
+    // A listed sound made a file of this app's sample folder (downloaded,
+    // or copied out of the Splice folder). nullptr: unknown id.
+    virtual std::shared_ptr<SoundJob> fetchSound(const std::string& /*id*/) { return nullptr; }
 };
 
 namespace ofxOceanodeTimelineAssistantProviders {

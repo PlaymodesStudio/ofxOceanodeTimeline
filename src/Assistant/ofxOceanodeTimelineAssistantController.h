@@ -60,6 +60,7 @@ public:
             // (A tool that finishes a frame later hands the loop a poll.)
             const Defer defer = [this](Poll poll) { agent.defer(std::move(poll)); };
             if(isHearTool(name)) return runHearTool(name, input, context, hear, defer, isError);
+            if(isSourceTool(name)) return runSourceTool(name, input, defer, isError);
             if(isConvertTool(name)) {
                 auto text = runConvertTool(name, input, context, edits, sound, isError);
                 if(!isError && name != "survey_patch") agent.markChanged();
@@ -272,6 +273,7 @@ private:
         agent.toolSummary = [](const std::string& name, const std::string& result) {
             if(!ofxOceanodeTimelineAssistant::isEditTool(name) && !ofxOceanodeTimelineAssistant::isSoundTool(name) &&
                !ofxOceanodeTimelineAssistant::isGraphTool(name) && !ofxOceanodeTimelineAssistant::isHearTool(name) &&
+               !ofxOceanodeTimelineAssistant::isSourceTool(name) &&
                (!ofxOceanodeTimelineAssistant::isConvertTool(name) || name == "survey_patch")) return std::string();
             return result.substr(0, std::min<size_t>(result.find('\n'), 220));
         };

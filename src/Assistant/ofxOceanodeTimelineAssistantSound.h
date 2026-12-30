@@ -103,7 +103,8 @@ inline nlohmann::json soundToolDefinitions() {
         {{"strip", described(text, "A track strip by name or number, or \"return Space\", \"bus 1\"")},
          {"settings", described(text, "Settings separated by ';', each \"name=value\": \"level=-3 dB; duck_by=Kick; duck_strength=0.6; send Space=-12\"")}}));
     tools.push_back(tool("load_sample",
-        "Load a sound file onto a pad of a kit (SampleBox). Find files with list_library(\"samples\", ...) and give one as it is listed. "
+        "Load a sound file onto a pad of a kit (SampleBox). Find files with list_library(\"samples\", ...) and give one as it is listed, "
+        "or give the path get_sound returned (a Splice or Freesound sound). "
         "The pad's row keeps its hits; the sample loads in a moment. A pad number past the kit's last adds the pads up to it (a SampleBox has "
         "up to 16): then give the new pad a row with set_drum_row.",
         {{"node", node}, {"pad", described(Json{{"type", "integer"}}, "The pad number, 1..")},
@@ -119,7 +120,7 @@ inline nlohmann::json soundToolDefinitions() {
                                    "track: it repeats. \"\" keeps the pattern")},
          {"beats", described(Json{{"type", "integer"}}, "The track's length in beats; 0 keeps it")},
          {"steps_per_beat", described(Json{{"type", "integer"}}, "Steps in a beat (4 = 16ths, 3 = triplets, 8 = 32nds); 0 keeps it. beats x steps_per_beat is 64 at most")},
-         {"sample", described(text, "For a sample track: a file as list_library lists it; \"\" keeps it")},
+         {"sample", described(text, "For a sample track: a file as list_library lists it, or a path get_sound returned; \"\" keeps it")},
          {"volume", described(Json{{"type", "number"}}, "The track's volume 0..1; -1 keeps it")},
          {"mute", described(text, "\"on\", \"off\", or \"\" to keep it")},
          {"swing", described(Json{{"type", "number"}}, "The whole Box's swing 0..0.5; -1 keeps it")}}));

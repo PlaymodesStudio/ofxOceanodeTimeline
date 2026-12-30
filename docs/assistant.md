@@ -50,6 +50,7 @@ project and turn its sounds into tracks, step by step (first part). Design: the 
 | System prompt and context block | `src/Assistant/ofxOceanodeTimelineAssistantPrompt.h` |
 | What an audio addon adds (notes, mixer, samples) | `src/Assistant/ofxOceanodeTimelineAssistantProvider.h` |
 | Sample index | `src/Assistant/ofxOceanodeTimelineAssistantLibrary.h` |
+| Splice and Freesound tools (`search_sounds`, `get_sound`) | `src/Assistant/ofxOceanodeTimelineAssistantSources.h` |
 | The selection the editor publishes | `src/Assistant/ofxOceanodeTimelineAssistantSelection.h` |
 | The panel | `src/Assistant/ofxOceanodeTimelineAssistantController.h` |
 | Streaming Messages API transport (core) | `ofxOceanode/src/ofxOceanodeAnthropic.h` |
@@ -143,6 +144,28 @@ notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
   through Mixer Pro's own state path, which clamps to each parameter.
 - **Samples.** `load_sample` takes a file as `list_library` lists it and
   loads it onto a SampleBox pad; the pad's settings and row stay.
+- **Splice and Freesound.** `search_sounds(source, query, type, bpm, key,
+  max_seconds, page)` searches the user's Splice library or freesound.org;
+  `get_sound(id)` makes a listed sound a file in `Supercollider/Samples`
+  (Splice: copied to `Splice/`; Freesound: downloaded to `Freesound/`, the
+  original when logged in, else the preview, with a line in `credits.txt`)
+  and returns its absolute path for `load_sample` / `set_step_pattern`. The
+  audio addon does the work with the sample browser's own code
+  (`scSplice.h`: Splice's local database, read-only, no API; `scFreesound.h`:
+  the browser's API key and login) on detached workers
+  (`ofxOceanodeTimelineAssistantProvider::SoundJob`), polled through the
+  agent's defer, so a stopped request never waits on the network. Without a
+  Freesound key a search says where to get one; Splice is offered only when
+  its app is installed; a bought but not downloaded sound is only counted.
+- **Wave tracks.** `place_audio(track, name, file, beat, length_beats,
+  fit_beats, keep_pitch, gain_db)` (in the graph tools) puts a file on a
+  Wave track as one clip: a new track (`createWaveTrack`, then
+  `requestWaveChannel` for its node and strip, waited for through the defer
+  as `add_instrument` waits) or one there is. The clip is sized as a dropped
+  file is (the file's length at the song's tempo); `fit_beats` sets one
+  pass's length (`contentStretch`), `length_beats` loops or cuts it
+  (`repeatContent`), `keep_pitch` turns on `waveTimestretch`. One undo step
+  with the request (the strip's own step joins it).
 - **Undo.** Node values are in no history, so a request keeps its own: each
   value before its first change, put back by **Undo request** and
   `undo_last_change` together with the timeline step. Cmd+Z in the timeline
