@@ -67,7 +67,7 @@ void ofxOceanodeTimelineController::openNoteGroupSetup(ofxOceanodeTimelineManage
     noteSetupEditGroupId = editGroupId;
     const auto transportState = container->getTransportState();
     noteSetupClipStart = clipStart >= 0.0 ? clipStart : snapBeat(std::max(0.0, transportState.beatPosition));
-    noteSetupClipDuration = clipDuration > 0.0 ? clipDuration : timeline.getBeatsPerBar();
+    noteSetupClipDuration = clipDuration > 0.0 ? clipDuration : timeline.beatsPerBarOf(scope(timeline));
 
     // Parameters the roles can use: the source node's first, then every node in the patch.
     ofxOceanodeNodeModel* sourceModel = source == nullptr ? nullptr : source->getNodeModel();
@@ -679,7 +679,7 @@ void ofxOceanodeTimelineController::openParameterClipDialog(ofxOceanodeTimelineM
     if(sequence != nullptr && timeline.refOf(*sequence, ref) && timeline.timelinePlayheadBeat(ref, playhead)) playhead = std::max(0.0, playhead);
     else playhead = 0.0;
     parameterClipStart = snapBeat(playhead);
-    parameterClipDuration = timeline.getBeatsPerBar();
+    parameterClipDuration = timeline.beatsPerBarOf(scope(timeline));
     requestParameterClipPopup = true;
 }
 

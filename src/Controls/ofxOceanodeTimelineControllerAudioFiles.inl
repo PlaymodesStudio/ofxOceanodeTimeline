@@ -350,7 +350,7 @@ void ofxOceanodeTimelineController::serviceBrowserSamples(ofxOceanodeTimelineMan
     for(const auto& path : samples) {
         const auto trackId = timeline.createWaveTrack(scope(timeline), ofFilePath::getBaseName(path));
         if(trackId.empty()) continue;
-        if(!createWaveClipFromFile(timeline, trackId, path, std::max(0.0, playheadBeat), timeline.getBeatsPerBar())) {
+        if(!createWaveClipFromFile(timeline, trackId, path, std::max(0.0, playheadBeat), timeline.beatsPerBarOf(scope(timeline)))) {
             timeline.removeTrack(scope(timeline), trackId);
             ofLogWarning("ofxOceanodeTimeline") << "Sample browser: could not read " << path;
             continue;
@@ -396,7 +396,7 @@ void ofxOceanodeTimelineController::importDroppedAudio(ofxOceanodeTimelineManage
                 const std::string name = ofFilePath::getBaseName(path);
                 auto& sequence = scope(timeline);
                 // One bar, which the notes then make as long as the file.
-                const double bar = timeline.getBeatsPerBar();
+                const double bar = timeline.beatsPerBarOf(scope(timeline));
                 std::string trackId = drop.noteTrackId, clipId, laneId;
                 if(!trackId.empty())
                     clipId = timeline.createNoteGroupClip(sequence, trackId, drop.noteGroupId, name, drop.beat, bar, &laneId);
@@ -420,7 +420,7 @@ void ofxOceanodeTimelineController::importDroppedAudio(ofxOceanodeTimelineManage
             auto trackId = drop.trackId;
             const bool newTrack = trackId.empty();
             if(newTrack) trackId = timeline.createWaveTrack(scope(timeline), ofFilePath::getBaseName(path));
-            if(!createWaveClipFromFile(timeline, trackId, path, drop.beat, timeline.getBeatsPerBar())) {
+            if(!createWaveClipFromFile(timeline, trackId, path, drop.beat, timeline.beatsPerBarOf(scope(timeline)))) {
                 if(newTrack) timeline.removeTrack(scope(timeline), trackId);
                 continue;
             }

@@ -606,11 +606,11 @@ void ofxOceanodeTimelineController::serviceEditRequests(ofxOceanodeTimelineManag
                     const auto trackId = timeline.createWaveTrack(scope(timeline));
                     placeNewTrack(timeline, trackId); // after the selected track, as any track from "+ Track"
                     createWaveClipFromFile(timeline, trackId, path,
-                                           requestBeat, timeline.getBeatsPerBar());
+                                           requestBeat, timeline.beatsPerBarOf(scope(timeline)));
                     timeline.requestWaveChannel(scopeRef(), trackId);   // its own node and mixer strip
                 } else if(request == WaveFileRequest::NewClip) {
                     createWaveClipFromFile(timeline, requestTrackId, path,
-                                           requestBeat, timeline.getBeatsPerBar());
+                                           requestBeat, timeline.beatsPerBarOf(scope(timeline)));
                 } else {
                     replaceWaveClipFromFile(timeline, requestTrackId, requestClipId, path);
                 }

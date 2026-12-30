@@ -166,7 +166,7 @@ void ofxOceanodeTimelineCurveEditor::drawCanvas(ofxOceanodeTimelineLaneEditorCon
     for(int gridIndex = std::max(0, static_cast<int>(std::floor(visibleFrom / curveGrid))); gridIndex <= curveGridLines; ++gridIndex) {
         const double beat = gridIndex * curveGrid;
         const float x = timelineMin.x + beatOffset(beat);
-        const bool bar = std::fmod(beat, timeline.getBeatsPerBar()) < 0.001;
+        const bool bar = std::fmod(beat, timeline.beatsPerBarOf(context.sequence)) < 0.001;
         if(bar || beatOffset(beat + curveGrid) - beatOffset(beat) >= 4.0f)
             dl->AddLine(ImVec2(x, curveTop), ImVec2(x, curveBottom), editorLines, bar ? 1.5f : 1.0f);
     }

@@ -626,7 +626,7 @@ void ofxOceanodeTimelineController::drawWaveFilterCurve(
     const int lastLine = static_cast<int>(std::ceil(std::min(endBeat, beatForX(graphMax.x)) / grid));
     for(int i = firstLine; i <= lastLine; ++i) {
         const double beat = i * grid;
-        const bool bar = std::fmod(beat, timeline.getBeatsPerBar()) < 0.001;
+        const bool bar = std::fmod(beat, timeline.beatsPerBarOf(scope(timeline))) < 0.001;
         const bool quarter = std::fmod(beat, 1.0) < 0.001;
         const float x = xForBeat(beat);
         if(!bar && !quarter && xForBeat(beat + grid) - x < 4.0f) continue;
@@ -841,7 +841,7 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
             pendingClipBindingId = track.bindings.empty() ? std::string() : track.bindings.front().id;
             pendingClipLaneType = track.bindings.empty() ? 1 : optionIndexForBinding(track.bindings.front());
             pendingStartBeat = snapBeat(std::max(0.0, beatPosition));
-            pendingDurationBeats = timeline.getBeatsPerBar();
+            pendingDurationBeats = timeline.beatsPerBarOf(scope(timeline));
             ImGui::OpenPopup("##addLaneTypePopup");
         }
         // Beside the + that opened it, centred on it (also as switching tabs

@@ -1472,7 +1472,7 @@ ofxOceanodeTimelineTempoLane ofxOceanodeTimelineController::shownBpmLaneTarget(o
         lane.loopEnabled = shownPlay.loopEnabled;
         lane.loopStartBeat = shownPlay.loopStartBeat;
         lane.loopEndBeat = shownPlay.loopEndBeat;
-        lane.beatsPerBar = timeline.getBeatsPerBar();
+        lane.beatsPerBar = timeline.beatsPerBarOf(scope(timeline));
         auto* manager = &timeline;
         auto host = container;
         lane.setCollapsed = [manager](bool collapsed) { manager->setBpmLaneCollapsed(collapsed); };

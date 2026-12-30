@@ -1051,7 +1051,7 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
     const int clipCycles = clip.repeatContent
         ? std::max(1, static_cast<int>(std::ceil(clip.durationBeats / cycleDuration(clip) - 1e-9))) : 1;
     const float left = canvas.left, right = canvas.right;
-    const double beatsPerBar = std::max(1e-6, context.timeline.getBeatsPerBar());
+    const double beatsPerBar = std::max(1e-6, context.timeline.beatsPerBarOf(context.sequence));
     auto xOf = [&](double sourceBeat, int cycle) {
         return canvas.timelineOrigin.x + view.beatToPixels(sourceToTimelineBeat(clip, sourceBeat, cycle));
     };

@@ -109,7 +109,7 @@ void ofxOceanodeTimelineRegionEditor::drawCanvas(ofxOceanodeTimelineLaneEditorCo
         for(int gridIndex = std::max(0, static_cast<int>(std::floor(visibleFrom / multiGrid))); gridIndex <= multiGridLines; ++gridIndex) {
             const double beat = gridIndex * multiGrid;
             const float x = timelineMin.x + beatOffset(beat);
-            const bool bar = std::fmod(beat, timeline.getBeatsPerBar()) < 0.001;
+            const bool bar = std::fmod(beat, timeline.beatsPerBarOf(context.sequence)) < 0.001;
             if(bar || beatOffset(beat + multiGrid) - beatOffset(beat) >= 4.0f)
                 dl->AddLine(ImVec2(x, rowsTop), ImVec2(x, rowsBottom), bar ? kBar : kGrid, bar ? 1.5f : 1.0f);
         }

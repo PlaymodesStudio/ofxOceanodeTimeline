@@ -104,7 +104,7 @@ void ofxOceanodeTimelineLfoEditor::drawCanvas(ofxOceanodeTimelineLaneEditorConte
     for(int index = std::max(0, static_cast<int>(std::floor(visibleFrom / grid))); index <= static_cast<int>(std::ceil(visibleTo / grid)); ++index) {
         const double beat = index * grid;
         const float x = canvas.timelineOrigin.x + view.beatToPixels(beat);
-        const bool bar = std::fmod(beat, context.timeline.getBeatsPerBar()) < 0.001;
+        const bool bar = std::fmod(beat, context.timeline.beatsPerBarOf(context.sequence)) < 0.001;
         if(bar || view.beatToPixels(beat + grid) - view.beatToPixels(beat) >= 4.0f)
             dl->AddLine(ImVec2(x, top), ImVec2(x, bottom), bar ? kBar : kGrid, bar ? 1.5f : 1.0f);
     }

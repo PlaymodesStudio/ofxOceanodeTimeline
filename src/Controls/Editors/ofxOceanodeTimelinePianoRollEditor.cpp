@@ -1290,7 +1290,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         const double beat = i * displayGrid;
         const float x = timelineMin.x + beatOffset(beat);
         if(x < left || x > right) continue;
-        const bool bar = std::fmod(beat, timeline.getBeatsPerBar()) < 0.001;
+        const bool bar = std::fmod(beat, timeline.beatsPerBarOf(context.sequence)) < 0.001;
         const bool quarter = std::fmod(beat, 1.0) < 0.001;
         if(bar || quarter || beatOffset(beat + displayGrid) - beatOffset(beat) >= 4.0f)
             dl->AddLine(ImVec2(x, rollTop), ImVec2(x, stripsBottom),

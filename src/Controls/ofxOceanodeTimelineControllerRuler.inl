@@ -209,7 +209,7 @@ void ofxOceanodeTimelineController::drawRuler(ofxOceanodeTimelineManager& timeli
     const ImVec2 laneMin(zoneLeft - timelineScrollX, min.y);
     dl->PushClipRect(ImVec2(zoneLeft, min.y), ImVec2(max.x, max.y), true);
     const double grid = displayGridBeats();
-    const double beatsPerBar = std::max(1.0, timeline.getBeatsPerBar());
+    const double beatsPerBar = std::max(1.0, timeline.beatsPerBarOf(scope(timeline)));
     const float barSpacingPixels = beatToPixels(timeline, beatsPerBar, bpm);
     int barLabelStep = 1;
     while(barSpacingPixels * barLabelStep < 38.0f) barLabelStep *= 2;
@@ -352,7 +352,7 @@ void ofxOceanodeTimelineController::drawRuler(ofxOceanodeTimelineManager& timeli
         markerDragStartX = mouse.x;
         markerDragMoved = false;
     } else if(hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-        const double loopLength = timeline.getBeatsPerBar();
+        const double loopLength = timeline.beatsPerBarOf(scope(timeline));
         const double loopStart = snapBeat(std::max(0.0, mouseBeat - loopLength * 0.5));
         setShownLoop(timeline, loopStart, loopStart + loopLength);
         loopDragMode = LoopDragMode::None;

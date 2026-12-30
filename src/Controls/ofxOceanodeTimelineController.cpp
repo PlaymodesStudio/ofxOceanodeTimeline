@@ -758,7 +758,7 @@ double ofxOceanodeTimelineController::getContentEndBeat(const ofxOceanodeTimelin
     double lastClipBeat = 0.0;
     for(const auto& track : scope(timeline).tracks)
         for(const auto& clip : track.clips) lastClipBeat = std::max(lastClipBeat, clip.startBeat + clip.durationBeats);
-    if(lastClipBeat <= 0.0) lastClipBeat = timeline.getBeatsPerBar() * 4.0;
+    if(lastClipBeat <= 0.0) lastClipBeat = timeline.beatsPerBarOf(scope(timeline)) * 4.0;
     double endBeat = 2.0 * lastClipBeat;
     double loopStartBeat = 0.0, loopEndBeat = 0.0;
     if(shownLoop(timeline, loopStartBeat, loopEndBeat)) endBeat = std::max(endBeat, loopEndBeat);
@@ -1027,7 +1027,7 @@ void ofxOceanodeTimelineController::beginHistoryGesture(ofxOceanodeTimelineManag
        ImGui::IsAnyItemActive() || ImGui::IsKeyPressed(ImGuiKey_Delete, false) ||
        ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_S, false) ||
        ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
-       ImGui::IsKeyPressed(ImGuiKey_G, false) ||
+       ImGui::IsKeyPressed(ImGuiKey_G, false) || ImGui::IsKeyPressed(ImGuiKey_M, false) ||
        ((io.KeyCtrl || io.KeySuper) && (ImGui::IsKeyPressed(ImGuiKey_V, false) || ImGui::IsKeyPressed(ImGuiKey_X, false) ||
                                        ImGui::IsKeyPressed(ImGuiKey_D, false))))) {
         // The global transport's settings, and each timeline open in the
@@ -1430,7 +1430,13 @@ void ofxOceanodeTimelineController::draw() {
         // What the assistant changed: its undo steps join this window's undo
         // order (Cmd+Z reaches them), and editors forget indices into content it replaced.
         auto& steps = ofxOceanodeTimelineAssistant::recordedSteps();
+        // (A step of a timeline deleted since is dropped: its address may be another's by now.)
+        const auto liveTimelines = steps.empty() ? decltype(timeline.allTimelineSequences()){} : timeline.allTimelineSequences();
+        auto stillThere = [&](const ofxOceanodeTimelineSequence* step) {
+            return std::any_of(liveTimelines.begin(), liveTimelines.end(), [&](const auto& entry) { return entry.second == step; });
+        };
         for(auto it = steps.begin(); it != steps.end();) {
+            if(*it != nullptr && !stillThere(*it)) { it = steps.erase(it); continue; }
             if(*it != nullptr && *it != shownSequence) { ++it; continue; }
             undoOrder.push_back(const_cast<ofxOceanodeTimelineSequence*>(*it));
             redoOrder.clear();
@@ -1525,7 +1531,7 @@ void ofxOceanodeTimelineController::draw() {
     // The grid division is the timeline's (saved with it; Drum Grid lanes may follow it).
     rulerSnapBeats = timeline.getMasterGridBeats();
     effectiveRulerSnapBeats = adaptiveSnapDivision(rulerSnapBeats,
-                                                   timeline.getBeatsPerBar(),
+                                                   timeline.beatsPerBarOf(scope(timeline)),
                                                    transportState.bpm,
                                                    pixelsPerSecond);
 
@@ -1554,6 +1560,13 @@ void ofxOceanodeTimelineController::draw() {
         const auto selected = *selectedClips.begin();
         splitClipsAt(timeline, selected.first, selected.second, transportState.beatPosition);
     }
+    // M: a marker at the playhead, as the ruler menu's item says.
+    if(!editLocked && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+       !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
+       !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+       !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeySuper && !ImGui::GetIO().KeyAlt &&
+       ImGui::IsKeyPressed(ImGuiKey_M, false))
+        timeline.addMarker(snapBeat(transportState.beatPosition));
     // Alt+Z zooms to fit, like the toolbar's Fit button.
     if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
@@ -2156,7 +2169,7 @@ void ofxOceanodeTimelineController::draw() {
                     rulerSnapBeats = kDivisionOptions[i].beats;
                     timeline.setMasterGridBeats(rulerSnapBeats);
                     effectiveRulerSnapBeats = adaptiveSnapDivision(rulerSnapBeats,
-                                                                   timeline.getBeatsPerBar(),
+                                                                   timeline.beatsPerBarOf(scope(timeline)),
                                                                    transportState.bpm,
                                                                    pixelsPerSecond);
                 }
@@ -2430,7 +2443,7 @@ void ofxOceanodeTimelineController::draw() {
             }
         }
     }
-    // Escape: nothing selected any more (clips, tracks, markers, keyframes, chords).
+    // Escape: nothing selected any more (clips, tracks, markers, keyframes, chords, an editor's notes and points).
     if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
@@ -2442,6 +2455,7 @@ void ofxOceanodeTimelineController::draw() {
         globalKeySelection.clear();
         globalKeySelAnchor = -1;
         harmonySelection.clear();
+        laneEditors.clearSelection();   // an open editor's notes and points too
     }
     // Grouping/ungrouping is reachable two ways, per the request that
     // prompted this: a toolbar button here for whatever is currently
@@ -2476,7 +2490,7 @@ void ofxOceanodeTimelineController::draw() {
     double lastClipBeat = 0.0;
     for(const auto& track : scope(timeline).tracks)
         for(const auto& clip : track.clips) lastClipBeat = std::max(lastClipBeat, clip.startBeat + clip.durationBeats);
-    if(lastClipBeat <= 0.0) lastClipBeat = timeline.getBeatsPerBar() * 4.0;
+    if(lastClipBeat <= 0.0) lastClipBeat = timeline.beatsPerBarOf(scope(timeline)) * 4.0;
     // The widest view contains the content from beat zero, followed by the
     // same span of empty timeline. Markers, loops and the playhead do not
     // extend this clip-based zoom limit.
@@ -2497,7 +2511,7 @@ void ofxOceanodeTimelineController::draw() {
             for(const auto& fitClip : fitTrack.clips)
                 lastBeat = std::max(lastBeat, fitClip.startBeat + fitClip.durationBeats);
         for(const auto& marker : timeline.getMarkers()) lastBeat = std::max(lastBeat, marker.beat);
-        if(lastBeat <= 0.0) lastBeat = timeline.getBeatsPerBar() * 4.0;
+        if(lastBeat <= 0.0) lastBeat = timeline.beatsPerBarOf(scope(timeline)) * 4.0;
         const double seconds = std::max(0.001, timeline.beatToSeconds(lastBeat, transportState.bpm));
         const float usable = std::max(40.0f, availableWidth - kLabelWidth - 24.0f);
         pixelsPerSecond = ofClamp(static_cast<float>(usable / seconds), minimumZoomScale, maximumZoomScale);
@@ -2684,7 +2698,7 @@ void ofxOceanodeTimelineController::draw() {
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     effectiveRulerSnapBeats = adaptiveSnapDivision(rulerSnapBeats,
-                                                   timeline.getBeatsPerBar(),
+                                                   timeline.beatsPerBarOf(scope(timeline)),
                                                    transportState.bpm,
                                                    pixelsPerSecond);
     drawRuler(timeline, kLabelWidth, timelineWidth, endBeat, transportState.beatPosition, transportState.bpm);
@@ -2741,7 +2755,7 @@ void ofxOceanodeTimelineController::draw() {
     // The wheel gesture may have changed the scale this frame. Refresh the
     // derived snap before handling timeline input.
     effectiveRulerSnapBeats = adaptiveSnapDivision(rulerSnapBeats,
-                                                   timeline.getBeatsPerBar(),
+                                                   timeline.beatsPerBarOf(scope(timeline)),
                                                    transportState.bpm,
                                                    pixelsPerSecond);
     fileDropOriginX = zoneLeft - timelineScrollX;
@@ -4261,7 +4275,7 @@ void ofxOceanodeTimelineController::draw() {
                     pendingClipLaneType = typeIndex;
                     pendingClipName[0] = '\0';
                     pendingStartBeat = clipMenuBeat;
-                    pendingDurationBeats = timeline.getBeatsPerBar();
+                    pendingDurationBeats = timeline.beatsPerBarOf(scope(timeline));
                     requestClipPopup = true;
                 };
                 const std::string rowMenuId = "##innerRowMenu" + rowId;
@@ -5650,7 +5664,7 @@ void ofxOceanodeTimelineController::draw() {
                 if(track.isFxTrack) {
                     // Two bars with their Toggle lane, a block on the last two beats (no lane type to pick).
                     const auto clipId = timeline.createClip(scope(timeline), track.id, "FX", snapBeat(std::max(0.0, pendingWaveClipBeat)),
-                                                            2.0 * timeline.getBeatsPerBar());
+                                                            2.0 * timeline.beatsPerBarOf(scope(timeline)));
                     if(!clipId.empty()) {
                         timeline.fillFxPattern(scope(timeline), track.id, clipId, 2, 2.0);
                         selectedClips.clear();
@@ -5659,7 +5673,7 @@ void ofxOceanodeTimelineController::draw() {
                 } else if(track.isMuteTrack) {
                     // A bar with its Toggle lane, to draw the gaps in (no lane type to pick).
                     const auto clipId = timeline.createClip(scope(timeline), track.id, "Mute", snapBeat(std::max(0.0, pendingWaveClipBeat)),
-                                                            timeline.getBeatsPerBar());
+                                                            timeline.beatsPerBarOf(scope(timeline)));
                     if(!clipId.empty()) { selectedClips.clear(); selectedClips.insert({track.id, clipId}); }
                 } else if(track.isMacroTrack()) {
                     // A macro clip: one pass of the macro's timeline.
@@ -5677,7 +5691,7 @@ void ofxOceanodeTimelineController::draw() {
                     pendingClipBindingId = track.bindings.empty() ? std::string() : track.bindings.front().id;
                     pendingClipLaneType = track.bindings.empty() ? 1 : optionIndexForBinding(track.bindings.front());
                     pendingStartBeat = snapBeat(pendingWaveClipBeat);
-                    pendingDurationBeats = timeline.getBeatsPerBar();
+                    pendingDurationBeats = timeline.beatsPerBarOf(scope(timeline));
                     pendingClipScope = {};
                     requestClipPopup = true;
                 }
@@ -5919,7 +5933,7 @@ void ofxOceanodeTimelineController::draw() {
             const double grid = displayGridBeats();
             // The lines are the same for every row of the frame (the rows share
             // their left and right edges): worked out for the first, then drawn.
-            const double beatsPerBar = timeline.getBeatsPerBar();
+            const double beatsPerBar = timeline.beatsPerBarOf(scope(timeline));
             auto set = std::find_if(gridLineSets.begin(), gridLineSets.end(), [&](const GridLineSet& each) {
                 return each.minX == min.x && each.maxX == max.x && each.grid == grid && each.beatsPerBar == beatsPerBar;
             });
@@ -7986,7 +8000,7 @@ void ofxOceanodeTimelineController::draw() {
                         pendingClipBindingId = binding.id;
                         pendingClipLaneType = optionIndexForBinding(binding);
                         pendingClipName[0] = '\0';
-                        pendingDurationBeats = timeline.getBeatsPerBar();
+                        pendingDurationBeats = timeline.beatsPerBarOf(scope(timeline));
                         pendingClipScope = {};
                         requestClipPopup = true;
                         ImGui::CloseCurrentPopup();
@@ -8141,7 +8155,7 @@ void ofxOceanodeTimelineController::draw() {
                     case DeferredGroupAction::NewClip: {
                         std::string laneId;
                         const std::string clipId = timeline.createNoteGroupClip(scope(timeline), 
-                            track.id, deferredGroupId, std::string(), deferredClipBeat, timeline.getBeatsPerBar(), &laneId,
+                            track.id, deferredGroupId, std::string(), deferredClipBeat, timeline.beatsPerBarOf(scope(timeline)), &laneId,
                             deferredClipDrumGrid ? ofxOceanodeTimelineLaneType::DrumGrid : ofxOceanodeTimelineLaneType::PianoRoll);
                         if(!clipId.empty()) {
                             if(const auto* group = timeline.getNoteGroup(scope(timeline), track.id, deferredGroupId)) {
@@ -8535,7 +8549,9 @@ void ofxOceanodeTimelineController::draw() {
         drawHandle(thumbMin.x, overStart || scrollbarDrag == ScrollbarDrag::Start);
         drawHandle(thumbMax.x - kHandleWidth, overEnd || scrollbarDrag == ScrollbarDrag::End);
         // FX Tracks' Effects windows (each its own window; the selected clip's draws in it).
+        // They edit their track: read-only under the edit lock, as the rows are.
         {
+            const ReadOnlyInputGuard readOnly(editLocked);
             std::vector<std::string> fxIds;   // (ids first: the windows edit the tracks)
             for(const auto& fxTrack : scope(timeline).tracks) if(fxTrack.isFxTrack) fxIds.push_back(fxTrack.id);
             for(const auto& fxId : fxIds) {
@@ -8547,6 +8563,8 @@ void ofxOceanodeTimelineController::draw() {
         drawSampleBrowserWindow();
         // The track graph, in the strip reserved under the scrollbar.
         if(channelPanelReserve > 0.0f) {
+            // (It makes, replaces and removes a track's nodes: locked with the tracks.)
+            const ReadOnlyInputGuard readOnly(editLocked);
             ImGui::SetCursorScreenPos(ImVec2(viewportMin.x, trackMax.y));
             drawChannelPanel(timeline, channelPanelReserve);
         }
@@ -8579,7 +8597,11 @@ void ofxOceanodeTimelineController::draw() {
     // (Drawn from drawBeforeWindows, outside this window: see the header.)
     pianoWindowEndBeat = endBeat;
     pianoWindowBeat = transportState.beatPosition;
-    drawMorphWindows(timeline);
+    {
+        // A Morph track's scenes are its content: locked with the clips.
+        const ReadOnlyInputGuard readOnly(editLocked);
+        drawMorphWindows(timeline);
+    }
     finishHistoryGesture(timeline);
 }
 

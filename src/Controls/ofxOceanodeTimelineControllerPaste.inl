@@ -363,7 +363,7 @@ void ofxOceanodeTimelineController::drawPendingTrackPopup() {
         ofxOceanodeTimelineInstrument chordBank;
         const bool chords = ofxOceanodeTimelineChordInstrument(container->findTimelineParameter(binding->parameterPath), &chordBank);
         if(clipId.empty()) clipId = timeline.createClip(scope(timeline), request.first, track->name, snapBeat(beat),
-                                                        timeline.getBeatsPerBar() * (chords ? 4 : 1));
+                                                        timeline.beatsPerBarOf(scope(timeline)) * (chords ? 4 : 1));
         auto* clip = timeline.getClip(scope(timeline), request.first, clipId);
         if(clip == nullptr) continue;
         std::string laneId;

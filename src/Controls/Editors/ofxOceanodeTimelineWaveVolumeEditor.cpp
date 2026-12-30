@@ -77,7 +77,7 @@ void ofxOceanodeTimelineWaveVolumeEditor::draw(
         const double beat = i * grid;
         const float x = xForBeat(beat);
         if(x < graphMin.x || x > graphMax.x) continue;
-        const bool bar = std::fmod(beat, timeline.getBeatsPerBar()) < 0.001;
+        const bool bar = std::fmod(beat, timeline.beatsPerBarOf(sequence)) < 0.001;
         const bool quarter = std::fmod(beat, 1.0) < 0.001;
         dl->AddLine(ImVec2(x, graphMin.y), ImVec2(x, graphMax.y),
                     bar ? IM_COL32(150, 155, 190, 125)
