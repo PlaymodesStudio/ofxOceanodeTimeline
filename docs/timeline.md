@@ -1607,6 +1607,15 @@ the Lane tab removes the curve. It is cut, reversed, trimmed and merged with
 its notes, repeats with the clip's content, and is saved as `pianoChanceCurve`
 on the lane (absent: none).
 
+## Piano gate delay
+
+A piano roll's **Gate delay** (Lane tab, 0-100 ms) opens each note's gate
+that long after the note's pitch and note handle values are set. For an
+instrument whose pitch glides to each new value (a lag on its Pitch): with a
+delay a little longer than the glide, the pitch has settled when the note
+strikes, instead of sliding into every hit. Saved as `pianoGateDelayMs`
+(absent: 0). Test `tests/piano_gate_delay_regression.py`.
+
 ## Piano level shape
 
 A piano roll's **Level shape** (Lane tab) moves every note's level over the

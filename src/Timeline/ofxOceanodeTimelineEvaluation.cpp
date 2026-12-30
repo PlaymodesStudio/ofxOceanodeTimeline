@@ -2892,6 +2892,11 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                              loopRetrigger(n);
                             return notes[n].startBeat + (gap ? noteGap : 0.0);
                         };
+                        // The lane's gate delay, in the clip's source beats: a note's
+                        // pitch and handles are set where it opens, its gate this much later.
+                        // (scheduledRetriggerGapBeats is 3 ms of main-timeline beats.)
+                        const double gateDelay = lane.pianoGateDelayMs <= 0.0f ? 0.0
+                            : scheduledRetriggerGapBeats / 0.003 * (static_cast<double>(lane.pianoGateDelayMs) / 1000.0) / placement.map.ratio * sourcePerTimelineBeat(clip);
                         const int slotCount = static_cast<int>(voicing->slotNotes.size());
                         const int width = voicing->width;
                         // Per slot: the note sounding now (-1: none), and the note
@@ -2910,7 +2915,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                 if(openAt(*it) > sourceBeat) continue;
                                 held[slot] = static_cast<long long>(*it);
                                 opened[slot] = 1;
-                                if(isPlaying && sourceBeat < voicing->end[*it] &&
+                                if(isPlaying && sourceBeat < voicing->end[*it] && sourceBeat >= openAt(*it) + gateDelay - 1e-9 &&
                                    pianoProbabilityPasses(chanceNotes[*it], pianoCycle,
                                        shared == nullptr ? lane.probabilitySeed : shared->noteLanes[*it]->probabilitySeed,
                                        copyEpoch,
@@ -3271,6 +3276,7 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     for(const auto& id:lane.expressionIds)hash.add(id);
     hash.add(lane.pianoPitchBindingId); hash.add(lane.pianoGateBindingId); hash.add(lane.pianoVelocityBindingId);
     hash.add(lane.drumDurationBindingId); hash.add(lane.drumFilterBindingId); hash.add(lane.drumStutterBindingId);
+    hash.add(lane.pianoGateDelayMs);
     hash.add(lane.pianoShapeKind); hash.add(lane.pianoShapeChance); hash.add(lane.pianoShapeLow); hash.add(lane.pianoShapeAttackMin); hash.add(lane.pianoShapeAttackMax);
     hash.add(lane.pianoShapeEnd); hash.add(lane.pianoShapeFall); hash.add(lane.pianoShapeRoundness); hash.add(lane.pianoShapeSkew); hash.add(lane.pianoShapePulseWidth);
     hash.add(lane.pianoShapePow); hash.add(lane.pianoShapeBiPow);
@@ -3784,6 +3790,12 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
                                                 addSourceBeat(note.startBeat + step);
                                         addSourceBeat(note.startBeat);
                                         addSourceBeat(note.startBeat + retriggerGap(track, lane, clip));
+                                        if(lane.pianoGateDelayMs > 0.0f) {
+                                            // (Its gate opens the lane's delay after each of those.)
+                                            const double delay = scheduledRetriggerGapBeats / 0.003 * (static_cast<double>(lane.pianoGateDelayMs) / 1000.0) / placement.map.ratio * sourcePerTimelineBeat(clip);
+                                            addSourceBeat(note.startBeat + delay);
+                                            addSourceBeat(note.startBeat + retriggerGap(track, lane, clip) + delay);
+                                        }
                                         addSourceBeat(pianoNoteEnd(note));
                                         if(voicing != nullptr) addSourceBeat(voicing->end[n]);
                                     }

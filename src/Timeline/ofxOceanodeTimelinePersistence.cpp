@@ -918,6 +918,7 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                 laneJson["colors"] = ofJson::array();
                 for(const auto& color : lane.colors) laneJson["colors"].push_back({color.r, color.g, color.b, color.a});
             }
+            if(lane.pianoGateDelayMs > 0.0f) laneJson["pianoGateDelayMs"] = lane.pianoGateDelayMs;
             // (Only when set: a lane without a level shape saves as before.)
             if(lane.pianoShapeKind != 0)
                 laneJson["pianoShape"] = {{"kind", lane.pianoShapeKind == 2 ? "Oscillator" : "Swell"}, {"chance", lane.pianoShapeChance}, {"low", lane.pianoShapeLow},
@@ -1924,6 +1925,7 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             }
                         }
                         lane.multiCurveStacked = laneJson.value("multiCurveStacked", false);
+                        lane.pianoGateDelayMs = ofClamp(laneJson.value("pianoGateDelayMs", 0.0f), 0.0f, 500.0f);
                         // (Absent: no level shape.)
                         if(laneJson.contains("pianoShape") && laneJson["pianoShape"].is_object()) {
                             const auto& shape = laneJson["pianoShape"];

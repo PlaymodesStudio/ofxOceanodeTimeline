@@ -283,6 +283,13 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
         if(ImGui::SmallButton("Clear##pianoChanceCurve")) lane->pianoChanceCurve.clear();
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove the chance curve: every note keeps its own probability.");
     }
+    // Gate delay: the gate opens after the note's pitch and handles are set.
+    propertyLabel("Gate delay");
+    ImGui::SliderFloat("##pianoGateDelay", &lane->pianoGateDelayMs, 0.0f, 100.0f, lane->pianoGateDelayMs <= 0.0f ? "off" : "%.0f ms", ImGuiSliderFlags_AlwaysClamp);
+    if(ImGui::IsItemHovered())
+        ImGui::SetTooltip("Each note's pitch and note handles are set when it starts; its gate opens this much later.\n"
+                          "For an instrument whose pitch glides to a new value (a drum that would slide into every hit):\n"
+                          "a little more than its glide and the pitch has settled when the note strikes.");
     // Level shape: every note's level over its length (ofxOceanodeTimelineLane::pianoShapeKind).
     {
         static const char* const kinds[] = {"None", "Swell", "Oscillator"};

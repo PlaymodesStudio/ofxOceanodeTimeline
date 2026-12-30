@@ -706,6 +706,11 @@ struct ofxOceanodeTimelineLane {
     // Low for its whole length); notes starting together share the roll.
     // A track's Level Chance control scales it. See pianoShapeFactor.
     int pianoShapeKind = 0;
+    // Piano Roll lanes: the gate delay, in milliseconds. Each note's pitch and
+    // note handle values are set when it starts; its gate opens this much
+    // later, so an instrument whose pitch glides (a lag on its Pitch) has
+    // settled when the note strikes. 0: together, as always.
+    float pianoGateDelayMs = 0.0f;
     float pianoShapeChance = 1.0f, pianoShapeLow = 0.0f;
     float pianoShapeAttackMin = 0.1f, pianoShapeAttackMax = 0.1f, pianoShapeEnd = 0.0f, pianoShapeFall = 1.0f;
     float pianoShapeRoundness = 0.5f, pianoShapeSkew = 0.0f, pianoShapePulseWidth = 0.5f, pianoShapePow = 0.0f, pianoShapeBiPow = 0.0f;
