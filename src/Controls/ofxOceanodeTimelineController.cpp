@@ -4615,6 +4615,17 @@ void ofxOceanodeTimelineController::draw() {
         const auto found = folderContents.find(folder.id);
         return found == folderContents.end() ? nothing : found->second;
     };
+    // The rows' grid lines (drawGrid, below): where each is from a row's left
+    // edge, its colour and width, kept for the frame. One set per span of a
+    // row (the rows of the arrangement share one; an open editor's lanes
+    // another).
+    struct GridLine { float offset; ImU32 color; float thickness; };
+    struct GridLineSet {
+        float minX = 0.0f, maxX = 0.0f;
+        double grid = 0.0, beatsPerBar = 0.0;
+        std::vector<GridLine> lines;
+    };
+    std::vector<GridLineSet> gridLineSets;
     for(const auto& track : scope(timeline).tracks) {
         // Whatever is inside a collapsed folder is not drawn.
         bool insideCollapsed = false;
@@ -5906,32 +5917,50 @@ void ofxOceanodeTimelineController::draw() {
                 dl->AddLine(ImVec2(loopX2, min.y), ImVec2(loopX2, max.y), IM_COL32(130, 145, 235, 95));
             }
             const double grid = displayGridBeats();
-            // Only the lines that are on screen.
-            const double visibleFrom = beatAtOffset(std::max(0.0f, zoneLeft - min.x));
-            const double visibleTo = std::min(endBeat, beatAtOffset(std::max(0.0f, max.x - min.x)) + grid);
-            const int firstLine = std::max(0, static_cast<int>(std::floor(visibleFrom / grid)));
-            const int lines = static_cast<int>(std::ceil(visibleTo / grid));
-            // Lines packed close together (a wide zoom) fade, down to a
-            // quarter of their opacity, so they do not fill the rows; each
-            // kind (bar, beat, grid) by its own spacing on screen.
-            constexpr float kFullSpacing = 32.0f, kFaintSpacing = 12.0f, kFaintOpacity = 0.25f;
-            auto fadedBySpacing = [&](ImU32 color, double everyBeats) {
-                const float spacing = beatOffset(visibleFrom + everyBeats) - beatOffset(visibleFrom);
-                const float opacity = ofClamp(kFaintOpacity + (1.0f - kFaintOpacity) * (spacing - kFaintSpacing) / (kFullSpacing - kFaintSpacing),
-                                              kFaintOpacity, 1.0f);
-                const ImU32 alpha = static_cast<ImU32>(std::round((color >> IM_COL32_A_SHIFT & 0xFF) * opacity));
-                return (color & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
-            };
-            const ImU32 barLine = fadedBySpacing(kBar, timeline.getBeatsPerBar());
-            const ImU32 beatLine = fadedBySpacing(IM_COL32(74, 74, 74, 145), std::max(grid, 1.0));
-            const ImU32 gridLine = fadedBySpacing(kGrid, grid);
-            for(int i = firstLine; i <= lines; ++i) {
-                const double beat = i * grid;
-                const float x = min.x + beatOffset(beat);
-                const bool isBar = std::fmod(beat, timeline.getBeatsPerBar()) < 0.001;
-                const bool quarter = std::fmod(beat, 1.0) < 0.001;
-                if(isBar || quarter || beatOffset(beat + grid) - beatOffset(beat) >= 4.0f)
-                    dl->AddLine(ImVec2(x, min.y), ImVec2(x, max.y), isBar ? barLine : quarter ? beatLine : gridLine, isBar ? 1.5f : 1.0f);
+            // The lines are the same for every row of the frame (the rows share
+            // their left and right edges): worked out for the first, then drawn.
+            const double beatsPerBar = timeline.getBeatsPerBar();
+            auto set = std::find_if(gridLineSets.begin(), gridLineSets.end(), [&](const GridLineSet& each) {
+                return each.minX == min.x && each.maxX == max.x && each.grid == grid && each.beatsPerBar == beatsPerBar;
+            });
+            if(set == gridLineSets.end()) {
+                if(gridLineSets.size() >= 8) gridLineSets.clear();
+                gridLineSets.push_back({min.x, max.x, grid, beatsPerBar, {}});
+                set = std::prev(gridLineSets.end());
+                auto& gridLines = set->lines;
+                // Only the lines that are on screen.
+                const double visibleFrom = beatAtOffset(std::max(0.0f, zoneLeft - min.x));
+                const double visibleTo = std::min(endBeat, beatAtOffset(std::max(0.0f, max.x - min.x)) + grid);
+                const int firstLine = std::max(0, static_cast<int>(std::floor(visibleFrom / grid)));
+                const int lines = static_cast<int>(std::ceil(visibleTo / grid));
+                // Lines packed close together (a wide zoom) fade, down to a
+                // quarter of their opacity, so they do not fill the rows; each
+                // kind (bar, beat, grid) by its own spacing on screen.
+                constexpr float kFullSpacing = 32.0f, kFaintSpacing = 12.0f, kFaintOpacity = 0.25f;
+                auto fadedBySpacing = [&](ImU32 color, double everyBeats) {
+                    const float spacing = beatOffset(visibleFrom + everyBeats) - beatOffset(visibleFrom);
+                    const float opacity = ofClamp(kFaintOpacity + (1.0f - kFaintOpacity) * (spacing - kFaintSpacing) / (kFullSpacing - kFaintSpacing),
+                                                  kFaintOpacity, 1.0f);
+                    const ImU32 alpha = static_cast<ImU32>(std::round((color >> IM_COL32_A_SHIFT & 0xFF) * opacity));
+                    return (color & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+                };
+                const ImU32 barLine = fadedBySpacing(kBar, beatsPerBar);
+                const ImU32 beatLine = fadedBySpacing(IM_COL32(74, 74, 74, 145), std::max(grid, 1.0));
+                const ImU32 gridLine = fadedBySpacing(kGrid, grid);
+                float offset = beatOffset(firstLine * grid);
+                for(int i = firstLine; i <= lines; ++i) {
+                    const double beat = i * grid;
+                    const float next = beatOffset(beat + grid);
+                    const bool isBar = std::fmod(beat, beatsPerBar) < 0.001;
+                    const bool quarter = std::fmod(beat, 1.0) < 0.001;
+                    if(isBar || quarter || next - offset >= 4.0f)
+                        gridLines.push_back({offset, isBar ? barLine : quarter ? beatLine : gridLine, isBar ? 1.5f : 1.0f});
+                    offset = beatOffset((i + 1) * grid);
+                }
+            }
+            for(const auto& line : set->lines) {
+                const float x = min.x + line.offset;
+                dl->AddLine(ImVec2(x, min.y), ImVec2(x, max.y), line.color, line.thickness);
             }
         };
 
