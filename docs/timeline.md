@@ -1514,6 +1514,44 @@ builds on mutated notes, never on deviated ones. Voices, the scheduler and the
 roll's ghosts follow the deviated notes. Saved with the lane; older presets
 load with no deviation.
 
+## Piano random notes
+
+The **Random notes** generator (the roll's tool tab, beside Walk) draws the
+lane's notes at random, one event after another to the end of the clip's
+content. It does on a clip what a Phasor, a Chance and a row of Random
+Generator nodes do in the canvas: a clock that draws its own next length, and
+a pitch and a value per parameter each cycle. **Draw this roll at random**
+replaces the notes (one undo step); the controls change them live;
+**Freeze to notes** keeps them as ordinary notes.
+
+- **Keys**: Lowest and Highest, and **Scale**: every key, the Harmony
+  track's scale under each event, or a named scale from Root. **Voices**:
+  how many notes an event plays at once, each on a key of its own.
+- **Rhythm**: an event lasts **Length** divided by **Divide**, each drawn in
+  its range. Divide 1 to 1 gives plain lengths; Length 1..8 with Divide 1..8
+  is what a clock gives whose division and multiplier are both drawn each
+  cycle. **Grid** keeps lengths in whole steps (0: any length). **Gate**: how
+  much of an event its notes sound. **Rests**: the chance an event is silent.
+- **Level**: **Velocity**, drawn in its range. With **Shape**, each event
+  starts at **Low**, rises to its velocity by **Attack** (a place in the
+  event, drawn in its range) and falls to **End**, written as two slide
+  notes; **Shape chance** below 100% leaves some events at Low. A shape is
+  heard where the gate carries the level.
+- **Note handles**: each handle of the lane takes a value per event, drawn
+  in the part of its range set here (the same on every note of the event).
+- **Seed**: above 0, every repeat and every render play the same draws. 0:
+  each repeat and each loop pass is drawn again (the roll shows one take),
+  slides and handle values included. **New take** draws others.
+
+Its numbers come from the core's transport-locked random
+(`ofxOceanodeDeterministicRandom`), a pure function of seed, event and what
+is drawn. The lane keeps the settings (`pianoToolState["Random notes"]`); a
+preset written from outside sets `{"on": true, "pending": true, "settings":
+{...}}` and the notes are written when it loads.
+`Timeline/ofxOceanodeTimelineRandomNotes.h`, tab in
+`Controls/ofxOceanodeTimelineRandomTab.h`, test
+`tests/random_notes_regression.py`.
+
 ## MIDI files
 
 A piano roll's Lane tab has **Import MIDI...** and **Export MIDI...**.
@@ -1569,6 +1607,30 @@ drag moves it (on the timeline's snap), right-click removes it. **Clear** in
 the Lane tab removes the curve. It is cut, reversed, trimmed and merged with
 its notes, repeats with the clip's content, and is saved as `pianoChanceCurve`
 on the lane (absent: none).
+
+## Piano Relation
+
+A piano roll's **Relation** (Lane tab) lets another track decide how often
+its notes play. Pick the track; each note's probability is then multiplied
+by what that track's level leaves of it where the note starts:
+
+- **Avoid**: the louder the other track sounds, the less these notes play
+  (a drum that leaves room for a swell). **Follow**: the quieter it is, the
+  less they play (an answer that only comes with it).
+- **Amount**: how much of the chance the other track can take (1: all).
+- **Level**: the other track's level that counts as silence and as full.
+  Its level is the loudest velocity sounding on its Piano Rolls at that
+  beat, slides included.
+
+The other track is read as it plays in that pass: its clip and lane chance,
+its notes' own probability, mutation, random deviation and a generator's
+draws, so two tracks that both play by chance still never collide. It is
+read without a Relation of its own (no chains), whatever its mute and solo
+buttons say. A Relation whose track is gone does nothing. It works on the
+note's own probability and the chance curve, never instead of them; the
+frame and the scheduler roll alike. Saved as `"relation"` on the lane
+(absent: none). `ofxOceanodeTimelineManager::pianoRelationScale`, test
+`tests/piano_relation_regression.py`.
 
 ## Wave track filter
 

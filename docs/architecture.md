@@ -256,6 +256,16 @@ rest (a Mute gap that only cuts when the hit it frames plays). `setClipChanceLin
 the leader's chance and `setClipChance` on the leader passes it on; set by hand, the
 follower unlinks. No chains. Saved when set. Test: tests/clip_chance_link_regression.py.
 
+## Piano Relation
+
+`ofxOceanodeTimelineLane::relationTrackId` (+ `relationMode`, `relationAmount`, `relationLow`, `relationHigh`; Lane tab >
+Relation): another track's Piano Roll level, where a note starts, scales that note's chance. `pianoRelationScale` multiplies
+into the chance curve's scale at the three places a piano note rolls (`repeatPlayback`'s two, the frame/scheduler walk's one),
+so both paths agree; a lane with one is `voicing.chance`. `pianoLevelAt` reads the source track from the model and the play
+context only: clip and lane chance, the notes of that repeat (`repeatNotes`, the last few kept in
+`PlaybackState::relationNotes`, cleared with the other rolls), each note's own roll, slides. The source is read without its
+own Relation: no chains, no cycles. In the change hash; saved only when set. Test: tests/piano_relation_regression.py.
+
 ## FX Track
 
 `ofxOceanodeTimelineTrack::isFxTrack` (`ofxOceanodeTimelineFxTracks.inl`, UI in

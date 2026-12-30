@@ -679,6 +679,19 @@ struct ofxOceanodeTimelineLane {
     // multiplied by the curve's value where the note starts (see
     // ofxOceanodeTimelinePianoChanceAt). Empty: every note keeps its own.
     std::vector<ofxOceanodeTimelineLane> pianoChanceCurve;
+    // Piano Roll lanes: the Relation, none or one. Another track of the same
+    // timeline (relationTrackId; empty: none) whose Piano Roll level, where
+    // each note of this lane starts, scales that note's chance: Avoid plays
+    // less the louder the other sounds, Follow less the quieter. The level is
+    // the loudest velocity sounding there (slides included), as that track
+    // plays in that pass, read between relationLow (counts as silence) and
+    // relationHigh (counts as full); relationAmount is how much of the
+    // chance it can take. The other track is read without a Relation of its
+    // own (no chains). See ofxOceanodeTimelineManager::pianoRelationScale.
+    std::string relationTrackId;
+    int relationMode = 0;   // 0 Avoid, 1 Follow
+    float relationAmount = 1.0f;
+    float relationLow = 0.0f, relationHigh = 1.0f;
     // Piano Roll lanes: curves a piano tool automates over the clip (the
     // arpeggiator's Length, Velocity...), ordinary Curve data in source beats
     // with their real values (valueMin..valueMax), edited over the PROB strip
@@ -1923,6 +1936,9 @@ struct ofxOceanodeTimelinePianoToolContext {
     // notes falls on the timeline: a tool may take its chords from it.
     const ofxOceanodeTimelineHarmony* harmony = nullptr;
     std::function<double(double)> toTimeline = {};
+    // A note handle's name (the parameter it sets) by its binding id, for a
+    // tab that lists the lane's handles. Unset where nothing draws.
+    std::function<std::string(const std::string&)> handleName = {};
 };
 struct ofxOceanodeTimelinePianoTool {
     std::string name;                   // its name, its key in pianoToolState ("Arpeggiator")
@@ -1947,6 +1963,10 @@ struct ofxOceanodeTimelinePianoTool {
     // on the playing engine's copy of the lane: it reads the lane only.
     std::function<bool(const ofxOceanodeTimelineLane&)> rerolls;
     std::function<bool(const ofxOceanodeTimelineLane&, uint64_t salt, std::vector<ofxOceanodeTimelinePianoNote>&)> repeatNotes;
+    // A tool whose repeatNotes are always this repeat's notes whole (their
+    // handle values and slides are part of what it draws), even when they
+    // are as many as the written ones.
+    bool repeatWhole = false;
 };
 inline std::vector<ofxOceanodeTimelinePianoTool>& ofxOceanodeTimelinePianoTools() {
     static std::vector<ofxOceanodeTimelinePianoTool> tools;
@@ -1971,7 +1991,7 @@ inline bool ofxOceanodeTimelinePianoToolRepeatNotes(const ofxOceanodeTimelineLan
         if(!tool.repeatNotes(lane, salt == 0 ? 1 : salt, rolled)) continue;
         // Another number of notes (a generator drawing its hits again): this
         // repeat's notes are the tool's own, whole.
-        if(rolled.size() != lane.pianoNotes.size()) { out = std::move(rolled); return true; }
+        if(tool.repeatWhole || rolled.size() != lane.pianoNotes.size()) { out = std::move(rolled); return true; }
         out = lane.pianoNotes;
         for(size_t n = 0; n < out.size(); ++n) {
             out[n].pitch = rolled[n].pitch;

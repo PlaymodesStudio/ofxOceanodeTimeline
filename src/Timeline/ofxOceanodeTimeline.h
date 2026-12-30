@@ -2631,6 +2631,16 @@ private:
     // (and, with drift, from the repeat played before).
     // harmony/clip: where pitch mutation in harmony steps (pitchUnit) finds
     // the notes' chords; without them it falls back to semitones.
+    // What a Piano Roll lane's Relation (ofxOceanodeTimelineLane::relationTrackId)
+    // leaves of the chance of a note starting at `sourceBeat` of `repeat` of
+    // its clip: 1 without one. A pure function of the sequence and the play
+    // context, so the frame path and the scheduler roll alike.
+    float pianoRelationScale(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence* sequence,
+                             const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
+                             int64_t repeat, double sourceBeat) const;
+    // The loudest velocity sounding on a track's Piano Rolls at a beat of its sequence.
+    float pianoLevelAt(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                       const ofxOceanodeTimelineTrack& track, double beat) const;
     std::vector<ofxOceanodeTimelinePianoNote> repeatNotes(const ofxOceanodeTimelinePlayContext& context,
                                                           const ofxOceanodeTimelineLane& lane, int64_t repeat,
                                                           double sourceLength,
@@ -2654,10 +2664,12 @@ private:
         // playhead, by (epoch, repeat).
         std::unordered_map<PlayKey, std::map<std::pair<uint64_t, int64_t>, PianoRepeatPlayback>, PlayKeyHash> repeatVoicing;
         std::unordered_map<PlayKey, std::vector<PianoDriftStep>, PlayKeyHash> pianoDrift;
+        // The last few repeats of a lane a Relation reads, as they play.
+        std::unordered_map<PlayKey, std::vector<PianoDriftStep>, PlayKeyHash> relationNotes;
         // Solo set by a track's Toggle lanes. Never saved; held after the
         // block until a lane or the user sets it again.
         std::unordered_map<PlayKey, bool, PlayKeyHash> drivenSolo;
-        void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); }
+        void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); }
     };
     mutable PlaybackState playback;
     // The pass the frame plays (set from the transport each update).

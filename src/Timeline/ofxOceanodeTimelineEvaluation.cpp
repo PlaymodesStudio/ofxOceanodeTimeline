@@ -613,7 +613,8 @@ void computePianoVoicing(const ofxOceanodeTimelineClip& clip, const ofxOceanodeT
         out.end[i] = noteEnds == nullptr ? pianoNoteEnd(notes[i]) : (*noteEnds)[i];
         if(notes[i].probability < 1.0f || notes[i].mutation > 0.0f) out.chance = true;
     }
-    if(lane.randomDeviates() || ofxOceanodeTimelineHasPianoChanceCurve(lane) || ofxOceanodeTimelinePianoToolRerolls(lane)) out.chance = true;
+    if(lane.randomDeviates() || ofxOceanodeTimelineHasPianoChanceCurve(lane) || ofxOceanodeTimelinePianoToolRerolls(lane) ||
+       !lane.relationTrackId.empty()) out.chance = true;
 
     std::vector<size_t> order(count);
     for(size_t i = 0; i < count; ++i) order[i] = i;
@@ -1567,7 +1568,7 @@ void ofxOceanodeTimelineManager::rebuildEvaluationIndexes() {
                 computePianoVoicing(clip, playback->lane, voices, kit, playback->voicing, &ends, nullptr,
                                     held.empty() ? nullptr : &held);
                 for(const auto* part : entry.second)
-                    if(part->randomDeviates() || part->chance < 1.0f || ofxOceanodeTimelineHasPianoChanceCurve(*part) ||
+                    if(part->randomDeviates() || part->chance < 1.0f || ofxOceanodeTimelineHasPianoChanceCurve(*part) || !part->relationTrackId.empty() ||
                        ofxOceanodeTimelinePianoToolRerolls(*part) || followsLiveHarmony(*part, sequence))
                         playback->voicing.chance = true;
                 playback->voicing.outputWidth = std::max(playback->voicing.width, instrumentVoices);
@@ -1774,7 +1775,8 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
         if(ofxOceanodeTimelineLaneChanceSilenced(part, context)) return sounding;
         for(size_t n = 0; n < notes.size(); ++n)
             sounding[n] = pianoProbabilityPasses(notes[n], cycle, part.probabilitySeed, mutationEpoch,
-                                                 ofxOceanodeTimelinePianoChanceAt(part, notes[n].startBeat)) ? 1 : 0;
+                                                 ofxOceanodeTimelinePianoChanceAt(part, notes[n].startBeat) *
+                                                 pianoRelationScale(context, sequence, clip, part, repeat, notes[n].startBeat)) ? 1 : 0;
         return sounding;
     };
     // resize: whether this repeat may play another number of notes than
@@ -1832,7 +1834,8 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
             out.lane.pianoNotes[m] = local->second.first.pianoNotes[shared->noteIndex[m]];
             sounding[m] = lanePlays && !duplicate &&
                 pianoProbabilityPasses(notes[m], cycle, part->probabilitySeed, mutationEpoch,
-                                       ofxOceanodeTimelinePianoChanceAt(*part, notes[m].startBeat)) ? 1 : 0;
+                                       ofxOceanodeTimelinePianoChanceAt(*part, notes[m].startBeat) *
+                                       pianoRelationScale(context, sequence, clip, *part, repeat, notes[m].startBeat)) ? 1 : 0;
             ends[m] = local->second.second.end[shared->noteIndex[m]];
         }
         int voices = 0, instrumentVoices = 0;
@@ -1883,6 +1886,71 @@ bool ofxOceanodeTimelineManager::pianoRepeatNotesIn(const ofxOceanodeTimelineSeq
                                                                      ofxOceanodeTimelineHarmonyTheory::rollOf(playContext)),
                       clip, followsLiveHarmony(*lane, &sequence));
     return true;
+}
+
+float ofxOceanodeTimelineManager::pianoLevelAt(const ofxOceanodeTimelinePlayContext& context,
+                                                const ofxOceanodeTimelineSequence& sequence,
+                                                const ofxOceanodeTimelineTrack& track, double beat) const {
+    constexpr double eps = 1e-9;
+    const uint64_t epoch = context.epoch();
+    float level = 0.0f;
+    for(const auto& clip : track.clips) {
+        if(clip.muted || beat < clip.startBeat - eps || beat >= clip.startBeat + clip.durationBeats - eps) continue;
+        if(ofxOceanodeTimelineClipChanceSilenced(clip, context)) continue;
+        const int64_t repeat = ofxOceanodeTimelineClipTime::cycleIndex(clip, beat);
+        const double at = ofxOceanodeTimelineClipTime::timelineToSourceBeat(clip, beat);
+        for(const auto& lane : clip.lanes) {
+            if(lane.type != ofxOceanodeTimelineLaneType::PianoRoll || lane.muted || ofxOceanodeTimelineLaneChanceSilenced(lane, context)) continue;
+            // Its notes as they play in that repeat (mutation, deviation, a
+            // tool's own draws); the last few repeats asked for are kept.
+            const std::vector<ofxOceanodeTimelinePianoNote>* notes = &lane.pianoNotes;
+            if(pianoLaneMutates(lane, &sequence)) {
+                auto& kept = playback.relationNotes[PlayKey{context.instanceKey, lane.id}];
+                const std::pair<uint64_t, int64_t> key{epoch, repeat};
+                auto found = std::find_if(kept.begin(), kept.end(), [&](const auto& step) { return step.first == key; });
+                if(found == kept.end()) {
+                    if(kept.size() >= 4) kept.erase(kept.begin());
+                    ofxOceanodeTimelineHarmony harmonyScratch;
+                    kept.emplace_back(key, repeatNotes(context, lane, repeat, ofxOceanodeTimelineClipTime::sourceDuration(clip),
+                        &ofxOceanodeTimelineHarmonyTheory::soundingAt(sequence.harmony, harmonyScratch, ofxOceanodeTimelineHarmonyTheory::rollOf(context)),
+                        &clip, followsLiveHarmony(lane, &sequence)));
+                    found = std::prev(kept.end());
+                }
+                notes = &found->second;
+            }
+            for(const auto& note : *notes) {
+                const double end = note.startBeat + note.durationBeats;
+                if(note.slide || at < note.startBeat - eps || at >= end - eps) continue;
+                if(!pianoProbabilityPasses(note, static_cast<double>(repeat), lane.probabilitySeed, epoch,
+                                           ofxOceanodeTimelinePianoChanceAt(lane, note.startBeat))) continue;
+                // Glided, by now, towards every slide that began while it sounded.
+                float velocity = note.velocity;
+                for(const auto& slide : *notes) {
+                    if(!slide.slide || slide.startBeat < note.startBeat - 1e-6 || slide.startBeat >= end - 1e-6 || slide.startBeat > at) continue;
+                    const double amount = std::clamp((at - slide.startBeat) / std::max(1e-6, slide.durationBeats), 0.0, 1.0);
+                    velocity += (slide.velocity - velocity) * static_cast<float>(amount);
+                }
+                level = std::max(level, velocity);
+            }
+        }
+    }
+    return level;
+}
+
+float ofxOceanodeTimelineManager::pianoRelationScale(const ofxOceanodeTimelinePlayContext& context,
+                                                      const ofxOceanodeTimelineSequence* sequence,
+                                                      const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
+                                                      int64_t repeat, double sourceBeat) const {
+    if(lane.relationTrackId.empty() || sequence == nullptr) return 1.0f;
+    const float amount = ofClamp(lane.relationAmount, 0.0f, 1.0f);
+    if(amount <= 0.0f) return 1.0f;
+    const auto track = std::find_if(sequence->tracks.begin(), sequence->tracks.end(),
+                                    [&](const auto& candidate) { return candidate.id == lane.relationTrackId; });
+    if(track == sequence->tracks.end()) return 1.0f;
+    const float level = pianoLevelAt(context, *sequence, *track, ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, sourceBeat, repeat));
+    const float span = lane.relationHigh - lane.relationLow;
+    const float heard = span > 1e-6f ? ofClamp((level - lane.relationLow) / span, 0.0f, 1.0f) : (level > lane.relationLow ? 1.0f : 0.0f);
+    return lane.relationMode == 1 ? 1.0f - amount * (1.0f - heard) : 1.0f - amount * heard;
 }
 
 std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNotes(
@@ -2720,7 +2788,9 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                        shared == nullptr ? lane.probabilitySeed : shared->noteLanes[*it]->probabilitySeed,
                                        copyEpoch,
                                        ofxOceanodeTimelinePianoChanceAt(shared == nullptr ? lane : *shared->noteLanes[*it],
-                                                                        chanceNotes[*it].startBeat)) &&
+                                                                        chanceNotes[*it].startBeat) *
+                                       pianoRelationScale(copyContext, placement.sequence, clip, shared == nullptr ? lane : *shared->noteLanes[*it],
+                                                          pianoRepeat, chanceNotes[*it].startBeat)) &&
                                    (shared == nullptr || ofxOceanodeTimelineLaneCoversBeat(clip, *shared->noteLanes[*it], beat)))
                                     sounding[slot] = static_cast<long long>(*it);
                                 break;
@@ -3069,6 +3139,7 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     for(const auto& id:lane.expressionIds)hash.add(id);
     hash.add(lane.pianoPitchBindingId); hash.add(lane.pianoGateBindingId); hash.add(lane.pianoVelocityBindingId);
     hash.add(lane.drumDurationBindingId); hash.add(lane.drumFilterBindingId); hash.add(lane.drumStutterBindingId);
+    hash.add(lane.relationTrackId); hash.add(lane.relationMode); hash.add(lane.relationAmount); hash.add(lane.relationLow); hash.add(lane.relationHigh);
     hash.add(lane.pianoMonophonic); hash.add(lane.probabilitySeed); hash.add(lane.mutationMonophonic); hash.add(lane.mutationAvoidRepeats); hash.add(lane.mutationDrift); hash.add(lane.mutationStrength);
     hash.add(lane.pianoScaleEnabled); hash.add(lane.pianoScaleMask); hash.add(lane.pianoScaleSnap);
     hash.add(lane.randomOctave); hash.add(lane.randomOctaveRange); hash.add(lane.randomOctaveDirection); hash.add(lane.randomInRange); hash.add(lane.randomRangeLow); hash.add(lane.randomRangeHigh);

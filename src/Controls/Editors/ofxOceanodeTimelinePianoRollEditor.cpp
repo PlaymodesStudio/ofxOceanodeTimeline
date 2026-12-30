@@ -283,6 +283,45 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
         if(ImGui::SmallButton("Clear##pianoChanceCurve")) lane->pianoChanceCurve.clear();
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove the chance curve: every note keeps its own probability.");
     }
+    // Relation: another track's level, where each note starts, scales the
+    // note's chance (ofxOceanodeTimelineLane::relationTrackId).
+    {
+        const ofxOceanodeTimelineTrack* related = nullptr;
+        for(const auto& candidate : context.sequence.tracks) if(candidate.id == lane->relationTrackId) related = &candidate;
+        propertyLabel("Relation");
+        if(ImGui::BeginCombo("##pianoRelationTrack", lane->relationTrackId.empty() ? "None" : related != nullptr ? related->name.c_str() : "(track gone)")) {
+            if(ImGui::Selectable("None", lane->relationTrackId.empty())) lane->relationTrackId.clear();
+            for(const auto& candidate : context.sequence.tracks) {
+                if(candidate.id == context.track.id) continue;
+                // (Tracks with a Piano Roll: their notes are what it reads.)
+                const bool piano = std::any_of(candidate.clips.begin(), candidate.clips.end(), [](const auto& clip) {
+                    return std::any_of(clip.lanes.begin(), clip.lanes.end(), [](const auto& l) { return l.type == ofxOceanodeTimelineLaneType::PianoRoll; });
+                });
+                if(!piano) continue;
+                if(ImGui::Selectable((candidate.name + "##" + candidate.id).c_str(), candidate.id == lane->relationTrackId)) lane->relationTrackId = candidate.id;
+            }
+            ImGui::EndCombo();
+        }
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("Another track whose notes decide how often these play: each note's probability is\n"
+                              "scaled by how loud that track's Piano Roll sounds where the note starts\n"
+                              "(its velocity, slides included, as it plays in that pass).\n"
+                              "Avoid: plays less the louder the other is. Follow: plays less the quieter it is.");
+        if(!lane->relationTrackId.empty()) {
+            propertyLabel("Mode");
+            if(ImGui::BeginCombo("##pianoRelationMode", lane->relationMode == 1 ? "Follow" : "Avoid")) {
+                if(ImGui::Selectable("Avoid", lane->relationMode != 1)) lane->relationMode = 0;
+                if(ImGui::Selectable("Follow", lane->relationMode == 1)) lane->relationMode = 1;
+                ImGui::EndCombo();
+            }
+            propertyLabel("Amount");
+            ImGui::SliderFloat("##pianoRelationAmount", &lane->relationAmount, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("How much of a note's chance the other track can take (1: all of it, 0: none)");
+            propertyLabel("Level");
+            ImGui::DragFloatRange2("##pianoRelationLevel", &lane->relationLow, &lane->relationHigh, 0.005f, 0.0f, 1.0f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("The other track's level that counts as silence (left) and as full (right)");
+        }
+    }
     // A tool's curves (the arpeggiator's, made from its controls) are edited
     // on the same strip: which one, here.
     if(!lane->pianoToolCurves.empty()) {
@@ -349,6 +388,10 @@ void ofxOceanodeTimelinePianoRollEditor::drawExtraTab(ofxOceanodeTimelineLaneEdi
         ofxOceanodeTimelineHarmony heardScratch;   // (the harmony as it sounds)
         toolContext.harmony = &ofxOceanodeTimelineHarmonyTheory::sounding(context.sequence.harmony, heardScratch);
         toolContext.toTimeline = [clip = &context.clip](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, beat, 0); };
+        toolContext.handleName = [&context](const std::string& id) {
+            const auto* binding = context.timeline.getBinding(context.sequence, context.track.id, id);
+            return binding == nullptr ? std::string() : compactParameterName(binding->parameterPath);
+        };
         tool.draw(toolContext);
         // A curve it asked to show: the PROB strip edits it.
         if(!toolContext.showCurve.empty() && ofxOceanodeTimelinePianoToolCurve(lane, toolContext.showCurve) != nullptr) {

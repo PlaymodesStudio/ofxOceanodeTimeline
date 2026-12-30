@@ -911,6 +911,10 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                 laneJson["colors"] = ofJson::array();
                 for(const auto& color : lane.colors) laneJson["colors"].push_back({color.r, color.g, color.b, color.a});
             }
+            // (Only when set: a lane without a Relation saves as before.)
+            if(!lane.relationTrackId.empty())
+                laneJson["relation"] = {{"track", lane.relationTrackId}, {"mode", lane.relationMode == 1 ? "Follow" : "Avoid"},
+                                        {"amount", lane.relationAmount}, {"low", lane.relationLow}, {"high", lane.relationHigh}};
             if(ofxOceanodeTimelineHasPianoChanceCurve(lane)) {
                 const auto& curve = lane.pianoChanceCurve.front();
                 ofJson curveJson = {{"interpolation", curve.curveInterpolation}, {"points", ofJson::array()}, {"tensions", ofJson::array()}};
@@ -1892,6 +1896,15 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             }
                         }
                         lane.multiCurveStacked = laneJson.value("multiCurveStacked", false);
+                        // (Absent: no Relation.)
+                        if(laneJson.contains("relation") && laneJson["relation"].is_object()) {
+                            const auto& relation = laneJson["relation"];
+                            lane.relationTrackId = relation.value("track", std::string());
+                            lane.relationMode = relation.value("mode", std::string("Avoid")) == "Follow" ? 1 : 0;
+                            lane.relationAmount = ofClamp(relation.value("amount", 1.0f), 0.0f, 1.0f);
+                            lane.relationLow = ofClamp(relation.value("low", 0.0f), 0.0f, 1.0f);
+                            lane.relationHigh = ofClamp(relation.value("high", 1.0f), 0.0f, 1.0f);
+                        }
                         // (Absent: no chance curve, every note at its own probability.)
                         if(laneJson.contains("pianoChanceCurve") && laneJson["pianoChanceCurve"].is_object()) {
                             const auto& curveJson = laneJson["pianoChanceCurve"];
