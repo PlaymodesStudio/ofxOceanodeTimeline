@@ -691,6 +691,16 @@ Harmony row, opens it (one per Timeline window).
     (`putKey`: the chords stay as written, only the key's name changes), the
     wheel turns to the new key and its tonic chord is the centre.
     `axisOf()`, `axisWheel()`.
+- **The pool** (2026-12-30), under the tabs: drag a chord from any tab (a
+  pill, or a Tonnetz triangle), or Shift+click it, and it joins the pool at
+  the step's length; drop it on a pool chord to put it before that one.
+  Pool chords are as wide as they last: click to hear, drag to reorder,
+  right-click for the length (1 beat, 1/2 bar, 1 bar, 2 or 4 bars),
+  duplicate, remove. **To Harmony track** writes the pool at the cursor
+  (`writeProgression`, over what is there, one undo step), selects it, moves
+  the cursor after it and makes its last chord the centre; the pool stays
+  (send it again elsewhere) until **Clear**. Kept while the app runs, per
+  Timeline window; not saved.
 - Not done: voice-led audition; likely-next from the project's own songs or
   `chord_progressions.json`; a trail outside Neighbours; likely-next by axis
   (a substitution on the centre's axis is not scored higher).

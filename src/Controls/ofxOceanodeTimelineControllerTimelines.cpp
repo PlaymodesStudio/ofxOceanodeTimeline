@@ -5,6 +5,7 @@
 #include "ofxOceanodeTimelineController.h"
 #include "ofxOceanodeTimelineKnob.h"
 #include "Nodes/ofxOceanodeNodeModel.h"
+#include <cstring>
 #include <unordered_set>
 #include <set>
 #include "Editors/ofxOceanodeTimelineLaneEditorUi.h"
@@ -4250,17 +4251,43 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float pillHeight = ImGui::GetFontSize() * 2.3f;
     const float pi = 3.14159265f;
+    // A chord dragged from a tab to the pool (a plain copy: root, bass, intervals).
+    struct ChordMapDrag { int root = 0, bass = -1, count = 0; int iv[16] = {}; };
+    auto addToPool = [&](const harmonybox::Chord& c, int at = -1) {
+        const auto data = theory::fromChord(c, 0.0, step);
+        if(at < 0 || at >= static_cast<int>(chordMapPool.size())) chordMapPool.push_back(data);
+        else chordMapPool.insert(chordMapPool.begin() + at, data);
+    };
+    auto dragSource = [&](const harmonybox::Chord& c) {
+        if(!ImGui::BeginDragDropSource()) return;
+        ChordMapDrag d;
+        d.root = c.root;
+        d.bass = c.bass;
+        d.count = std::min(16, static_cast<int>(c.iv.size()));
+        for(int k = 0; k < d.count; ++k) d.iv[k] = c.iv[k];
+        ImGui::SetDragDropPayload("CHORDMAP_CHORD", &d, sizeof(d));
+        ImGui::Text("%s: to the pool", nameOf(c).c_str());
+        ImGui::EndDragDropSource();
+    };
+    auto dropped = [](const ImGuiPayload* payload) {
+        ChordMapDrag d;
+        std::memcpy(&d, payload->Data, sizeof(d));
+        return harmonybox::fromIntervals(d.root, std::vector<int>(d.iv, d.iv + std::clamp(d.count, 0, 16)), d.bass);
+    };
     // Hovered: its tooltip, and the clicks (hear, write, go there).
     // (A tab can take the clicks over: the Axes tab's key areas.)
     std::function<void(const harmonybox::Chord&, bool)> interactInstead;
     auto interact = [&](const harmonybox::Chord& c, const std::string& relation, float likely, bool isCentre) {
         if(interactInstead) { interactInstead(c, isCentre); return; }
         const std::string name = nameOf(c), numeral = harmonybox::roman(c, key);
-        ImGui::SetTooltip("%s  (%s)\n%s%s\n\nClick: hear it.  Double-click: write it at bar %d (%s) and go there.  Right-click: go there.",
-                          name.c_str(), numeral.c_str(), relation.c_str(),
-                          isCentre ? "" : ("\nFollows " + nameOf(centre) + ": " + std::to_string(static_cast<int>(std::lround(likely * 100.0f))) + "%").c_str(),
-                          barNumber, stepNames[chordMapStep]);
-        if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) write(c);
+        if(ImGui::GetDragDropPayload() == nullptr)
+            ImGui::SetTooltip("%s  (%s)\n%s%s\n\nClick: hear it.  Double-click: write it at bar %d (%s) and go there.  Right-click: go there.\n"
+                              "Drag it to the pool below (or Shift+click) to build a progression there.",
+                              name.c_str(), numeral.c_str(), relation.c_str(),
+                              isCentre ? "" : ("\nFollows " + nameOf(centre) + ": " + std::to_string(static_cast<int>(std::lround(likely * 100.0f))) + "%").c_str(),
+                              barNumber, stepNames[chordMapStep]);
+        if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::GetIO().KeyShift) { addToPool(c); hear(c); }
+        else if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) write(c);
         else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) hear(c);
         else if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !isCentre) goTo(c);
     };
@@ -4274,6 +4301,7 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
         ImGui::SetCursorScreenPos(a);
         ImGui::InvisibleButton(id.c_str(), ImVec2(b.x - a.x, b.y - a.y));
         const bool hovered = ImGui::IsItemHovered();
+        dragSource(c);
         if(likely > 0.45f) {
             const int alpha = static_cast<int>(std::clamp((likely - 0.45f) / 0.55f, 0.0f, 1.0f) * 200.0f) + 40;
             dl->AddRect(ImVec2(a.x - 3.0f * scale, a.y - 3.0f * scale), ImVec2(b.x + 3.0f * scale, b.y + 3.0f * scale),
@@ -4407,7 +4435,8 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
         auto at = [&](int i, int j) { const ImVec2 p = lattice(static_cast<float>(i), static_cast<float>(j)); return ImVec2(p.x - c0.x + mid.x, p.y - c0.y + mid.y); };
         // The whole canvas takes the clicks (no window drag); the triangle under the mouse plays.
         ImGui::InvisibleButton("##chordMapTonnetz", ImVec2(std::max(1.0f, avail.x), std::max(1.0f, avail.y)));
-        const bool canvasHovered = ImGui::IsItemHovered();
+        const bool canvasHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        const bool canvasPressed = ImGui::IsItemActivated();
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         dl->PushClipRect(o, ImVec2(o.x + avail.x, o.y + avail.y), true);
         // The 24 triads' scores after the centre, once.
@@ -4468,7 +4497,11 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
                 dl->AddText(ImVec2(p.x - size.x * 0.5f, p.y - size.y * 0.5f), inKey ? IM_COL32(230, 230, 235, 255) : IM_COL32(150, 150, 155, 255), label.c_str());
             }
         dl->PopClipRect();
-        if(found) {
+        // A drag from the canvas carries the triad pressed (the canvas is the last item).
+        if(canvasPressed && found) { chordMapDragChord = theory::fromChord(hoveredChord, 0.0, 1.0); chordMapDragValid = true; }
+        if(chordMapDragValid) dragSource(theory::toChord(chordMapDragChord));
+        if(!ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::GetDragDropPayload() == nullptr) chordMapDragValid = false;
+        if(found && ImGui::GetDragDropPayload() == nullptr) {
             const int shared = common(hoveredChord, centre);
             const std::string relation = hoveredCentre ? std::string("The centre's triad")
                                        : shared == 2 ? "One note moves from " + nameOf(centre) + " (a shared edge: P, L or R)"
@@ -4593,6 +4626,7 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
                                   theory::keyName(area).c_str(), theory::axisLabel(place).c_str(), theory::keyName(key).c_str(),
                                   place.axis == 0 ? "keeps the tonic function" : place.axis == 1 ? "takes the subdominant function" : "takes the dominant function",
                                   barNumber);
+                if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::GetIO().KeyShift) { addToPool(tonic); hear(tonic); return; }
                 if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     if(isCentre && area.tonic == key.tonic && area.mode == key.mode) return;   // (already the key)
                     edit();
@@ -4662,6 +4696,10 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
         interactInstead = nullptr;
     };
 
+    // The tabs above, the pool under them.
+    const float poolHeight = pillHeight + ImGui::GetStyle().ScrollbarSize + ImGui::GetFrameHeightWithSpacing() + 14.0f * scale;
+    ImGui::BeginChild("##chordMapTabsArea", ImVec2(0.0f, -poolHeight), false);
+    dl = ImGui::GetWindowDrawList();
     if(ImGui::BeginTabBar("##chordMapTabs")) {
         if(ImGui::BeginTabItem("Neighbours")) { neighbours(); ImGui::EndTabItem(); }
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Three rings round the centre: the key's chords, its colours, moves from the centre");
@@ -4676,6 +4714,117 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
                                                      "chords on one axis stand in for each other");
         ImGui::EndTabBar();
     }
+    ImGui::EndChild();
+    dl = ImGui::GetWindowDrawList();
+
+    // ---- The pool: a progression built by hand, then sent to the Harmony track ----
+    ImGui::Separator();
+    double poolBeats = 0.0;
+    for(const auto& c : chordMapPool) poolBeats += c.length;
+    auto lengthName = [&](double beats) {
+        if(std::abs(beats - bar) < 1e-6) return std::string("1 bar");
+        if(std::abs(beats - bar * std::round(beats / bar)) < 1e-6 && beats > bar) return ofToString(std::lround(beats / bar)) + " bars";
+        if(std::abs(beats - bar * 0.5) < 1e-6) return std::string("1/2 bar");
+        return ofToString(beats, 2) + (std::abs(beats - 1.0) < 1e-6 ? " beat" : " beats");
+    };
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("Pool: %d chord%s, %s", static_cast<int>(chordMapPool.size()), chordMapPool.size() == 1 ? "" : "s",
+                chordMapPool.empty() ? "empty" : lengthName(poolBeats).c_str());
+    ImGui::SameLine();
+    ImGui::BeginDisabled(chordMapPool.empty());
+    if(ImGui::SmallButton("To Harmony track##chordMapPool")) {
+        std::vector<theory::ProgressionItem> items;
+        for(const auto& c : chordMapPool) items.push_back({theory::toChord(c), c.length});
+        edit();
+        const auto written = theory::writeProgression(harmony, items, key, cursor, bar, false);
+        harmonySelection = written;
+        harmonySelectionOf = &harmony;
+        harmonySelAnchorBeat = written.empty() ? -1.0 : written.front();
+        chordMapSeenSelection = harmonySelection;
+        chordMapCentre = theory::fromChord(items.back().chord, cursor + poolBeats - chordMapPool.back().length, chordMapPool.back().length);
+        chordMapHasCentre = true;
+        chordMapCursor = cursor + poolBeats;
+        chordMapPoolMessage = "Wrote " + std::to_string(items.size()) + " chords at bar " + std::to_string(barNumber) + ".";
+    }
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Write the pool's chords at bar %d, one after another (over what is there), selected; the cursor moves after them", barNumber);
+    ImGui::SameLine();
+    if(ImGui::SmallButton("Clear##chordMapPool")) { chordMapPool.clear(); chordMapPoolMessage.clear(); }
+    ImGui::EndDisabled();
+    if(!chordMapPoolMessage.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", chordMapPoolMessage.c_str()); }
+    // Its chords, as wide as they last; drag in from the tabs, drag to reorder.
+    ImGui::BeginChild("##chordMapPool", ImVec2(0.0f, pillHeight + ImGui::GetStyle().ScrollbarSize + 6.0f * scale), false, ImGuiWindowFlags_HorizontalScrollbar);
+    {
+        ImDrawList* pdl = ImGui::GetWindowDrawList();
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        const float perBar = 72.0f * scale, gap = 3.0f * scale;
+        float x = start.x;
+        int moveFrom = -1, moveTo = -1, insertAt = -1;
+        harmonybox::Chord inserted;
+        auto acceptDrops = [&](int at) {
+            if(!ImGui::BeginDragDropTarget()) return;
+            if(const auto* payload = ImGui::AcceptDragDropPayload("CHORDMAP_CHORD")) { inserted = dropped(payload); insertAt = at; }
+            if(const auto* payload = ImGui::AcceptDragDropPayload("CHORDMAP_POOL")) { moveFrom = *static_cast<const int*>(payload->Data); moveTo = at; }
+            ImGui::EndDragDropTarget();
+        };
+        for(int i = 0; i < static_cast<int>(chordMapPool.size()); ++i) {
+            const auto& data = chordMapPool[i];
+            const auto c = theory::toChord(data);
+            const std::string name = nameOf(c), length = lengthName(data.length);
+            const float width = std::max({ImGui::CalcTextSize(name.c_str()).x, ImGui::CalcTextSize(length.c_str()).x + 4.0f * scale,
+                                          static_cast<float>(perBar * data.length / bar)}) + 10.0f * scale;
+            const ImVec2 a(x, start.y), b(x + width, start.y + pillHeight);
+            ImGui::SetCursorScreenPos(a);
+            ImGui::InvisibleButton(("##chordMapPoolItem" + std::to_string(i)).c_str(), ImVec2(width, pillHeight));
+            const bool hovered = ImGui::IsItemHovered();
+            if(ImGui::BeginDragDropSource()) {
+                ImGui::SetDragDropPayload("CHORDMAP_POOL", &i, sizeof(i));
+                ImGui::Text("%s: move it", name.c_str());
+                ImGui::EndDragDropSource();
+            }
+            acceptDrops(i);
+            pdl->AddRectFilled(a, b, harmonyChordFill(c, key, false), 4.0f * scale);
+            if(hovered) pdl->AddRectFilled(a, b, IM_COL32(255, 255, 255, 40), 4.0f * scale);
+            pdl->AddText(ImVec2(a.x + 5.0f * scale, a.y + 2.0f * scale), IM_COL32(245, 245, 245, 255), name.c_str());
+            pdl->AddText(ImVec2(a.x + 5.0f * scale, a.y + pillHeight * 0.5f + 1.0f), IM_COL32(205, 205, 215, 200), length.c_str());
+            if(hovered && ImGui::GetDragDropPayload() == nullptr) {
+                ImGui::SetTooltip("%s, %s\nClick: hear it.  Drag: move it.  Right-click: its length, duplicate, remove.", name.c_str(), length.c_str());
+                if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) hear(c);
+                if(ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { chordMapPoolMenu = i; ImGui::OpenPopup("##chordMapPoolMenu"); }
+            }
+            x += width + gap;
+        }
+        // The rest of the strip: a drop lands at the end.
+        const float rest = std::max(120.0f * scale, start.x + ImGui::GetContentRegionAvail().x - x);
+        ImGui::SetCursorScreenPos(ImVec2(x, start.y));
+        ImGui::InvisibleButton("##chordMapPoolEnd", ImVec2(rest, pillHeight));
+        acceptDrops(static_cast<int>(chordMapPool.size()));
+        if(chordMapPool.empty())
+            pdl->AddText(ImVec2(x + 6.0f * scale, start.y + (pillHeight - ImGui::GetFontSize()) * 0.5f), IM_COL32(255, 255, 255, 90),
+                         "Drag chords here from any tab (or Shift+click them) to build a progression");
+        else pdl->AddRect(ImVec2(x, start.y), ImVec2(x + rest, start.y + pillHeight), IM_COL32(255, 255, 255, 25), 4.0f * scale);
+        // (Applied after drawing: the list does not change under its own loop.)
+        if(insertAt >= 0) addToPool(inserted, insertAt);
+        if(moveFrom >= 0 && moveFrom < static_cast<int>(chordMapPool.size()) && moveTo >= 0) {
+            const auto item = chordMapPool[moveFrom];
+            chordMapPool.erase(chordMapPool.begin() + moveFrom);
+            if(moveTo > moveFrom) --moveTo;
+            chordMapPool.insert(chordMapPool.begin() + std::min<int>(moveTo, static_cast<int>(chordMapPool.size())), item);
+        }
+        if(ImGui::BeginPopup("##chordMapPoolMenu")) {
+            if(chordMapPoolMenu >= 0 && chordMapPoolMenu < static_cast<int>(chordMapPool.size())) {
+                auto& item = chordMapPool[chordMapPoolMenu];
+                const double lengths[] = {1.0, bar * 0.5, bar, bar * 2.0, bar * 4.0};
+                for(double length : lengths)
+                    if(ImGui::MenuItem(lengthName(length).c_str(), nullptr, std::abs(item.length - length) < 1e-6)) item.length = length;
+                ImGui::Separator();
+                if(ImGui::MenuItem("Duplicate")) chordMapPool.insert(chordMapPool.begin() + chordMapPoolMenu + 1, item);
+                else if(ImGui::MenuItem("Remove")) chordMapPool.erase(chordMapPool.begin() + chordMapPoolMenu);
+            }
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::EndChild();
     ImGui::End();
     chordMapOpen = open;
 }

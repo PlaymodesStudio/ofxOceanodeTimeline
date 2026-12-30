@@ -1249,6 +1249,14 @@ private:
     std::vector<double> chordMapSeenSelection;   // the track's selection it last centred on
     const void* chordMapOf = nullptr;            // the Harmony track it shows (another timeline: start over)
     bool chordMapAxisKeys = false;               // the Axes tab's roots as key areas (a double-click writes a key), not chords
+    // The chord map's pool: chords dragged in from any tab (or Shift+clicked),
+    // each with its length (`length`; `beat` unused), to send to the
+    // Harmony track as one progression. Kept while the app runs.
+    std::vector<ofxOceanodeTimelineHarmonyChord> chordMapPool;
+    int chordMapPoolMenu = -1;                   // the pool chord whose menu is open
+    std::string chordMapPoolMessage;             // what the last send wrote
+    ofxOceanodeTimelineHarmonyChord chordMapDragChord;   // the Tonnetz triad a drag started on
+    bool chordMapDragValid = false;
     // The Harmony row's Load menu: progressions saved elsewhere (ChordBox's
     // snapshots, banks, presets), listed when it opens; what it last wrote.
     struct HarmonyLoadMenu;
