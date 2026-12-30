@@ -211,6 +211,9 @@ private:
                                  const std::string& trackId,
                                  const std::string& clipId,
                                  const std::string& filePath);
+    // Cuts a clip at a beat; every selected clip, when it is one of several selected.
+    void splitClipsAt(ofxOceanodeTimelineManager& timeline, const std::string& trackId,
+                      const std::string& clipId, double beat);
     bool splitWaveClipAtPlayhead(ofxOceanodeTimelineManager& timeline,
                                  const std::string& trackId,
                                  const std::string& clipId,
@@ -252,6 +255,8 @@ private:
     std::string trackResizeId;
     float trackResizeStartMouseY = 0.0f;
     float trackResizeStartHeight = 0.0f;
+    // The selected tracks the drag resizes with it (empty: that track only).
+    std::set<std::string> trackResizeTracks;
     char pendingTrackName[128] = {};
     char pendingClipName[128] = {};
     char pendingClipRenameName[128] = {};

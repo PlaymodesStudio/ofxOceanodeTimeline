@@ -316,6 +316,10 @@ constexpr float kPadRowGap = 3.0f;
 // track without one, so colours and names line up down the column).
 constexpr float kPadArrowSlot = 22.0f;
 constexpr float kPadRightMargin = 6.0f;
+// The shortest a track's row (Clips view) can be dragged: its clips show
+// their title band only (a clip's box is inset 3 px, its title text 6 px
+// from the box's top and its band ends 3 px under the text), no content.
+inline float labelOnlyTrackHeight() { return 12.0f + ImGui::GetTextLineHeight(); }
 
 // The chance knob sits in a clip's top-right corner when it fits, just
 // inside the right-edge drag strip so resizing still works. top and bottom
@@ -1192,6 +1196,23 @@ bool ofxOceanodeTimelineController::replaceWaveClipFromFile(ofxOceanodeTimelineM
     clip->waveFileDurationBeats = sourceBeats;
     clip->waveReverse = false;
     return true;
+}
+
+void ofxOceanodeTimelineController::splitClipsAt(ofxOceanodeTimelineManager& timeline,
+                                                 const std::string& trackId, const std::string& clipId, double beat) {
+    // The clicked clip alone, or every selected clip when it is one of
+    // several selected. A clip the beat is not inside is left whole (both
+    // splits check it).
+    std::vector<std::pair<std::string, std::string>> clips;
+    if(selectedClips.size() > 1 && selectedClips.count({trackId, clipId}))
+        clips.assign(selectedClips.begin(), selectedClips.end());
+    else clips.push_back({trackId, clipId});
+    for(const auto& [splitTrackId, splitClipId] : clips) {
+        const auto* track = timeline.getTrack(scope(timeline), splitTrackId);
+        if(track == nullptr) continue;
+        if(track->isWaveTrack) splitWaveClipAtPlayhead(timeline, splitTrackId, splitClipId, beat);
+        else timeline.splitClip(scope(timeline), splitTrackId, splitClipId, beat);
+    }
 }
 
 bool ofxOceanodeTimelineController::splitWaveClipAtPlayhead(ofxOceanodeTimelineManager& timeline,
@@ -2167,19 +2188,15 @@ void ofxOceanodeTimelineController::draw() {
     }
 
     // S is deliberately a timeline-level shortcut rather than a text-field
-    // shortcut: it cuts the one selected clip (Wave or automation) at the current transport
-    // beat and leaves both resulting slices independently editable.
+    // shortcut: it cuts the selected clips (Wave or automation) the current
+    // transport beat is inside there, and leaves both slices of each
+    // independently editable.
     if(!editLocked && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
-       ImGui::IsKeyPressed(ImGuiKey_S, false) && selectedClips.size() == 1) {
+       ImGui::IsKeyPressed(ImGuiKey_S, false) && !selectedClips.empty()) {
         const auto selected = *selectedClips.begin();
-        const auto* selectedTrack = timeline.getTrack(scope(timeline), selected.first);
-        if(selectedTrack != nullptr && selectedTrack->isWaveTrack)
-            splitWaveClipAtPlayhead(timeline, selected.first, selected.second,
-                                    transportState.beatPosition);
-        else if(selectedTrack != nullptr)
-            timeline.splitClip(scope(timeline), selected.first, selected.second, transportState.beatPosition);
+        splitClipsAt(timeline, selected.first, selected.second, transportState.beatPosition);
     }
     // Alt+Z zooms to fit, like the toolbar's Fit button.
     if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
@@ -5388,11 +5405,9 @@ void ofxOceanodeTimelineController::draw() {
         const bool singleRowTrack = !targetsView || trackCollapsed || track.isWaveTrack || track.isGlobalTrack || track.isMacroTrack() ||
                                     track.isMorphTrack || track.isMarkerTrack || track.isMuteTrack || track.isFxTrack;
         // Its row's height in the Clips view: its own once its bottom edge
-        // was dragged, the view's default one otherwise.
-        // (A Marker Track's pad has its buttons on the first row: it can be
-        // a line shorter than the others.)
-        const float trackMinHeight = track.isMarkerTrack
-            ? std::max(kRowHeight, kMinTrackHeight - (ImGui::GetFontSize() + kPadRowGap)) : kMinTrackHeight;
+        // was dragged, the view's default one otherwise; down to its clips'
+        // titles only (labelOnlyTrackHeight).
+        const float trackMinHeight = labelOnlyTrackHeight();
         const float ownTrackHeight = ofClamp(track.trackHeight > 0.0f ? track.trackHeight : timeline.getViewState().trackHeight,
                                              trackMinHeight, kMaxTrackHeight);
         // A macro track's pad has one row only (what it plays shows under it,
@@ -6624,6 +6639,10 @@ void ofxOceanodeTimelineController::draw() {
                 }
             }
             if(!drawContent) return;
+            // A row too short for anything under the title band (see
+            // labelOnlyTrackHeight) shows the clip's title only.
+            if(!targetsView && singleRowTrack && !track.isWaveTrack &&
+               max.y - 3.0f - (min.y + 9.0f + ImGui::GetTextLineHeight()) < 4.0f) return;
             if(track.isMorphTrack) {
                 // No lanes (its source is named in the title band). Under it:
                 // what its source or the last transition into it has to say,
@@ -7877,13 +7896,19 @@ void ofxOceanodeTimelineController::draw() {
                 clipInteractionClaimedThisFrame = true;
                 anyClipInteractionClaimedThisFrame = true;
                 if(!track.isWaveTrack && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    // Back to the view's default height.
-                    if(auto* editTrack = timeline.getTrack(scope(timeline), track.id)) editTrack->trackHeight = 0.0f;
+                    // Back to the view's default height (all the selected
+                    // tracks, when it is one of them).
+                    const bool several = selectedTracks.size() > 1 && selectedTracks.count(track.id);
+                    for(const auto& id : several ? selectedTracks : std::set<std::string>{track.id})
+                        if(auto* editTrack = timeline.getTrack(scope(timeline), id)) editTrack->trackHeight = 0.0f;
                     trackResizeId.clear();
                 } else {
                     trackResizeId = track.id;
                     trackResizeStartMouseY = ImGui::GetIO().MousePos.y;
                     trackResizeStartHeight = track.isWaveTrack ? trackHeaderHeight : ownTrackHeight;
+                    // Among several selected tracks it resizes them all.
+                    trackResizeTracks.clear();
+                    if(selectedTracks.size() > 1 && selectedTracks.count(track.id)) trackResizeTracks = selectedTracks;
                 }
             }
             // Later clips are drawn on top, so hit-test in reverse order and
@@ -7921,13 +7946,19 @@ void ofxOceanodeTimelineController::draw() {
                 for(const auto& clip : track.clips) drawClipMenu(clip);
             if(trackResizeId == track.id) {
                 if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                    // Only this track's row: the ones above keep their
-                    // height, so the edge follows the mouse.
+                    // This track's row, and the other selected tracks' when
+                    // it is one of them: all to the height it is dragged to.
+                    // (Unselected rows above keep theirs: the edge follows
+                    // the mouse unless selected rows above it change too.)
                     const float height = trackResizeStartHeight + ImGui::GetIO().MousePos.y - trackResizeStartMouseY;
-                    if(auto* editTrack = timeline.getTrack(scope(timeline), track.id)) {
-                        if(track.isWaveTrack) editTrack->waveTrackHeight = ofClamp(height, kWaveTrackMinHeight, kWaveTrackMaxHeight);
+                    auto resize = [&](const std::string& id) {
+                        auto* editTrack = timeline.getTrack(scope(timeline), id);
+                        if(editTrack == nullptr || editTrack->isFolder) return;
+                        if(editTrack->isWaveTrack) editTrack->waveTrackHeight = ofClamp(height, kWaveTrackMinHeight, kWaveTrackMaxHeight);
                         else editTrack->trackHeight = ofClamp(height, trackMinHeight, kMaxTrackHeight);
-                    }
+                    };
+                    if(trackResizeTracks.empty()) resize(track.id);
+                    else for(const auto& id : trackResizeTracks) resize(id);
                 }
                 if(ImGui::IsMouseReleased(ImGuiMouseButton_Left)) trackResizeId.clear();
             }
@@ -9547,7 +9578,7 @@ void ofxOceanodeTimelineController::draw() {
     }
     if(requestClipSplit) {
         requestClipSplit = false;
-        timeline.splitClip(scope(timeline), clipSplitTrackId, clipSplitClipId, clipSplitBeat);
+        splitClipsAt(timeline, clipSplitTrackId, clipSplitClipId, clipSplitBeat);
         clipSplitTrackId.clear();
         clipSplitClipId.clear();
     }
@@ -9557,7 +9588,7 @@ void ofxOceanodeTimelineController::draw() {
         requestWaveSplit = false;
         waveSplitTrackId.clear();
         waveSplitClipId.clear();
-        splitWaveClipAtPlayhead(timeline, splitTrackId, splitClipId, clipSplitBeat);
+        splitClipsAt(timeline, splitTrackId, splitClipId, clipSplitBeat);
     }
 
     if(requestRemoveBinding) {
