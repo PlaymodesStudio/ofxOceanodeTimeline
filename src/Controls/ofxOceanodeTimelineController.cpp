@@ -13,6 +13,7 @@
 #include "ofxOceanodeNodeMacro.h"
 #include "Timeline/ofxOceanodeTimeline.h"
 #include "Timeline/ofxOceanodeTimelineMidiFile.h"
+#include "Timeline/ofxOceanodeTimelineAudioConvert.h"
 #ifdef OFXOCEANODE_USE_MIDI
 #include "Managers/ofxOceanodeMidiClock.h"
 #endif
@@ -819,8 +820,10 @@ void ofxOceanodeTimelineController::updateAudioDropPreview(
                 }
                 continue;
             }
-            if(asciiLower(ofFilePath::getFileExt(path)) != "wav") continue;
-            const double seconds = droppedWaveDurationSeconds(path);
+            if(!ofxOceanodeTimelineAudioConvert::placeable(path)) continue;
+            // (AIFF, MP3...: its length without converting it; it is made WAV on the drop.)
+            const double seconds = ofxOceanodeTimelineAudioConvert::isWav(path) ? droppedWaveDurationSeconds(path)
+                                                                               : ofxOceanodeTimelineAudioConvert::durationSeconds(path);
             if(seconds > 0.0) audioDropPreviewFiles.push_back({path, seconds});
         }
     }
@@ -958,7 +961,7 @@ void ofxOceanodeTimelineController::queueAudioDrop(const std::vector<std::string
     if(lastTimelineDrawFrame < ImGui::GetFrameCount() - 1 || (!outlined && !fileDropBounds.inside(x, y))) return;
     AudioFileDrop drop;
     for(const auto& path : files) {
-        if(asciiLower(ofFilePath::getFileExt(path)) == "wav" || isDroppedMidiFile(path)) drop.files.push_back(path);
+        if(ofxOceanodeTimelineAudioConvert::placeable(path) || isDroppedMidiFile(path)) drop.files.push_back(path);
     }
     if(drop.files.empty()) return;
     auto& timeline = container->getTimelineManager();
@@ -969,8 +972,53 @@ void ofxOceanodeTimelineController::queueAudioDrop(const std::vector<std::string
     drop.afterTrackId = target.afterTrackId;
     drop.noteTrackId = target.noteTrackId;
     drop.noteGroupId = target.noteGroupId;
-    // Import on the next draw, outside all track/clip iteration.
-    pendingAudioDrops.push_back(std::move(drop));
+    // Import on the next draw, outside all track/clip iteration (AIFF, MP3...
+    // once they are WAV: the drop keeps its place meanwhile).
+    const auto dropped = drop.files;
+    convertThen(dropped, [this, drop](ofxOceanodeTimelineManager&, const std::vector<std::string>& wavs) {
+        auto converted = drop;
+        converted.files = wavs;
+        if(!converted.files.empty()) pendingAudioDrops.push_back(std::move(converted));
+    });
+}
+
+void ofxOceanodeTimelineController::convertThen(const std::vector<std::string>& files,
+        std::function<void(ofxOceanodeTimelineManager&, const std::vector<std::string>&)> resume) {
+    AudioConversion conversion;
+    conversion.files = files;
+    conversion.resume = std::move(resume);
+    for(const auto& path : files) {
+        // (MIDI files and WAVs pass as they are.)
+        if(ofxOceanodeTimelineAudioConvert::isWav(path) || !ofxOceanodeTimelineAudioConvert::convertible(path)) {
+            conversion.jobs.push_back(nullptr);
+            continue;
+        }
+        conversion.jobs.push_back(ofxOceanodeTimelineAudioConvert::start(path));
+    }
+    // (Done at once, nothing to convert or converted before: the next edit pass takes it.)
+    audioConversions.push_back(std::move(conversion));
+}
+
+void ofxOceanodeTimelineController::serviceAudioConversions(ofxOceanodeTimelineManager& timeline) {
+    if(audioConversions.empty()) return;
+    std::vector<AudioConversion> ready;
+    for(auto it = audioConversions.begin(); it != audioConversions.end();) {
+        const bool done = std::all_of(it->jobs.begin(), it->jobs.end(), [](const std::shared_ptr<void>& job) {
+            return job == nullptr || static_cast<ofxOceanodeTimelineAudioConvert::Job*>(job.get())->done.load(std::memory_order_acquire);
+        });
+        if(done) { ready.push_back(std::move(*it)); it = audioConversions.erase(it); }
+        else ++it;
+    }
+    for(auto& conversion : ready) {
+        std::vector<std::string> files;
+        for(size_t i = 0; i < conversion.files.size(); ++i) {
+            const auto* job = static_cast<ofxOceanodeTimelineAudioConvert::Job*>(conversion.jobs[i].get());
+            if(job == nullptr) files.push_back(conversion.files[i]);
+            else if(job->error.empty()) files.push_back(job->path);
+            // (A failed one is logged by the converter.)
+        }
+        if(conversion.resume) conversion.resume(timeline, files);
+    }
 }
 
 // "+ Track > Wave track...": the sample browser provider's panel in a window of this
@@ -984,7 +1032,11 @@ void ofxOceanodeTimelineController::drawSampleBrowserWindow() {
     if(ImGui::Begin(title.c_str(), &open)) {
         ImGui::TextDisabled("Double-click: a Wave track at the playhead. Or drag onto the tracks.");
         ofxOceanodeSampleBrowser::Host host;
-        host.choose = [this](const std::string& path) { pendingBrowserSamples.push_back(path); };
+        host.choose = [this](const std::string& path) {
+            convertThen({path}, [this](ofxOceanodeTimelineManager&, const std::vector<std::string>& wavs) {
+                pendingBrowserSamples.insert(pendingBrowserSamples.end(), wavs.begin(), wavs.end());
+            });
+        };
         provider.draw(host);
     }
     ImGui::End();
@@ -9398,6 +9450,7 @@ void ofxOceanodeTimelineController::draw() {
 
     serviceMorphRequests(timeline);
     serviceMidiFileRequest(timeline);
+    serviceAudioConversions(timeline);
     serviceBrowserSamples(timeline, transportState.beatPosition);
 
     if(waveFileRequest != WaveFileRequest::None) {
@@ -9411,21 +9464,28 @@ void ofxOceanodeTimelineController::draw() {
         const auto result = ofSystemLoadDialog(
             request == WaveFileRequest::ReplaceClip ? "Replace wave file" : "Load wave file", false);
         if(result.bSuccess) {
-            if(request == WaveFileRequest::NewTrack) {
-                // The track is only worth creating once a file is chosen --
-                // cancelling used to be the difference between an empty track
-                // and none at all.
-                const auto trackId = timeline.createWaveTrack(scope(timeline));
-                placeNewTrack(timeline, trackId); // after the selected track, as any track from "+ Track"
-                createWaveClipFromFile(timeline, trackId, result.filePath,
-                                       requestBeat, timeline.getBeatsPerBar());
-                timeline.requestWaveChannel(scopeRef(), trackId);   // its own node and mixer strip
-            } else if(request == WaveFileRequest::NewClip) {
-                createWaveClipFromFile(timeline, requestTrackId, result.filePath,
-                                       requestBeat, timeline.getBeatsPerBar());
-            } else {
-                replaceWaveClipFromFile(timeline, requestTrackId, requestClipId, result.filePath);
-            }
+            // (An AIFF or MP3 is placed once it is WAV, at a later frame's pass here.)
+            convertThen({result.filePath}, [this, request, requestTrackId, requestClipId, requestBeat](
+                            ofxOceanodeTimelineManager& timeline, const std::vector<std::string>& wavs) {
+                if(wavs.empty() || timeline.isEditLocked()) return;
+                const std::string& path = wavs.front();
+                if(request == WaveFileRequest::NewTrack) {
+                    // The track is only worth creating once a file is chosen --
+                    // cancelling used to be the difference between an empty track
+                    // and none at all.
+                    const auto trackId = timeline.createWaveTrack(scope(timeline));
+                    placeNewTrack(timeline, trackId); // after the selected track, as any track from "+ Track"
+                    createWaveClipFromFile(timeline, trackId, path,
+                                           requestBeat, timeline.getBeatsPerBar());
+                    timeline.requestWaveChannel(scopeRef(), trackId);   // its own node and mixer strip
+                } else if(request == WaveFileRequest::NewClip) {
+                    createWaveClipFromFile(timeline, requestTrackId, path,
+                                           requestBeat, timeline.getBeatsPerBar());
+                } else {
+                    replaceWaveClipFromFile(timeline, requestTrackId, requestClipId, path);
+                }
+            });
+            serviceAudioConversions(timeline);   // a WAV goes in this frame, as before
         }
     }
 

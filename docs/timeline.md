@@ -44,7 +44,12 @@ links clip timing and does not create a track hierarchy.
 lists every type:
 
 - **Wave track...** asks for an audio file and makes the track with that
-  first clip at the playhead.
+  first clip at the playhead. Wave tracks play WAV; an AIFF, MP3, M4A, FLAC or
+  CAF (picked here, dropped from the Finder or the sample browser, or chosen
+  with a clip's Wave file...) is converted to a WAV first, on macOS, into
+  `data/Supercollider/Samples/Converted/` (once per file; a moment for a long
+  one), and the clip plays that copy
+  (`Timeline/ofxOceanodeTimelineAudioConvert.h`).
 - **Timeline track** lists the timelines that can be placed here; the track
   starts with one clip playing the one chosen.
 - **Macro Morphing track**, **Marker track** and **Global track**: a timeline

@@ -9,8 +9,8 @@ no audio engine (so no mixer strip is asked for):
 - On a track there is: fitted into 4 beats (pitch kept) and looped
   over 16; cut short (length below one pass).
 - The request's undo removes what it placed.
-- Refused, nothing changed: not a Wave track, a missing file, a file that is
-  not WAV, a negative beat, a new track under a selection.
+- An AIFF converted to WAV first (cached), then placed.
+- Refused, nothing changed: not a Wave track, a missing file, a negative beat, a new track under a selection.
 
 The strip a new track gets from the audio addon (requestWaveChannel) is only
 made in the app.
@@ -58,7 +58,8 @@ int main(int, char**) {
     const std::string dir = mkdtemp(folder);
     const std::string wav = dir + "/rain_on_tin.wav", aif = dir + "/loop.aif";
     writeWav(wav, 44100);
-    std::ofstream(aif) << "FORM";
+    // An AIFF of the same sound, made by afconvert (as a user's library holds them).
+    check(std::system(("/usr/bin/afconvert -f AIFF -d BEI16 '" + wav + "' '" + aif + "'").c_str()) == 0, "Test AIFF made");
 
     assistant::LiveContext context;
     context.manager = &model; context.root = owner.get(); context.ref = ref;
@@ -113,6 +114,24 @@ int main(int, char**) {
     text = run(input(trackName, wav, 40, pass / 2));
     check(has(text, "cut short"), "Shorter than a pass: cut short");
 
+    // ---- An AIFF: converted to WAV (into the data folder's Samples/Converted), then placed.
+    text = run(input(trackName, aif, 48));
+    track = waveTrack();
+    check(has(text, "converted to WAV") && track != nullptr && track->clips.size() == 4, "AIFF converted and placed: " + text);
+    if(track != nullptr && track->clips.size() == 4) {
+        const auto& clip = track->clips.back();
+        check(ofxOceanodeTimelineAudioConvert::isWav(clip.waveFilePath) && clip.waveFilePath.find("/Converted/loop_") != std::string::npos &&
+              std::abs(clip.durationBeats - pass) < 0.01, "The clip plays the converted WAV, as long as the file");
+        const auto again = ofxOceanodeTimelineAudioConvert::start(aif);
+        check(again->done && again->path == clip.waveFilePath, "Converted once: the second time is the cached copy");
+        // (Only the copy and its folders, when the test made them empty.)
+        std::filesystem::path made = clip.waveFilePath;
+        std::filesystem::remove(made);
+        std::error_code ec;
+        for(auto folder = made.parent_path(); folder.filename() != "tests" && std::filesystem::is_empty(folder, ec); folder = folder.parent_path())
+            if(!std::filesystem::remove(folder, ec)) break;
+    }
+
     // ---- The request's undo.
     bool isError = false;
     text = assistant::runUndoLastChange({{"reason", "test"}}, context, edits, sound, isError);
@@ -126,7 +145,8 @@ int main(int, char**) {
     edits.baseline(model, *sequence);
     check(has(run(input("Keys", wav, 0), true), "not a Wave track"), "Not a Wave track");
     check(has(run(input("", dir + "/missing.wav", 0), true), "No file"), "Missing file");
-    check(has(run(input("", aif, 0), true), "WAV files"), "Not a WAV");
+    std::ofstream(dir + "/notes.txt") << "not audio";
+    check(has(run(input("", dir + "/notes.txt", 0), true), "can convert"), "Not a sound file");
     check(has(run(input("", wav, -1), true), "counts from 0"), "Negative beat");
     assistant::EditScope scope;
     scope.trackIds = {"some_track"};

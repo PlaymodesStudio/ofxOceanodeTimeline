@@ -1055,6 +1055,18 @@ private:
     void drawSampleBrowserWindow();
     void updateBrowserSampleDrag();
     void serviceBrowserSamples(ofxOceanodeTimelineManager& timeline, double playheadBeat);
+    // Files that are not WAV (AIFF, MP3, FLAC...), made WAV before they go
+    // on a Wave track (ofxOceanodeTimelineAudioConvert.h): `resume` gets the
+    // files as WAVs (one that failed is left out) at a later frame's edit pass.
+    struct AudioConversion {
+        std::vector<std::string> files;
+        std::vector<std::shared_ptr<void>> jobs;   // ofxOceanodeTimelineAudioConvert::Job
+        std::function<void(ofxOceanodeTimelineManager&, const std::vector<std::string>&)> resume;
+    };
+    std::vector<AudioConversion> audioConversions;
+    void convertThen(const std::vector<std::string>& files,
+                     std::function<void(ofxOceanodeTimelineManager&, const std::vector<std::string>&)> resume);
+    void serviceAudioConversions(ofxOceanodeTimelineManager& timeline);
     // A piano roll's Import MIDI... / Export MIDI... (its Lane tab), served
     // after the frame's editors like the wave file requests: the lane, in
     // the timeline it was asked in.

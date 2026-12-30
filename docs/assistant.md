@@ -165,7 +165,10 @@ notation the state is read in ("2.75 F#2 .3 v.9", ".... X... .... X...").
   file is (the file's length at the song's tempo); `fit_beats` sets one
   pass's length (`contentStretch`), `length_beats` loops or cuts it
   (`repeatContent`), `keep_pitch` turns on `waveTimestretch`. One undo step
-  with the request (the strip's own step joins it).
+  with the request (the strip's own step joins it). A file that is not WAV is first made
+  WAV by the timeline's shared converter
+  (`Timeline/ofxOceanodeTimelineAudioConvert.h`, cached under
+  `Supercollider/Samples/Converted`), waited for through the defer.
 - **Undo.** Node values are in no history, so a request keeps its own: each
   value before its first change, put back by **Undo request** and
   `undo_last_change` together with the timeline step. Cmd+Z in the timeline

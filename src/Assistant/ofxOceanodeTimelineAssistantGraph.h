@@ -23,6 +23,7 @@
 #pragma once
 
 #include "ofxOceanodeTimelineAssistantSound.h"
+#include "Timeline/ofxOceanodeTimelineAudioConvert.h"
 #include <chrono>
 #include <memory>
 
@@ -93,7 +94,7 @@ inline nlohmann::json graphToolDefinitions() {
          {"blocks", described(text, "Blocks as beat ranges separated by ';': \"14-16; 30-32\". \"\" for none")}}));
     tools.push_back(tool("place_audio",
         "Put a sound file on the timeline as a clip of a Wave track (audio that plays as recorded: loops, vocals, field recordings, "
-        "textures, a render). With track \"\" a new Wave track is made, with its own mixer strip; otherwise the clip goes on that Wave "
+        "textures, a render). WAV plays as it is; AIFF, MP3, M4A, FLAC and CAF are converted to WAV first (a moment). With track \"\" a new Wave track is made, with its own mixer strip; otherwise the clip goes on that Wave "
         "track. The clip plays the file once at its own speed, or loops it over length_beats, or fits one pass of the file into "
         "fit_beats (a loop at another tempo: a 4-bar loop fits into 16 beats). One undo step with the request.",
         {{"track", described(text, "A Wave track's name, id or position; \"\" for a new one")},
@@ -589,9 +590,34 @@ inline std::string runGraphTool(const std::string& name, const nlohmann::json& i
         std::string path = str("file"), error;
         if(path.empty()) return fail("Give a file: as list_library lists it, or the path get_sound returned.");
         if(!resolveSampleFile(context, path, error)) return fail(error);
-        if(lowerCopy(std::filesystem::path(path).extension().string()) != ".wav")
-            return fail("Wave tracks play WAV files, and " + std::filesystem::path(path).filename().string() +
-                        " is not one: choose a .wav (sounds from get_sound's Freesound downloads are WAV).");
+        if(!ofxOceanodeTimelineAudioConvert::isWav(path)) {
+            // Wave tracks read WAV: an AIFF, MP3, FLAC... is made WAV first (cached), then placed.
+            if(!ofxOceanodeTimelineAudioConvert::convertible(path))
+                return fail("Wave tracks play WAV files, and " + std::filesystem::path(path).filename().string() +
+                            " is not one this machine can convert (AIFF, MP3, M4A, FLAC, CAF are). Choose another file.");
+            auto job = ofxOceanodeTimelineAudioConvert::start(path);
+            auto converted = input;
+            const LiveContext later = context;
+            const auto began = std::chrono::steady_clock::now();
+            auto inner = std::make_shared<Poll>();
+            defer([=, &edits, &sound](std::string& text, bool& failed) mutable {
+                if(*inner) return (*inner)(text, failed);   // placed: waiting for its strip
+                if(!job->done.load(std::memory_order_acquire)) {
+                    if(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() < 120.0) return false;
+                    failed = true;
+                    text = "Converting " + std::filesystem::path(path).filename().string() + " to WAV took too long. Nothing was changed.";
+                    return true;
+                }
+                if(!job->error.empty()) { failed = true; text = job->error + " Nothing was changed."; return true; }
+                converted["file"] = job->path;
+                const Defer chain = [inner](Poll poll) { *inner = std::move(poll); };
+                text = runGraphTool("place_audio", converted, later, edits, sound, chain, failed);
+                if(!failed) text = "(" + std::filesystem::path(path).filename().string() + " converted to WAV: " + job->path + ")\n" + text;
+                if(*inner) return false;
+                return true;
+            });
+            return "";
+        }
         const double start = number("beat"), length = number("length_beats"), fit = number("fit_beats"), gainDb = number("gain_db");
         if(start < 0.0) return fail("beat counts from 0 at the song's start.");
         if(length < 0.0 || fit < 0.0) return fail("length_beats and fit_beats are 0 or more.");
