@@ -734,8 +734,11 @@ inline std::vector<GridChord> functionGrid(const harmonybox::Key& key, bool seve
         if(std::none_of(diatonic.begin(), diatonic.end(), [&](const auto& k) { return k.same(borrowed[d]); }))
             add(borrowed[d], columnOfDegree(d), 1, harmonybox::roman(borrowed[d], key));
     auto make = [](int root, const std::string& quality) { return harmonybox::makeChord(pc(root), quality); };
+    // A secondary dominant is named by the degree it leads to (V7/V, V7/ii),
+    // whatever sevenths the grid shows.
+    const auto triads = sevenths ? diatonicChords(key, false) : diatonic;
     for(size_t d = 1; d < diatonic.size(); ++d)
-        if(!diatonic[d].isDiminished()) add(make(diatonic[d].root + 7, "7"), 2, 2, "V7/" + harmonybox::roman(diatonic[d], key));
+        if(!diatonic[d].isDiminished()) add(make(diatonic[d].root + 7, "7"), 2, 2, "V7/" + harmonybox::roman(triads[d], key));
     add(make(key.tonic + 1, "7"), 2, 2, "subV7");
     add(make(key.tonic + 11, "dim7"), 2, 2, "vii°7");
     add(make(key.tonic + 1, sevenths ? "maj7" : ""), 1, 2, "N (bII)");
