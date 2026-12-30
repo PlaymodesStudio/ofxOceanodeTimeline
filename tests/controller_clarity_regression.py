@@ -574,7 +574,8 @@ int main() {
             ui.editorState.laneEditorHeights[piano]=480.0f;
             for(int i=0;i<3;++i) frame();
             const int low=model.getLane(t,c,piano)->pianoLowPitch, high=model.getLane(t,c,piano)->pianoHighPitch;
-            // "+" is the first control down the keys' scrollbar column, beside the lane's panel.
+            // The keys' scrollbar is the first control down this column, beside the
+            // lane's panel; "-" and "+" share the top of the keyboard right of it.
             ImGuiWindow* pianoPanel=nullptr;
             for(auto* window:ImGui::GetCurrentContext()->Windows)
                 if(window->Active && std::string(window->Name).find("##clipProperties"+t+c+piano)!=std::string::npos) pianoPanel=window;
@@ -585,6 +586,18 @@ int main() {
                 if(ImGui::GetCurrentContext()->HoveredId!=0) zoomIn=ImVec2(240,y+2);
             }
             assert(zoomIn.x>=0);
+            {
+                ImGuiID bar=0, minus=0;
+                for(float x=240;x<360 && zoomIn.x<=240;x+=2) {
+                    frame(1250,ImVec2(x,zoomIn.y),false);
+                    const ImGuiID hovered=ImGui::GetCurrentContext()->HoveredId;
+                    if(hovered==0) continue;
+                    if(bar==0) bar=hovered;
+                    else if(hovered!=bar && minus==0) minus=hovered;
+                    else if(hovered!=bar && hovered!=minus) zoomIn.x=x+4;
+                }
+            }
+            assert(zoomIn.x>240);
             click(zoomIn); // "+": zoom in
             auto* lane=model.getLane(t,c,piano);
             assert(lane->pianoHighPitch-lane->pianoLowPitch < high-low);
