@@ -277,7 +277,6 @@ public:
         progress.clear();
     }
     bool hasConversation() const { return !messages.empty(); }
-    const Config& getConfig() const { return config; }
 
     // Sends a request: `shown` is what the chat shows, `content` what the
     // model receives (the request with its context).

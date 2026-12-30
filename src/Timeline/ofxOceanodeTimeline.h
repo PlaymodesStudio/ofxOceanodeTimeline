@@ -178,10 +178,6 @@ public:
     // every `everyBars` bars of the clip (its Toggle lane's one row replaced).
     bool fillFxPattern(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, const std::string& clipId,
                        int everyBars, double lastBeats);
-    // What an FX track's block at `beat` plays (an effect index, -1 none,
-    // and where in the block, 0..1), as playback rolls it now.
-    int fxTrackChoiceAt(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& fx, double beat,
-                        double* position = nullptr) const;
     // Its nodes found in the patch now: the return, and each effect's node
     // (nullptr when missing). And the strips' count it routes.
     ofxOceanodeNodeModel* fxReturnNode(const ofxOceanodeTimelineTrack& fx) const;
@@ -1657,7 +1653,6 @@ public:
     // and keeps none. A transport of the timeline's own (derived) wraps in
     // it itself; the root transport is never looped: a manager playing on
     // it wraps the position into the loop itself (loopedState).
-    bool isLoopEnabled() const { return loopEnabled; }
     bool didLoopWrapThisFrame() const { return loopWrappedThisFrame; }
     // ---- Markers ----
     const std::vector<ofxOceanodeTimelineMarker>& getMarkers() const { return markers; }

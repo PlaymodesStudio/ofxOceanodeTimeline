@@ -2005,7 +2005,6 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
             editPreviewActive = true;
             editPreviewTrackId = track.id; editPreviewClipId = clip->id; editPreviewLaneId = lane->id;
             editPreviewGateId = lane->pianoGateBindingId; editPreviewPitchId = lane->pianoPitchBindingId;
-            editPreviewPitch = monitorPitches.front();
             editPreviewPitches = monitorPitches;
         }
     }
@@ -2168,7 +2167,6 @@ void ofxOceanodeTimelinePianoRollEditor::updateMonitoring(ofxOceanodeTimelineMan
     timeline.clearLiveOverride(sequence, editPreviewTrackId, editPreviewGateId);
     timeline.clearLiveOverride(sequence, editPreviewTrackId, editPreviewPitchId);
     editPreviewActive = false;
-    editPreviewPitch = -1;
     editPreviewPitches.clear();
 }
 

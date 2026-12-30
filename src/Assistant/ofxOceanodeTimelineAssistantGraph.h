@@ -171,10 +171,8 @@ inline std::string chainText(const LiveContext& context, const ofxOceanodeTimeli
     return text.empty() ? track.channelSource : text;
 }
 
-// How long a poll waits (frames at the panel's update rate) before giving up.
-constexpr int kGraphWaitFrames = 480;
-// The same in seconds: a first SynthDef compile can take that long, and a
-// retry after giving up too early would make the track twice.
+// How long a poll waits before giving up: a first SynthDef compile can take
+// that long, and a retry after giving up too early would make the track twice.
 constexpr double kGraphWaitSeconds = 30.0;
 
 inline std::string runGraphTool(const std::string& name, const nlohmann::json& input, const LiveContext& context, EditSession& edits,

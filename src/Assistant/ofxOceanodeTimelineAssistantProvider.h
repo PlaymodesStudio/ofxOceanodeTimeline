@@ -74,9 +74,8 @@ public:
         return false;
     }
     // A synth's modulation matrix: its target names in order (empty: none),
-    // its source names, and one route set (`previous`: its amount before).
+    // and one route set (`previous`: its amount before).
     virtual std::vector<std::string> routeTargets(ofxOceanodeNodeModel& /*node*/) { return {}; }
-    virtual std::vector<std::string> routeSources(ofxOceanodeNodeModel& /*node*/) { return {}; }
     virtual bool setRoute(ofxOceanodeNodeModel& /*node*/, int /*source*/, int /*target*/, float /*amount*/, float& /*previous*/) { return false; }
     // One strip of a mixer changed by named settings in musical units
     // ("level" "-3 dB", "duck_by" "Kick"...). `result`: what changed and the

@@ -108,10 +108,6 @@ struct LiveContext {
         if(root != nullptr) walk(*root, "");
     }
 
-    std::string nodeLabel(ofxOceanodeNodeModel& node) const {
-        return node.nodeName() + " \"" + node.getParameterGroup().getName() + "\"";
-    }
-
     // The track's instrument, its chain and strip, for the summary's track lines.
     std::string trackInstrument(const ofxOceanodeTimelineTrack& track) const {
         if(manager == nullptr) return "";

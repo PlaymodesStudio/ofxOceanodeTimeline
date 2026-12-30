@@ -817,15 +817,6 @@ void ofxOceanodeTimelineManager::releaseStaleFxRoutes() {
 
 // ---- Evaluation ----
 
-int ofxOceanodeTimelineManager::fxTrackChoiceAt(const ofxOceanodeTimelineSequence&, const ofxOceanodeTimelineTrack& fx, double beat,
-                                                double* position) const {
-    FxBlockAt block;
-    if(!fx.isFxTrack || !fxBlockAt(fx, playContext, beat, block)) return -1;
-    if(position != nullptr)
-        *position = block.timelineLength > 0.0 ? ofClamp((beat - block.timelineStart) / block.timelineLength, 0.0, 1.0) : 0.0;
-    return fxChoose(fx, block, playContext);
-}
-
 std::vector<std::pair<const ofxOceanodeTimelineParameterBinding*, std::string>> ofxOceanodeTimelineManager::fxTrackValues(
         const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelinePlayContext& context, double beat, bool isPlaying) const {
     std::vector<std::pair<const ofxOceanodeTimelineParameterBinding*, std::string>> values;
