@@ -1,6 +1,7 @@
 // Macro canvases: the timelines each macro owns, where they are saved and
 // who shares them (copies of a library macro share one list).
 
+#include "ofxOceanodeTimelineChanceControls.h"
 #include "Timeline/ofxOceanodeTimeline.h"
 
 #include "Managers/ofxOceanodeContainer.h"
@@ -1852,6 +1853,7 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
     serviceMixerTracks();
     forgetChannelMemo();   // (buses and returns added or taken out)
     serviceSongControls();
+    serviceChanceControls();
     syncMixerTracks();
     if(pendingChannels.empty() && pendingStripLooks.empty() && pendingEffectEdits.empty() &&
        pendingWaveChannels.empty() && pendingChannelWidth == 0) return;
@@ -2389,6 +2391,63 @@ void ofxOceanodeTimelineManager::serviceMacroControlEdits() {
     for(auto& edit : edits) {
         using Kind = MacroControlEdit::Kind;
         const uint64_t canvasBefore = canvasSerial();
+        if(edit.kind == Kind::Chance) {
+            auto* sequence = timelineFor(edit.ref);
+            const auto* track = sequence == nullptr ? nullptr : getTrack(*sequence, edit.trackId);
+            if(track == nullptr || !track->isChannelTrack() || channelNode(*track) == nullptr) {
+                fail("That track is gone, or doesn't play a graph of its own.");
+                continue;
+            }
+            const std::string trackName = track->name;
+            auto* macro = trackMacro(*track);
+            bool wrapped = false;
+            if(macro == nullptr) {
+                wrapped = true;
+                std::string error;
+                macro = wrapTrackGraph(*track, error);
+                if(macro == nullptr) { fail(error); continue; }
+            }
+            auto graph = macro->getContainer();
+            if(graph == nullptr) { fail("\"" + trackName + "\" has no macro canvas."); continue; }
+            namespace chance = ofxOceanodeTimelineChanceControls;
+            if(!wrapped) graph->beginCanvasEdit();
+            // In a column left of the graph, under the routers already there.
+            float left = 0.0f, below = 330.0f;
+            bool anyNode = false;
+            for(auto* node : graph->getAllModules())
+                if(dynamic_cast<abstractRouter*>(&node->getNodeModel()) == nullptr) {
+                    left = anyNode ? std::min(left, node->getNodeGui().getPosition().x) : node->getNodeGui().getPosition().x;
+                    anyNode = true;
+                }
+            for(auto* node : graph->getAllModules())
+                if(dynamic_cast<abstractRouter*>(&node->getNodeModel()) != nullptr && node->getNodeGui().getPosition().x < left - 100.0f)
+                    below = std::max(below, node->getNodeGui().getPosition().y + 70.0f);
+            int made = 0;
+            for(const char* name : {chance::kChance, chance::kLevelChance, chance::kRelation, chance::kClipChance}) {
+                if(pinOf(*macro, name) != nullptr) continue;
+                auto* routerNode = graph->createNodeFromName("Router f");
+                auto* made_router = routerNode == nullptr ? nullptr : dynamic_cast<::router<float>*>(&routerNode->getNodeModel());
+                if(made_router == nullptr) {
+                    if(routerNode != nullptr) routerNode->deleteSelf();
+                    fail("No \"Router f\" in this app.");
+                    break;
+                }
+                routerNode->getNodeGui().setPosition(glm::vec2(left - 260.0f, below));
+                below += 110.0f;
+                made_router->getNameParam().set(name);
+                made_router->getMin().set(0.0f);
+                made_router->getMax().set(1.0f);
+                made_router->getValue().set(1.0f);
+                ++made;
+            }
+            if(!wrapped) graph->endCanvasEdit();
+            if(made > 0) {
+                chanceControlsGeneration = 0;   // (found at the next update)
+                forgetChannelMemo();
+                linkChannelAction(*sequence, canvasBefore);
+            }
+            continue;
+        }
         if(edit.kind == Kind::Add || edit.kind == Kind::Save || edit.kind == Kind::Wrap) {
             auto* sequence = timelineFor(edit.ref);
             const auto* track = sequence == nullptr ? nullptr : getTrack(*sequence, edit.trackId);
@@ -3264,6 +3323,96 @@ std::vector<std::pair<int, std::string>> ofxOceanodeTimelineManager::returnsFor(
         returns.emplace_back(index, name);
     }
     return returns;
+}
+
+bool ofxOceanodeTimelineManager::isChanceControlName(const std::string& name) {
+    namespace chance = ofxOceanodeTimelineChanceControls;
+    return name == chance::kChance || name == chance::kLevelChance || name == chance::kRelation || name == chance::kClipChance;
+}
+
+void ofxOceanodeTimelineManager::requestChanceControls(const TimelineRef& ref, const std::string& trackId) {
+    if(container == nullptr) return;
+    MacroControlEdit edit;
+    edit.kind = MacroControlEdit::Kind::Chance;
+    edit.ref = normalizedRef(ref);
+    edit.trackId = trackId;
+    pendingMacroControlEdits.push_back(std::move(edit));
+}
+
+void ofxOceanodeTimelineManager::serviceChanceControls() {
+    namespace chance = ofxOceanodeTimelineChanceControls;
+    if(container == nullptr || primary != nullptr) return;   // (the primary publishes; its engines read)
+    // Which pins: found again when the patch changes, or the channel tracks.
+    const auto sequences = allTimelineSequences();
+    uint64_t signature = 1469598103934665603ULL;
+    auto mix = [&signature](const std::string& text) { for(unsigned char c : text) { signature ^= c; signature *= 1099511628211ULL; } signature ^= 0xff; signature *= 1099511628211ULL; };
+    for(const auto& entry : sequences)
+        for(const auto& track : entry.second->tracks)
+            if(track.isChannelTrack()) { mix(track.id); mix(track.channelCanvas); mix(track.channelSource); }
+    const uint64_t generation = nodeGraphGeneration();
+    if(generation != chanceControlsGeneration || signature != chanceControlsSignature || ofGetFrameNum() % 120 == 0) {
+        chanceControlsGeneration = generation;
+        chanceControlsSignature = signature;
+        chanceControlPaths.clear();
+        for(const auto& entry : sequences)
+            for(const auto& track : entry.second->tracks) {
+                if(!track.isChannelTrack()) continue;
+                auto* macro = trackMacro(track);
+                if(macro == nullptr) continue;
+                ChanceControlPaths paths;
+                auto pathOf = [&](const char* name) {
+                    auto* pin = pinOf(*macro, name);
+                    return pin == nullptr || pin->valueType() != typeid(float).name() ? std::string() : container->getTimelineParameterPath(*pin);
+                };
+                paths.chance = pathOf(chance::kChance);
+                paths.level = pathOf(chance::kLevelChance);
+                paths.relation = pathOf(chance::kRelation);
+                paths.clip = pathOf(chance::kClipChance);
+                if(paths.chance.empty() && paths.level.empty() && paths.relation.empty() && paths.clip.empty()) continue;
+                paths.key = chance::trackKey(track.channelCanvas, track.channelSource);
+                paths.trackId = track.id;
+                paths.sequence = entry.second;
+                chanceControlPaths.push_back(std::move(paths));
+            }
+    }
+    std::unordered_map<std::string, chance::Values> tracks;
+    std::unordered_map<std::string, float> valueLanes, noteLanes, clipChances;
+    for(const auto& paths : chanceControlPaths) {
+        auto read = [&](const std::string& path) {
+            auto* parameter = path.empty() ? nullptr : findParameterCached(path);
+            return parameter == nullptr || parameter->valueType() != typeid(float).name() ? 1.0f : chance::unit(parameter->cast<float>().getParameter().get());
+        };
+        chance::Values values;
+        values.chance = read(paths.chance);
+        values.level = read(paths.level);
+        values.relation = read(paths.relation);
+        values.clip = read(paths.clip);
+        if(values.neutral()) continue;
+        tracks[paths.key] = values;
+        if(values.level >= 1.0f && values.clip >= 1.0f) continue;
+        // Its lanes: the level lanes by their own chance, the rolls by their generator's shape.
+        const ofxOceanodeTimelineTrack* track = nullptr;
+        for(const auto& entry : sequences)
+            if(entry.second == paths.sequence) track = getTrack(*entry.second, paths.trackId);
+        if(track == nullptr) continue;
+        auto add = [&](const std::vector<ofxOceanodeTimelineClip>& clips) {
+            for(const auto& clip : clips) {
+                if(values.clip < 1.0f) clipChances[clip.id] = values.clip;
+                if(values.level >= 1.0f) continue;
+                for(const auto& lane : clip.lanes) {
+                    if(lane.type == ofxOceanodeTimelineLaneType::PianoRoll) noteLanes[lane.id] = values.level;
+                    else if(lane.type != ofxOceanodeTimelineLaneType::DrumGrid) valueLanes[lane.id] = values.level;
+                }
+            }
+        };
+        add(track->clips);
+        for(const auto& stored : track->patternClips) add(stored.second);
+    }
+    if(chance::publish(std::move(tracks), std::move(valueLanes), std::move(noteLanes), std::move(clipChances))) {
+        playback.clearRolls();
+        playback.chanceSerial = chance::serial();
+        invalidateSchedule();
+    }
 }
 
 void ofxOceanodeTimelineManager::serviceSongControls() {

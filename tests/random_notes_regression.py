@@ -9,13 +9,12 @@ part is skipped when the preset is absent):
   with a grid, rests about as often as asked.
 - Note handles: a value per event inside its range, the same on every note
   of the event.
-- Shape: an event rises from Low to its velocity and falls to End as slide
-  notes on one of its own keys; with a Shape chance some events stay at Low.
+- Only plain notes are written (a level shape is the lane's, as it plays).
 - A seed gives the same draws again, another seed others.
 - Settings written from outside ("pending") become notes at the next
   refresh; notes edited by hand are left alone.
 - Seed 0 on a playing lane: every repeat is drawn again and plays whole
-  (slides and handle values included), also when it has as many notes as
+  (handle values included), also when it has as many notes as
   written.
 
 About three minutes (the fixture's build).
@@ -97,6 +96,20 @@ int main(int, char**) {
         roll.seed = 0;
         check(print(rnd::generate(roll, 256.0, {}, 1)) != print(rnd::generate(roll, 256.0, {}, 2)), "Seed 0: the salt decides");
     }
+    // ---- The content's end: a stub shorter than any drawable length joins the event before.
+    {
+        rnd::Roll roll;
+        roll.lengthMin = roll.lengthMax = 4.0f;
+        auto evs = events(rnd::generate(roll, 10.0, {}, 1));
+        check(evs.size() == 2 && std::abs(evs[1].start - 4.0) < 1e-9 && std::abs(evs[1].notes.front().durationBeats - 6.0) < 1e-9, "A 2-beat stub after 4-beat events: the last event runs to the end");
+        roll.lengthMin = 1.0f;   // (now a 2-beat event could be drawn: it stays)
+        roll.lengthMax = 1.0f; roll.divideMin = roll.divideMax = 1.0f;
+        evs = events(rnd::generate(roll, 2.5, {}, 1));
+        check(evs.size() == 2 && std::abs(evs[1].notes.front().durationBeats - 1.5) < 1e-9, "And never an event shorter than the shortest");
+        roll.lengthMin = 0.25f; roll.lengthMax = 4.0f;
+        evs = events(rnd::generate(roll, 64.0, {}, 3));
+        check(std::abs(evs.back().start + evs.back().notes.front().durationBeats - 64.0) < 1e-6 && evs.back().notes.front().durationBeats >= 0.25 - 1e-9, "The last event ends with the content");
+    }
     // ---- Grid, rests, a named scale.
     {
         rnd::Roll roll;
@@ -117,45 +130,31 @@ int main(int, char**) {
         check(gate, "Gate 0.5: notes half their event");
         check(sounding > 400.0 * 0.3 && sounding < 400.0 * 0.7, "About half the events rest (" + std::to_string(sounding / 400.0) + " play)");
     }
-    // ---- Handles and shape.
+    // ---- Handles: a value per event inside its range, the same on every note of the event. Plain notes only.
     {
         rnd::Roll roll;
-        roll.voices = 4; roll.lengthMin = 4.0f; roll.lengthMax = 24.0f;
+        roll.voices = 4; roll.lengthMin = 4.0f; roll.lengthMax = 24.0f; roll.minVel = 0.5f; roll.maxVel = 0.9f;
         roll.handles["cut"] = {0.2f, 0.4f};
         roll.handles["fm"] = {0.9f, 0.9f};
-        roll.shape = true; roll.shapeChance = 0.75f; roll.low = 0.3f; roll.end = 0.25f; roll.minVel = 0.9f; roll.maxVel = 1.0f;
-        roll.attackMin = 0.2f; roll.attackMax = 0.6f;
-        const auto evs = events(rnd::generate(roll, 4000.0, {}, 1));
-        bool handles = true, shared = true, shapes = true, flat = true, own = true;
-        int swelled = 0;
+        const auto notes = rnd::generate(roll, 4000.0, {}, 1);
+        const auto evs = events(notes);
+        bool handles = true, shared = true, plain = true, velocity = true;
         std::set<long long> cuts;
+        for(const auto& n : notes) plain &= !n.slide;
         for(const auto& e : evs) {
             const auto& first = e.notes.front();
             for(const auto& n : e.notes) {
                 handles &= n.expression.count("cut") && n.expression.at("cut") >= 0.2f && n.expression.at("cut") <= 0.4f && std::abs(n.expression.at("fm") - 0.9f) < 1e-6f;
-                shared &= n.expression == first.expression;
-                flat &= std::abs(n.velocity - 0.3f) < 1e-6f;
+                shared &= n.expression == first.expression && n.velocity == first.velocity;
+                velocity &= n.velocity >= 0.5f && n.velocity <= 0.9f;
             }
             cuts.insert(std::llround(first.expression.at("cut") * 1e6));
-            if(e.slides.empty()) continue;
-            ++swelled;
-            shapes &= e.slides.size() == 2 && e.slides[0].velocity >= 0.9f && std::abs(e.slides[1].velocity - 0.25f) < 1e-6f &&
-                      std::abs(e.slides[0].startBeat - e.start) < 1e-9 &&
-                      std::abs(e.slides[0].startBeat + e.slides[0].durationBeats - e.slides[1].startBeat) < 1e-6 &&
-                      std::abs(e.slides[1].startBeat + e.slides[1].durationBeats - (e.start + first.durationBeats)) < 1e-6 &&
-                      e.slides[0].durationBeats >= first.durationBeats * 0.2 - 1e-6 && e.slides[0].durationBeats <= first.durationBeats * 0.6 + 1e-6;
-            bool key = false;
-            for(const auto& n : e.notes) key |= n.pitch == e.slides[0].pitch;
-            own &= key && e.slides[0].expression == first.expression;
         }
+        check(plain, "Only plain notes: no slides");
         check(handles, "Handle values inside their ranges");
-        check(shared, "One value per event, on all its notes");
+        check(shared, "One value and one velocity per event, on all its notes");
+        check(velocity, "Velocities inside their range");
         check(cuts.size() > evs.size() / 2, "Another value each event");
-        check(flat, "With Shape every note starts at Low");
-        check(shapes, "A swell: up to the velocity over Attack, then down to End, as two slides");
-        check(own, "Slides on one of the event's keys, with its handle values");
-        const double share = static_cast<double>(swelled) / static_cast<double>(evs.size());
-        check(share > 0.6 && share < 0.9, "About Shape chance of the events swell (" + std::to_string(share) + ")");
     }
     // ---- Settings from outside; hand edits.
     {
@@ -207,13 +206,13 @@ int main(int, char**) {
         lane.expressionIds = {"cut"};
         rnd::State st;
         st.on = true;
-        st.roll.seed = 0; st.roll.lengthMin = 1.0f; st.roll.lengthMax = 1.0f; st.roll.shape = true; st.roll.attackMin = st.roll.attackMax = 0.5f;
+        st.roll.seed = 0; st.roll.lengthMin = 1.0f; st.roll.lengthMax = 1.0f; st.roll.handles["cut"] = {0.0f, 1.0f};
         std::set<int> none;
         ofxOceanodeTimelinePianoToolContext context{lane, none, ofxOceanodeTimelineClipTime::sourceDuration(clip)};
         rnd::render(st, context);
         rnd::store(lane, st);
         const size_t written = lane.pianoNotes.size();
-        check(written >= 3 && written % 3 == 0, "A note and two slides per beat (" + std::to_string(written) + ")");
+        check(written >= 2, "A note per beat (" + std::to_string(written) + ")");
         std::set<std::string> takes;
         bool whole = true, same = true;
         for(int64_t repeat = 0; repeat < 8; ++repeat) {
@@ -221,17 +220,18 @@ int main(int, char**) {
             if(!model.pianoRepeatNotes(*sequence, "timeline_track_5", clip.id, lane.id, repeat, played)) continue;
             takes.insert(print(played));
             same &= played.size() == written;
-            for(size_t n = 0; n < played.size(); ++n) whole &= played[n].slide == (n % 3 != 0) && played[n].expression.count("cut") > 0;
             // (its handle values are this repeat's, not the written note's at that place)
-            for(size_t n = 0; n < played.size() && n < lane.pianoNotes.size(); n += 3) whole &= played[n].expression.at("cut") == played[n + 1].expression.at("cut");
+            int own = 0;
+            for(size_t n = 0; n < played.size() && n < written; ++n) own += played[n].expression.count("cut") && played[n].expression.at("cut") != lane.pianoNotes[n].expression.at("cut");
+            whole &= own > static_cast<int>(written) / 2;
         }
         check(same, "Each repeat has as many notes as written here");
         check(takes.size() > 5, "Repeats are different draws (" + std::to_string(takes.size()) + " in 8)");
-        check(whole, "And play whole: their own slides and handle values");
+        check(whole, "And play whole: their own handle values");
     } else std::cout << "(preset 68 is not here: the timeline part was skipped)\n";
 
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
-    std::cout << "Random generator passed: keys, voices, lengths, grid, rests, scale, handles, shape, seeds, pending settings, hand edits, seed 0 per repeat.\n";
+    std::cout << "Random generator passed: keys, voices, lengths, grid, rests, scale, handles, seeds, pending settings, hand edits, seed 0 per repeat.\n";
     return 0;
 }
 '''

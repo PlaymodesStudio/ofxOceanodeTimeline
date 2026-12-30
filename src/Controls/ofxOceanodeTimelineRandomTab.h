@@ -24,7 +24,7 @@ inline void draw(ofxOceanodeTimelinePianoToolContext& context) {
     if(!st.on) {
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("The roll's notes are drawn at random, one event after another: each its own length, keys, velocity and "
-                            "note handle values, with rests and a level shape. The controls change it live, while it plays.");
+                            "note handle values, with rests. The controls change it live, while it plays.");
         ImGui::PopTextWrapPos();
         const auto other = support::otherToolOn(lane, kKey);
         ImGui::BeginDisabled(!other.empty());
@@ -48,7 +48,7 @@ inline void draw(ofxOceanodeTimelinePianoToolContext& context) {
     if(support::hashNotes(lane.pianoNotes) != st.rendered) ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1.0f), "Notes changed by hand: a control draws over them");
     else ImGui::TextDisabled("%d notes", static_cast<int>(lane.pianoNotes.size()));
 
-    const float labelWidth = ImGui::CalcTextSize("Shape chance").x + ImGui::GetStyle().ItemSpacing.x;
+    const float labelWidth = ImGui::CalcTextSize("Velocity").x + ImGui::GetStyle().ItemSpacing.x;
     auto row = [&](const char* label) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(label);
@@ -127,15 +127,7 @@ inline void draw(ofxOceanodeTimelinePianoToolContext& context) {
     sliderF("Rests", "##randomRest", roll.restChance, 0.0f, 1.0f, "The chance an event is silent");
 
     ImGui::SeparatorText("Level");
-    range("Velocity", "##randomVel", roll.minVel, roll.maxVel, 0.0f, 1.0f, 0.005f, "%.2f", "An event's velocity, drawn in this range (with Shape: its peak)");
-    if(ImGui::Checkbox("Shape##randomShape", &roll.shape)) changed = true;
-    tip("Each event's level rises from Low to its velocity and falls to End, written as slide notes\n(heard where the gate carries the level).");
-    ImGui::BeginDisabled(!roll.shape);
-    sliderF("Shape chance", "##randomShapeChance", roll.shapeChance, 0.0f, 1.0f, "The chance an event swells (else it stays at Low)");
-    sliderF("Low", "##randomLow", roll.low, 0.0f, 1.0f, "The level an event starts at");
-    range("Attack", "##randomAttack", roll.attackMin, roll.attackMax, 0.0f, 1.0f, 0.005f, "%.2f", "Where in the event the peak comes, drawn in this range (0: at once, 1: at its end)");
-    sliderF("End", "##randomEnd", roll.end, 0.0f, 1.0f, "The level it falls to by its end");
-    ImGui::EndDisabled();
+    range("Velocity", "##randomVel", roll.minVel, roll.maxVel, 0.0f, 1.0f, 0.005f, "%.2f", "An event's velocity, drawn in this range.\nHow the level moves over each note is the lane's Level shape (Lane tab).");
 
     if(!roll.handles.empty()) {
         ImGui::SeparatorText("Note handles");

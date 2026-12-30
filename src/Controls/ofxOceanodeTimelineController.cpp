@@ -6271,6 +6271,66 @@ void ofxOceanodeTimelineController::draw() {
             }
             // Which Mute tracks silence it.
             ofxOceanodeTimelineMuteTrackUi::drawMutedByMenu(timeline, scope(timeline), track);
+            // Its Relations: the tracks all its Piano Roll clips avoid or follow.
+            {
+                auto& relationSequence = scope(timeline);
+                auto hasNotes = [](const ofxOceanodeTimelineTrack& t) {
+                    return !t.noteGroups.empty() || std::any_of(t.clips.begin(), t.clips.end(), [](const auto& c) {
+                        return std::any_of(c.lanes.begin(), c.lanes.end(), [](const auto& l) { return l.type == ofxOceanodeTimelineLaneType::PianoRoll; });
+                    });
+                };
+                if(hasNotes(track)) {
+                    const std::string trackId = track.id;
+                    std::string label = "Relation";
+                    if(!track.relations.empty()) {
+                        label += ":";
+                        for(const auto& relation : track.relations)
+                            if(const auto* other = timeline.getTrack(relationSequence, relation.trackId))
+                                label += std::string(relation.mode == 1 ? " follows " : " avoids ") + other->name + (&relation == &track.relations.back() ? "" : ",");
+                    }
+                    if(ImGui::BeginMenu((label + "###trackRelation").c_str())) {
+                        // (Copies: a click edits the list being walked.)
+                        const auto relations = track.relations;
+                        std::vector<std::pair<std::string, std::string>> others;
+                        for(const auto& other : relationSequence.tracks)
+                            if(other.id != trackId && hasNotes(other) && other.relationWith(trackId) == nullptr) others.emplace_back(other.id, other.name);
+                        for(int mode = 0; mode < 2; ++mode)
+                            if(ImGui::BeginMenu(mode == 0 ? "Avoid" : "Follow")) {
+                                if(others.empty()) ImGui::TextDisabled("No other track with notes");
+                                for(const auto& [id, name] : others) {
+                                    const auto found = std::find_if(relations.begin(), relations.end(), [&](const auto& r) { return r.trackId == id; });
+                                    const bool on = found != relations.end() && found->mode == mode;
+                                    // A tick per track: any number of them; a click on a ticked one takes it away.
+                                    if(ImGui::MenuItem((name + "##relation" + id).c_str(), nullptr, on)) timeline.setTrackRelation(relationSequence, trackId, id, on ? -1 : mode);
+                                }
+                                ImGui::EndMenu();
+                            }
+                        for(const auto& relation : relations) {
+                            const auto* other = timeline.getTrack(relationSequence, relation.trackId);
+                            if(other == nullptr) continue;
+                            ImGui::PushID(relation.trackId.c_str());
+                            ImGui::Separator();
+                            ImGui::TextDisabled("%s %s", relation.mode == 1 ? "Follows" : "Avoids", other->name.c_str());
+                            float amount = relation.amount, low = relation.low, high = relation.high;
+                            ImGui::SetNextItemWidth(160.0f);
+                            bool changed = ImGui::SliderFloat("Amount", &amount, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                            ImGui::SetNextItemWidth(160.0f);
+                            changed |= ImGui::DragFloatRange2("Level", &low, &high, 0.005f, 0.0f, 1.0f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                            if(ImGui::IsItemHovered()) ImGui::SetTooltip("The other track's level that counts as silence (left) and as full (right).\nA narrow range from 0: any sound of it counts as full.");
+                            if(changed) timeline.setTrackRelationRange(relationSequence, trackId, relation.trackId, amount, low, high);
+                            ImGui::PopID();
+                        }
+                        ImGui::EndMenu();
+                    } else if(ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Other tracks that decide how often this one's notes play, for every clip of it:\n"
+                                          "Avoid: the louder the other sounds, the less these play. Follow: the quieter, the less.\n"
+                                          "Tick any number of tracks: what each leaves of the chance is multiplied\n"
+                                          "(avoiding two tracks, it plays only where neither sounds).\n"
+                                          "A clip's lane can still have a Relation of its own (its Lane tab). The track's Relation\n"
+                                          "knob on its Macro pad turns them all up and down.");
+                    }
+                }
+            }
             contextMenuSection("Create");
             if(track.isMarkerTrack) {
                 // Its markers: where the menu was opened (the playhead, from the pad).

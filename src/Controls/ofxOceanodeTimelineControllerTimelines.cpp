@@ -2246,6 +2246,24 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
             ImGui::OpenPopup("##macroPadMenu");
         if(ImGui::BeginPopup("##macroPadMenu")) {
             customGuiMenuItems(macro);
+            {
+                // The chance controls the timeline reads (ofxOceanodeTimelineChanceControls.h).
+                bool all = macro != nullptr;
+                if(macro != nullptr) {
+                    std::set<std::string> names;
+                    for(const auto& existing : controls) if(existing.pin != nullptr) names.insert(existing.pin->getName());
+                    for(const char* name : {"Chance", "Level Chance", "Relation", "Clip Chance"}) all = all && names.count(name) > 0;
+                }
+                if(ImGui::MenuItem("Add chance controls", nullptr, false, !all)) timeline.requestChanceControls(shownRef, track->id);
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Four knobs the timeline reads as it plays, 1 = as written:\n"
+                                      "Chance: the chance of every note of this track.\n"
+                                      "Level Chance: the chance of its other lanes (a level held at 1 or at 0 for a clip)\n"
+                                      "and of a Random generator's level shape.\n"
+                                      "Relation: how much its lanes' Relations take away.\n"
+                                      "Clip Chance: the chance each clip of this track plays at all (a chance per phrase).\n"
+                                      "They take cables and automation like any macro control.");
+            }
             if(ImGui::MenuItem("Save track graph as macro...")) openSaveTrackMacro = true;
             if(ImGui::IsItemHovered())
                 ImGui::SetTooltip("Into the Macro library (Macros/AUDIO): its macro controls become the saved macro's inputs. "
@@ -2274,8 +2292,15 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
                 ImGui::SetCursorScreenPos(ImVec2(base.x + static_cast<float>(i / 2) * columnWidth,
                                                  base.y + static_cast<float>(i % 2) * rowHeight));
                 control(*controls[i].pin, true, controls[i].drives.empty() ? nullptr : controls[i].drives.front());
-                if(controls[i].drives.empty() && ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s drives nothing now (its node was removed or replaced).", controls[i].pin->getName().c_str());
+                if(controls[i].drives.empty() && ImGui::IsItemHovered()) {
+                    const std::string name = controls[i].pin->getName();
+                    if(ofxOceanodeTimelineManager::isChanceControlName(name))
+                        ImGui::SetTooltip("%s", name == "Chance" ? "The chance of every note of this track (1: as written). Read by the timeline as it plays."
+                                              : name == "Level Chance" ? "The chance of this track's level lanes (held at 1 or at 0 for a clip) and of its generator's level shape (1: as written)."
+                                              : name == "Clip Chance" ? "The chance each clip of this track plays at all, notes and other lanes together (1: as set on each clip). A chance per phrase."
+                                              : "How much of the notes' chance this track's Relations can take (1: as set on each lane).");
+                    else ImGui::SetTooltip("%s drives nothing now (its node was removed or replaced).", name.c_str());
+                }
             }
         }
         ImGui::EndChild();

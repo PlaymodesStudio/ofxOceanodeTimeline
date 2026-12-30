@@ -607,6 +607,13 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
     if(track.unfoldedRowHeight > 0.0f) trackJson["unfoldedRowHeight"] = track.unfoldedRowHeight;
     if(track.trackHeight > 0.0f) trackJson["trackHeight"] = track.trackHeight;
     trackJson["muted"] = track.muted;
+    // (Only when set: a track without Relations saves as before.)
+    if(!track.relations.empty()) {
+        trackJson["relations"] = ofJson::array();
+        for(const auto& relation : track.relations)
+            trackJson["relations"].push_back({{"track", relation.trackId}, {"mode", relation.mode == 1 ? "Follow" : "Avoid"},
+                                              {"amount", relation.amount}, {"low", relation.low}, {"high", relation.high}});
+    }
     trackJson["solo"] = track.solo;
     trackJson["isWaveTrack"] = track.isWaveTrack;
     if(track.isGlobalTrack) trackJson["isGlobalTrack"] = true;
@@ -911,6 +918,12 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                 laneJson["colors"] = ofJson::array();
                 for(const auto& color : lane.colors) laneJson["colors"].push_back({color.r, color.g, color.b, color.a});
             }
+            // (Only when set: a lane without a level shape saves as before.)
+            if(lane.pianoShapeKind != 0)
+                laneJson["pianoShape"] = {{"kind", lane.pianoShapeKind == 2 ? "Oscillator" : "Swell"}, {"chance", lane.pianoShapeChance}, {"low", lane.pianoShapeLow},
+                                          {"attackMin", lane.pianoShapeAttackMin}, {"attackMax", lane.pianoShapeAttackMax}, {"end", lane.pianoShapeEnd}, {"fall", lane.pianoShapeFall},
+                                          {"roundness", lane.pianoShapeRoundness}, {"skew", lane.pianoShapeSkew}, {"pulseWidth", lane.pianoShapePulseWidth},
+                                          {"pow", lane.pianoShapePow}, {"biPow", lane.pianoShapeBiPow}};
             // (Only when set: a lane without a Relation saves as before.)
             if(!lane.relationTrackId.empty())
                 laneJson["relation"] = {{"track", lane.relationTrackId}, {"mode", lane.relationMode == 1 ? "Follow" : "Avoid"},
@@ -1429,6 +1442,21 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
         track.mixerCanvas = track.mixerRole.empty() ? std::string() : trackJson.value("mixerCanvas", std::string());
         track.mixerNode = track.mixerRole.empty() ? std::string() : trackJson.value("mixerNode", std::string());
         track.channelSource = trackJson.value("channelSource", std::string());
+        {
+            // (An array; one object alone, as first written, reads too.)
+            auto readRelation = [&](const ofJson& json) {
+                if(!json.is_object()) return;
+                ofxOceanodeTimelineTrack::Relation relation;
+                relation.trackId = json.value("track", std::string());
+                relation.mode = json.value("mode", std::string("Avoid")) == "Follow" ? 1 : 0;
+                relation.amount = ofClamp(json.value("amount", 1.0f), 0.0f, 1.0f);
+                relation.low = ofClamp(json.value("low", 0.0f), 0.0f, 1.0f);
+                relation.high = ofClamp(json.value("high", 1.0f), 0.0f, 1.0f);
+                if(!relation.trackId.empty() && track.relationWith(relation.trackId) == nullptr) track.relations.push_back(relation);
+            };
+            if(trackJson.contains("relations") && trackJson["relations"].is_array()) for(const auto& json : trackJson["relations"]) readRelation(json);
+            else if(trackJson.contains("relation")) readRelation(trackJson["relation"]);
+        }
         track.channelCanvas = track.channelSource.empty() ? std::string() : trackJson.value("channelCanvas", std::string());
         // A Macro Morphing Track: a timeline has one. A file with more keeps
         // its first; the others load as ordinary tracks, without their
@@ -1896,6 +1924,22 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             }
                         }
                         lane.multiCurveStacked = laneJson.value("multiCurveStacked", false);
+                        // (Absent: no level shape.)
+                        if(laneJson.contains("pianoShape") && laneJson["pianoShape"].is_object()) {
+                            const auto& shape = laneJson["pianoShape"];
+                            lane.pianoShapeKind = shape.value("kind", std::string("Swell")) == "Oscillator" ? 2 : 1;
+                            lane.pianoShapeChance = ofClamp(shape.value("chance", 1.0f), 0.0f, 1.0f);
+                            lane.pianoShapeLow = ofClamp(shape.value("low", 0.0f), 0.0f, 1.0f);
+                            lane.pianoShapeAttackMin = ofClamp(shape.value("attackMin", 0.1f), 0.0f, 1.0f);
+                            lane.pianoShapeAttackMax = ofClamp(shape.value("attackMax", lane.pianoShapeAttackMin), 0.0f, 1.0f);
+                            lane.pianoShapeEnd = ofClamp(shape.value("end", 0.0f), 0.0f, 1.0f);
+                            lane.pianoShapeFall = ofClamp(shape.value("fall", 1.0f), 0.05f, 8.0f);
+                            lane.pianoShapeRoundness = ofClamp(shape.value("roundness", 0.5f), 0.0f, 1.0f);
+                            lane.pianoShapeSkew = ofClamp(shape.value("skew", 0.0f), -1.0f, 1.0f);
+                            lane.pianoShapePulseWidth = ofClamp(shape.value("pulseWidth", 0.5f), 0.0f, 1.0f);
+                            lane.pianoShapePow = ofClamp(shape.value("pow", 0.0f), -1.0f, 1.0f);
+                            lane.pianoShapeBiPow = ofClamp(shape.value("biPow", 0.0f), -1.0f, 1.0f);
+                        }
                         // (Absent: no Relation.)
                         if(laneJson.contains("relation") && laneJson["relation"].is_object()) {
                             const auto& relation = laneJson["relation"];

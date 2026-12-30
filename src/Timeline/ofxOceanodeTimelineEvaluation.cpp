@@ -9,6 +9,7 @@
 #include "Managers/PresetSaveCleanup.h"
 #include "ofxOceanodeParameter.h"
 #include "Nodes/ofxOceanodeNodeModel.h"
+#include "ofxOceanodeTimelineChanceControls.h"
 #include "Nodes/Default_Nodes/Base/baseOscillator.h"
 
 #include <algorithm>
@@ -206,6 +207,53 @@ bool pianoProbabilityPasses(const ofxOceanodeTimelinePianoNote& note, double cyc
     hash *= 0x94d049bb133111ebULL;
     hash ^= hash >> 31;
     return static_cast<float>(hash & 0xffffULL) / 65535.0f < probability;
+}
+
+// What a Piano Roll lane's level shape (ofxOceanodeTimelineLane::pianoShapeKind)
+// makes of a note's level at source beat `at`: a factor of its velocity, 1
+// without a shape. The note sounds from noteStart to noteEnd. Its rolls (is
+// it shaped at all; where a Swell's top comes) are by the note's start, so a
+// chord's notes move together, and by repeat and clip start like the note
+// chances. chanceScale: the track's Level Chance control.
+float pianoShapeFactor(const ofxOceanodeTimelineLane& lane, double noteStart, double noteEnd, double at,
+                       double cycle, uint64_t epoch, float chanceScale) {
+    if(lane.pianoShapeKind == 0) return 1.0f;
+    const float low = ofClamp(lane.pianoShapeLow, 0.0f, 1.0f);
+    auto roll = [&](uint64_t stream) {
+        uint64_t hash = static_cast<uint64_t>(std::llround(noteStart * 960.0)) * 0x9e3779b97f4a7c15ULL;
+        hash ^= static_cast<uint64_t>(std::llround(cycle)) * 0xbf58476d1ce4e5b9ULL;
+        hash ^= static_cast<uint64_t>(static_cast<uint32_t>(lane.probabilitySeed)) * 0xd6e8feb86659fd93ULL;
+        hash ^= epoch * 0x94d049bb133111ebULL;
+        hash ^= stream * 0x2545f4914f6cdd1dULL;
+        hash ^= hash >> 30; hash *= 0xbf58476d1ce4e5b9ULL;
+        hash ^= hash >> 27; hash *= 0x94d049bb133111ebULL;
+        hash ^= hash >> 31;
+        return static_cast<float>(hash & 0xffffffULL) / 16777216.0f;
+    };
+    const float chance = ofClamp(lane.pianoShapeChance * chanceScale, 0.0f, 1.0f);
+    if(chance < 1.0f && roll(1) >= chance) return low;
+    const float u = static_cast<float>(std::clamp((at - noteStart) / std::max(1e-6, noteEnd - noteStart), 0.0, 1.0));
+    float shape = 0.0f;
+    if(lane.pianoShapeKind == 2) {
+        // (The Oscillator node's own shape, set up as ofxOceanodeTimelineLfo::evaluate does.)
+        baseOscillator oscillator;
+        oscillator.phaseOffset_Param = 0.0f; oscillator.pow_Param = lane.pianoShapePow; oscillator.pulseWidth_Param = lane.pianoShapePulseWidth;
+        oscillator.quant_Param = 0; oscillator.scale_Param = 1.0f; oscillator.offset_Param = 0.0f; oscillator.randomAdd_Param = 0.0f;
+        oscillator.biPow_Param = lane.pianoShapeBiPow; oscillator.waveSelect_Param = 0; oscillator.amplitude_Param = 1.0f; oscillator.invert_Param = 0.0f;
+        oscillator.skew_Param = lane.pianoShapeSkew; oscillator.roundness_Param = lane.pianoShapeRoundness;
+        shape = oscillator.computeFunc(u >= 1.0f ? 0.999999f : u);
+    } else {
+        const float lo = ofClamp(std::min(lane.pianoShapeAttackMin, lane.pianoShapeAttackMax), 0.0f, 1.0f);
+        const float hi = ofClamp(std::max(lane.pianoShapeAttackMin, lane.pianoShapeAttackMax), 0.0f, 1.0f);
+        const float attack = hi > lo ? lo + (hi - lo) * roll(2) : lo;
+        const float end = ofClamp(lane.pianoShapeEnd, 0.0f, 1.0f);
+        if(u < attack) shape = u / attack;
+        else {
+            const float down = (u - attack) / std::max(1e-6f, 1.0f - attack);
+            shape = end + (1.0f - end) * std::pow(std::max(0.0f, 1.0f - down), ofClamp(lane.pianoShapeFall, 0.05f, 8.0f));
+        }
+    }
+    return low + (1.0f - low) * ofClamp(shape, 0.0f, 1.0f);
 }
 
 // A lane whose notes follow a harmony drawn as it plays (Markov regions,
@@ -747,12 +795,14 @@ static bool chanceSilenced(float probability, const std::string& id,
 bool ofxOceanodeTimelineClipChanceSilenced(const ofxOceanodeTimelineClip& clip,
                                            const ofxOceanodeTimelinePlayContext& context) {
     // (A linked clip rolls as the clip it follows: the same draw.)
-    return chanceSilenced(clip.chance, clip.chanceLink.empty() ? clip.id : clip.chanceLink, context);
+    // (A track's Clip Chance control scales the chance of each of its clips.)
+    return chanceSilenced(clip.chance * ofxOceanodeTimelineChanceControls::clip(clip.id), clip.chanceLink.empty() ? clip.id : clip.chanceLink, context);
 }
 
 bool ofxOceanodeTimelineLaneChanceSilenced(const ofxOceanodeTimelineLane& lane,
                                            const ofxOceanodeTimelinePlayContext& context) {
-    return chanceSilenced(lane.chance, lane.id, context);
+    // (A track's Level Chance control scales the chance of its lanes that are not notes.)
+    return chanceSilenced(lane.chance * ofxOceanodeTimelineChanceControls::valueLane(lane.id), lane.id, context);
 }
 
 bool ofxOceanodeTimelineCurveEdgeValue(const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
@@ -1740,6 +1790,13 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
         const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip,
         const ofxOceanodeTimelineLane& lane, const SharedPianoPlayback* shared, int64_t repeat,
         const ofxOceanodeTimelineSequence* sequence) const {
+    // (A chance control moved: every roll remembered is of the old value.)
+    if(const uint64_t serial = ofxOceanodeTimelineChanceControls::serial(); serial != playback.chanceSerial) {
+        playback.clearRolls();
+        playback.chanceSerial = serial;
+    }
+    // The track's chance controls: its notes' chance, and how much its Relations take.
+    const auto controls = ofxOceanodeTimelineChanceControls::of(track.channelCanvas, track.channelSource);
     // A shared pool is cached under its first lane; the index rebuild that
     // regroups pools also clears this cache.
     const auto& owner = shared != nullptr && shared->first != nullptr ? *shared->first : lane;
@@ -1775,8 +1832,8 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
         if(ofxOceanodeTimelineLaneChanceSilenced(part, context)) return sounding;
         for(size_t n = 0; n < notes.size(); ++n)
             sounding[n] = pianoProbabilityPasses(notes[n], cycle, part.probabilitySeed, mutationEpoch,
-                                                 ofxOceanodeTimelinePianoChanceAt(part, notes[n].startBeat) *
-                                                 pianoRelationScale(context, sequence, clip, part, repeat, notes[n].startBeat)) ? 1 : 0;
+                                                 ofxOceanodeTimelinePianoChanceAt(part, notes[n].startBeat) * controls.chance *
+                                                 pianoRelationScale(context, sequence, clip, part, repeat, notes[n].startBeat, controls.relation, &track)) ? 1 : 0;
         return sounding;
     };
     // resize: whether this repeat may play another number of notes than
@@ -1834,8 +1891,8 @@ const ofxOceanodeTimelineManager::PianoRepeatPlayback& ofxOceanodeTimelineManage
             out.lane.pianoNotes[m] = local->second.first.pianoNotes[shared->noteIndex[m]];
             sounding[m] = lanePlays && !duplicate &&
                 pianoProbabilityPasses(notes[m], cycle, part->probabilitySeed, mutationEpoch,
-                                       ofxOceanodeTimelinePianoChanceAt(*part, notes[m].startBeat) *
-                                       pianoRelationScale(context, sequence, clip, *part, repeat, notes[m].startBeat)) ? 1 : 0;
+                                       ofxOceanodeTimelinePianoChanceAt(*part, notes[m].startBeat) * controls.chance *
+                                       pianoRelationScale(context, sequence, clip, *part, repeat, notes[m].startBeat, controls.relation, &track)) ? 1 : 0;
             ends[m] = local->second.second.end[shared->noteIndex[m]];
         }
         int voices = 0, instrumentVoices = 0;
@@ -1888,11 +1945,62 @@ bool ofxOceanodeTimelineManager::pianoRepeatNotesIn(const ofxOceanodeTimelineSeq
     return true;
 }
 
+bool ofxOceanodeTimelineManager::setTrackRelation(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                  const std::string& sourceId, int mode) {
+    auto* track = getTrack(sequence, trackId);
+    if(track == nullptr || sourceId.empty() || sourceId == trackId) return false;
+    const auto found = std::find_if(track->relations.begin(), track->relations.end(), [&](const auto& relation) { return relation.trackId == sourceId; });
+    if(mode < 0) {
+        if(found == track->relations.end()) return false;
+        track->relations.erase(found);
+    } else {
+        const auto* source = getTrack(sequence, sourceId);
+        if(source == nullptr || source->relationWith(trackId) != nullptr) return false;   // (no pair that waits for each other)
+        mode = mode == 1 ? 1 : 0;
+        if(found != track->relations.end()) {
+            if(found->mode == mode) return false;
+            found->mode = mode;
+        } else {
+            ofxOceanodeTimelineTrack::Relation relation;
+            relation.trackId = sourceId;
+            relation.mode = mode;
+            track->relations.push_back(relation);
+        }
+    }
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return true;
+}
+
+float ofxOceanodeTimelineManager::pianoTrackLevel(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, double beat) const {
+    const auto* track = getTrack(sequence, trackId);
+    return track == nullptr ? 0.0f : pianoLevelAt(playContext, sequence, *track, beat);
+}
+
+bool ofxOceanodeTimelineManager::setTrackRelationRange(ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                       const std::string& sourceId, float amount, float low, float high) {
+    auto* track = getTrack(sequence, trackId);
+    if(track == nullptr) return false;
+    const auto found = std::find_if(track->relations.begin(), track->relations.end(), [&](const auto& relation) { return relation.trackId == sourceId; });
+    if(found == track->relations.end()) return false;
+    amount = ofClamp(amount, 0.0f, 1.0f); low = ofClamp(low, 0.0f, 1.0f); high = ofClamp(high, low, 1.0f);
+    if(found->amount == amount && found->low == low && found->high == high) return false;
+    found->amount = amount; found->low = low; found->high = high;
+    invalidateEvaluationIndexes();
+    invalidateSchedule();
+    return true;
+}
+
 float ofxOceanodeTimelineManager::pianoLevelAt(const ofxOceanodeTimelinePlayContext& context,
                                                 const ofxOceanodeTimelineSequence& sequence,
                                                 const ofxOceanodeTimelineTrack& track, double beat) const {
     constexpr double eps = 1e-9;
     const uint64_t epoch = context.epoch();
+    if(const uint64_t serial = ofxOceanodeTimelineChanceControls::serial(); serial != playback.chanceSerial) {
+        playback.clearRolls();
+        playback.chanceSerial = serial;
+    }
+    const float trackChance = ofxOceanodeTimelineChanceControls::of(track.channelCanvas, track.channelSource).chance;   // (its own Chance control)
     float level = 0.0f;
     for(const auto& clip : track.clips) {
         if(clip.muted || beat < clip.startBeat - eps || beat >= clip.startBeat + clip.durationBeats - eps) continue;
@@ -1922,9 +2030,10 @@ float ofxOceanodeTimelineManager::pianoLevelAt(const ofxOceanodeTimelinePlayCont
                 const double end = note.startBeat + note.durationBeats;
                 if(note.slide || at < note.startBeat - eps || at >= end - eps) continue;
                 if(!pianoProbabilityPasses(note, static_cast<double>(repeat), lane.probabilitySeed, epoch,
-                                           ofxOceanodeTimelinePianoChanceAt(lane, note.startBeat))) continue;
+                                           ofxOceanodeTimelinePianoChanceAt(lane, note.startBeat) * trackChance)) continue;
                 // Glided, by now, towards every slide that began while it sounded.
-                float velocity = note.velocity;
+                float velocity = note.velocity * pianoShapeFactor(lane, note.startBeat, end, at, static_cast<double>(repeat), epoch,
+                                                                  ofxOceanodeTimelineChanceControls::noteLane(lane.id));
                 for(const auto& slide : *notes) {
                     if(!slide.slide || slide.startBeat < note.startBeat - 1e-6 || slide.startBeat >= end - 1e-6 || slide.startBeat > at) continue;
                     const double amount = std::clamp((at - slide.startBeat) / std::max(1e-6, slide.durationBeats), 0.0, 1.0);
@@ -1940,17 +2049,31 @@ float ofxOceanodeTimelineManager::pianoLevelAt(const ofxOceanodeTimelinePlayCont
 float ofxOceanodeTimelineManager::pianoRelationScale(const ofxOceanodeTimelinePlayContext& context,
                                                       const ofxOceanodeTimelineSequence* sequence,
                                                       const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
-                                                      int64_t repeat, double sourceBeat) const {
-    if(lane.relationTrackId.empty() || sequence == nullptr) return 1.0f;
-    const float amount = ofClamp(lane.relationAmount, 0.0f, 1.0f);
-    if(amount <= 0.0f) return 1.0f;
-    const auto track = std::find_if(sequence->tracks.begin(), sequence->tracks.end(),
-                                    [&](const auto& candidate) { return candidate.id == lane.relationTrackId; });
-    if(track == sequence->tracks.end()) return 1.0f;
-    const float level = pianoLevelAt(context, *sequence, *track, ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, sourceBeat, repeat));
-    const float span = lane.relationHigh - lane.relationLow;
-    const float heard = span > 1e-6f ? ofClamp((level - lane.relationLow) / span, 0.0f, 1.0f) : (level > lane.relationLow ? 1.0f : 0.0f);
-    return lane.relationMode == 1 ? 1.0f - amount * (1.0f - heard) : 1.0f - amount * heard;
+                                                      int64_t repeat, double sourceBeat, float amountScale,
+                                                      const ofxOceanodeTimelineTrack* owner) const {
+    if(sequence == nullptr) return 1.0f;
+    const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, sourceBeat, repeat);
+    // What one Relation leaves of the chance.
+    auto left = [&](const std::string& sourceId, int mode, float amount, float low, float high) {
+        amount = ofClamp(amount * amountScale, 0.0f, 1.0f);
+        if(amount <= 0.0f || sourceId.empty()) return 1.0f;
+        const auto track = std::find_if(sequence->tracks.begin(), sequence->tracks.end(),
+                                        [&](const auto& candidate) { return candidate.id == sourceId; });
+        if(track == sequence->tracks.end() || (owner != nullptr && track->id == owner->id)) return 1.0f;
+        const float level = pianoLevelAt(context, *sequence, *track, beat);
+        const float span = high - low;
+        const float heard = span > 1e-6f ? ofClamp((level - low) / span, 0.0f, 1.0f) : (level > low ? 1.0f : 0.0f);
+        return mode == 1 ? 1.0f - amount * (1.0f - heard) : 1.0f - amount * heard;
+    };
+    // The lane's own Relation, else every one of its track's.
+    if(!lane.relationTrackId.empty()) return left(lane.relationTrackId, lane.relationMode, lane.relationAmount, lane.relationLow, lane.relationHigh);
+    float scale = 1.0f;
+    if(owner != nullptr)
+        for(const auto& relation : owner->relations) {
+            scale *= left(relation.trackId, relation.mode, relation.amount, relation.low, relation.high);
+            if(scale <= 0.0f) break;
+        }
+    return scale;
 }
 
 std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNotes(
@@ -2683,6 +2806,10 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             voicing = &localVoicing;
                         }
                         const int64_t pianoRepeat = ofxOceanodeTimelineClipTime::cycleIndex(clip, beat);
+                        // The track's chance controls. A Chance below 1 rolls every note:
+                        // this repeat's voices are then the ones of the notes that pass.
+                        const auto trackChance = ofxOceanodeTimelineChanceControls::of(track.channelCanvas, track.channelSource);
+                        const bool rolled = voicing->chance || trackChance.chance < 1.0f || !track.relations.empty();
                         const double pianoCycle = static_cast<double>(pianoRepeat);
                         // With chance notes, only those sounding in this repeat
                         // hold a voice: a failed note neither cuts the one before
@@ -2725,7 +2852,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             }
                         };
                         if(loopWraps && !clip.repeatContent) {
-                            if(voicing->chance) {
+                            if(rolled) {
                                 // Copied out before this pass's playback is asked for
                                 // (the cache may drop one for the other).
                                 auto previousContext = context;
@@ -2735,7 +2862,7 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             } else carryFrom(*voicing, lane.pianoNotes);
                         }
                         const auto* playedNotes = &lane.pianoNotes;
-                        if(voicing->chance) {
+                        if(rolled) {
                             const auto& played = repeatPlayback(copyContext, track, clip, lane, shared, pianoRepeat, placement.sequence);
                             voicing = &played.voicing;
                             if(played.mutated) playedNotes = &played.lane.pianoNotes;
@@ -2788,9 +2915,9 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                        shared == nullptr ? lane.probabilitySeed : shared->noteLanes[*it]->probabilitySeed,
                                        copyEpoch,
                                        ofxOceanodeTimelinePianoChanceAt(shared == nullptr ? lane : *shared->noteLanes[*it],
-                                                                        chanceNotes[*it].startBeat) *
+                                                                        chanceNotes[*it].startBeat) * trackChance.chance *
                                        pianoRelationScale(copyContext, placement.sequence, clip, shared == nullptr ? lane : *shared->noteLanes[*it],
-                                                          pianoRepeat, chanceNotes[*it].startBeat)) &&
+                                                          pianoRepeat, chanceNotes[*it].startBeat, trackChance.relation, &track)) &&
                                    (shared == nullptr || ofxOceanodeTimelineLaneCoversBeat(clip, *shared->noteLanes[*it], beat)))
                                     sounding[slot] = static_cast<long long>(*it);
                                 break;
@@ -2895,7 +3022,12 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                                     if(!levelGate) return std::string("1");
                                     // (a slide moves the level too, where the gate carries it)
                                     const SlideValue slid = slideOf(soundingNote);
-                                    return automationText::formatFloat(slid.active ? slid.velocity : notes[soundingNote].velocity);
+                                    // (and the lane's level shape, over the note as it sounds)
+                                    const auto& shaped = shared == nullptr ? lane : *shared->noteLanes[soundingNote];
+                                    const float factor = shaped.pianoShapeKind == 0 ? 1.0f
+                                        : pianoShapeFactor(shaped, notes[soundingNote].startBeat, voicing->end[soundingNote], sourceBeat, pianoCycle, copyEpoch,
+                                                           ofxOceanodeTimelineChanceControls::noteLane(shaped.id));
+                                    return automationText::formatFloat((slid.active ? slid.velocity : notes[soundingNote].velocity) * factor);
                                 }
                                 if(heldNote < 0) return std::string();
                                 const SlideValue slid = slideOf(heldNote);
@@ -3139,6 +3271,9 @@ uint64_t ofxOceanodeTimelineManager::lanePlaybackSignature(const ofxOceanodeTime
     for(const auto& id:lane.expressionIds)hash.add(id);
     hash.add(lane.pianoPitchBindingId); hash.add(lane.pianoGateBindingId); hash.add(lane.pianoVelocityBindingId);
     hash.add(lane.drumDurationBindingId); hash.add(lane.drumFilterBindingId); hash.add(lane.drumStutterBindingId);
+    hash.add(lane.pianoShapeKind); hash.add(lane.pianoShapeChance); hash.add(lane.pianoShapeLow); hash.add(lane.pianoShapeAttackMin); hash.add(lane.pianoShapeAttackMax);
+    hash.add(lane.pianoShapeEnd); hash.add(lane.pianoShapeFall); hash.add(lane.pianoShapeRoundness); hash.add(lane.pianoShapeSkew); hash.add(lane.pianoShapePulseWidth);
+    hash.add(lane.pianoShapePow); hash.add(lane.pianoShapeBiPow);
     hash.add(lane.relationTrackId); hash.add(lane.relationMode); hash.add(lane.relationAmount); hash.add(lane.relationLow); hash.add(lane.relationHigh);
     hash.add(lane.pianoMonophonic); hash.add(lane.probabilitySeed); hash.add(lane.mutationMonophonic); hash.add(lane.mutationAvoidRepeats); hash.add(lane.mutationDrift); hash.add(lane.mutationStrength);
     hash.add(lane.pianoScaleEnabled); hash.add(lane.pianoScaleMask); hash.add(lane.pianoScaleSnap);
@@ -3281,6 +3416,8 @@ uint64_t ofxOceanodeTimelineManager::sequenceSignature(const ofxOceanodeTimeline
     hash.word(ofxOceanodeTimelineHarmonyTheory::soundingHash(sequence.harmony));
     hash.add(sequence.tracks.data()); hash.add(sequence.tracks.size());
     for(const auto& track : sequence.tracks) {
+        for(const auto& relation : track.relations) { hash.add(relation.trackId); hash.add(relation.mode); hash.add(relation.amount); hash.add(relation.low); hash.add(relation.high); }
+        hash.add(track.relations.size());
         hash.add(track.id); hash.add(track.macroCanvas); hash.add(track.macroTimeline); hash.add(track.latencyOffsetMs); hash.add(track.isWaveTrack); hash.add(track.isGlobalTrack); hash.add(track.muted);
         // (A solo a Toggle lane drives is an engine's playback state, not
         // the content the primary hands it.)
@@ -3631,7 +3768,8 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
                                     }
                                     // Mutating notes move per repeat: this repeat's.
                                     const auto* notes = &lane.pianoNotes;
-                                    if(voicing != nullptr && voicing->chance) {
+                                    if(voicing != nullptr && (voicing->chance || !track.relations.empty() ||
+                                                           ofxOceanodeTimelineChanceControls::of(track.channelCanvas, track.channelSource).chance < 1.0f)) {
                                         const auto& played = repeatPlayback(copyContext, track, clip, lane, shared, cycle, placement.sequence);
                                         voicing = &played.voicing;
                                         if(played.mutated) notes = &played.lane.pianoNotes;
@@ -3640,7 +3778,8 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
                                         const auto& note = (*notes)[n];
                                         // A slide moves its notes all along: in steps
                                         // of a 32nd of a beat when it is scheduled.
-                                        if(note.slide)
+                                        // (So does a level shape, over each of its notes.)
+                                        if(note.slide || lane.pianoShapeKind != 0)
                                             for(double step = 1.0 / 32.0; step < note.durationBeats; step += 1.0 / 32.0)
                                                 addSourceBeat(note.startBeat + step);
                                         addSourceBeat(note.startBeat);

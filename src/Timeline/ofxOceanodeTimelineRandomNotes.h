@@ -12,13 +12,14 @@
 //  - An event lasts Length / Divide beats, each drawn in its range (a fixed
 //    Divide of 1: plain lengths; both ranges: the ratio of two draws, what a
 //    Phasor whose Div and Mult are drawn each cycle gives). Grid snaps it.
+//    The content's end cuts the last event; a stub shorter than any length
+//    it could draw goes to the event before instead.
 //  - An event plays Voices notes at once, each on a key drawn in the range
 //    (every key, the Harmony track's scale, or a named scale), or rests.
 //  - Every note handle of the lane takes a value drawn in its own range,
 //    one per event.
-//  - Shape: the event's level rises from Low to its velocity over Attack
-//    (a fraction of its length) and falls to End, written as slide notes;
-//    with Shape chance below 1 some events stay at Low.
+//  - The notes are plain notes: how their level moves over each note is the
+//    lane's Level shape (Lane tab), applied as they play.
 //  - Seed above 0: every repeat and render play the same draws. Seed 0:
 //    each repeat draws again (the roll shows one take).
 //
@@ -55,8 +56,6 @@ struct Roll {
     float gate = 1.0f;                            // how much of the event its notes sound
     float restChance = 0.0f;
     float minVel = 0.8f, maxVel = 0.8f;
-    bool shape = false;
-    float shapeChance = 1.0f, low = 0.3f, end = 0.3f, attackMin = 0.3f, attackMax = 0.5f;
     std::map<std::string, HandleRange> handles;  // by binding id, normalized
     int seed = 1;
 };
@@ -83,12 +82,11 @@ inline void clampRoll(Roll& roll) {
     roll.divideMax = std::clamp(roll.divideMax, roll.divideMin, 64.0f);
     roll.grid = std::clamp(roll.grid, 0.0f, 16.0f);
     roll.gate = std::clamp(roll.gate, 0.02f, 1.0f);
-    for(float* v : {&roll.restChance, &roll.minVel, &roll.maxVel, &roll.shapeChance, &roll.low, &roll.end, &roll.attackMin, &roll.attackMax}) {
+    for(float* v : {&roll.restChance, &roll.minVel, &roll.maxVel}) {
         finite(*v, 0.0f);
         *v = std::clamp(*v, 0.0f, 1.0f);
     }
     if(roll.maxVel < roll.minVel) std::swap(roll.minVel, roll.maxVel);
-    if(roll.attackMax < roll.attackMin) std::swap(roll.attackMin, roll.attackMax);
     for(auto& [id, range] : roll.handles) {
         range.lo = std::clamp(std::isfinite(range.lo) ? range.lo : 0.0f, 0.0f, 1.0f);
         range.hi = std::clamp(std::isfinite(range.hi) ? range.hi : 1.0f, 0.0f, 1.0f);
@@ -98,8 +96,7 @@ inline void clampRoll(Roll& roll) {
     if(ofxOceanodeTimelineHarmonyTheory::findScale(roll.scaleName) == nullptr) roll.scaleName = "major";
 }
 
-#define OFX_TIMELINE_RANDOM_FLOATS(X) X(lengthMin) X(lengthMax) X(divideMin) X(divideMax) X(grid) X(gate) X(restChance) X(minVel) X(maxVel) \
-    X(shapeChance) X(low) X(end) X(attackMin) X(attackMax)
+#define OFX_TIMELINE_RANDOM_FLOATS(X) X(lengthMin) X(lengthMax) X(divideMin) X(divideMax) X(grid) X(gate) X(restChance) X(minVel) X(maxVel)
 #define OFX_TIMELINE_RANDOM_INTS(X) X(minPitch) X(maxPitch) X(scaleMode) X(root) X(voices) X(seed)
 
 inline ofJson settingsToJson(const Roll& roll) {
@@ -108,7 +105,6 @@ inline ofJson settingsToJson(const Roll& roll) {
     OFX_TIMELINE_RANDOM_FLOATS(OFX_TIMELINE_RANDOM_WRITE) OFX_TIMELINE_RANDOM_INTS(OFX_TIMELINE_RANDOM_WRITE)
 #undef OFX_TIMELINE_RANDOM_WRITE
     json["scaleName"] = roll.scaleName;
-    json["shape"] = roll.shape;
     ofJson handles = ofJson::object();
     for(const auto& [id, range] : roll.handles) handles[id] = {range.lo, range.hi};
     json["handles"] = handles;
@@ -129,8 +125,7 @@ inline void settingsFromJson(const ofJson& json, Roll& roll, std::vector<std::st
 #undef OFX_TIMELINE_RANDOM_READ_FLOAT
 #undef OFX_TIMELINE_RANDOM_READ_INT
         if(taken) continue;
-        if(name == "shape") { if(readNumber(it.value(), v)) roll.shape = v != 0.0; }
-        else if(name == "scaleName") { if(it.value().is_string()) roll.scaleName = it.value().get<std::string>(); }
+        if(name == "scaleName") { if(it.value().is_string()) roll.scaleName = it.value().get<std::string>(); }
         else if(name == "handles") {
             // {binding id: [low, high]} (a number alone: that value every time)
             if(it.value().is_object()) {
@@ -195,7 +190,7 @@ inline void forget(ofxOceanodeTimelineLane& lane) {
 // ---- The draws as notes ----
 
 // Which number of an event a draw is (the stream of ofxOceanodeDeterministicRandom::uniform).
-enum Stream : uint64_t { StreamLength = 0, StreamDivide, StreamRest, StreamVelocity, StreamAttack, StreamShape,
+enum Stream : uint64_t { StreamLength = 0, StreamDivide, StreamRest, StreamVelocity,
                          StreamPitch = 100 /* + voice */, StreamHandle = 1000 /* + handle, in id order */ };
 
 // `harmonyAt`: the scale at a beat of the content (unset, or not found
@@ -226,53 +221,47 @@ inline std::vector<ofxOceanodeTimelinePianoNote> generate(const Roll& rollIn, do
         if(keys.empty()) for(int p = roll.minPitch; p <= roll.maxPitch; ++p) keys.push_back(p);
         return keys;
     };
+    // Where each event ends. The content's end cuts the last one: when what
+    // is left of it is shorter than any length it could draw, the event
+    // before runs to the end instead (no stub of a note at every clip end).
+    std::vector<double> ends;
+    {
+        const double shortest = std::max(smallest, roll.grid > 0.0f ? static_cast<double>(roll.grid) : static_cast<double>(roll.lengthMin) / roll.divideMax);
+        double at = 0.0;
+        for(int64_t event = 0; event < 20000 && at < contentBeats - 1e-9; ++event) {
+            auto between = [&](double lo, double hi, uint64_t stream) { return lo + (hi - lo) * static_cast<double>(dice::uniform(key, event, stream)); };
+            double length = between(roll.lengthMin, roll.lengthMax, StreamLength) / std::max(1.0, between(roll.divideMin, roll.divideMax, StreamDivide));
+            if(roll.grid > 0.0f) length = std::max(1.0, std::round(length / roll.grid)) * roll.grid;
+            length = std::max(length, smallest);
+            const double until = std::min(at + length, contentBeats);
+            if(until >= contentBeats - 1e-9 && until - at < shortest - 1e-9 && !ends.empty()) { ends.back() = contentBeats; break; }
+            ends.push_back(until > at + 1e-9 ? until : at + smallest);
+            at = ends.back();
+        }
+    }
     double now = 0.0;
-    for(int64_t event = 0; event < 20000 && now < contentBeats - 1e-9 && notes.size() < 4096; ++event) {
+    for(int64_t event = 0; event < static_cast<int64_t>(ends.size()) && now < contentBeats - 1e-9 && notes.size() < 4096; ++event) {
         auto draw = [&](uint64_t stream) { return static_cast<double>(dice::uniform(key, event, stream)); };
         auto between = [&](double lo, double hi, uint64_t stream) { return lo + (hi - lo) * draw(stream); };
-        double length = between(roll.lengthMin, roll.lengthMax, StreamLength) / std::max(1.0, between(roll.divideMin, roll.divideMax, StreamDivide));
-        if(roll.grid > 0.0f) length = std::max(1.0, std::round(length / roll.grid)) * roll.grid;
-        length = std::max(length, smallest);
-        const double until = std::min(now + length, contentBeats);
+        const double until = ends[static_cast<size_t>(event)];
         const double sounding = std::max(smallest, (until - now) * roll.gate);
         if(draw(StreamRest) >= roll.restChance) {
             const auto keys = keysAt(now);
             const float velocity = static_cast<float>(between(roll.minVel, roll.maxVel, StreamVelocity));
-            const bool swell = roll.shape && draw(StreamShape) < roll.shapeChance;
-            const double attack = sounding * between(roll.attackMin, roll.attackMax, StreamAttack);
-            const bool rises = swell && attack >= smallest;
             std::map<std::string, float> expression;
             uint64_t handle = 0;
             for(const auto& [id, range] : roll.handles) expression[id] = static_cast<float>(between(range.lo, range.hi, StreamHandle + handle++));
             ofxOceanodeTimelinePianoNote note;
             note.startBeat = now;
             note.durationBeats = sounding;
-            note.velocity = !roll.shape ? velocity : (swell && !rises) ? velocity : roll.low;
+            note.velocity = velocity;
             note.expression = expression;
-            int first = 60;
             for(int voice = 0; voice < roll.voices && notes.size() < 4096; ++voice) {
                 note.pitch = keys[std::min(keys.size() - 1, static_cast<size_t>(draw(StreamPitch + static_cast<uint64_t>(voice)) * static_cast<double>(keys.size())))];
-                if(voice == 0) first = note.pitch;
                 notes.push_back(note);
             }
-            if(swell) {
-                // Slides on one of the event's own keys: its notes keep their pitch.
-                ofxOceanodeTimelinePianoNote slide = note;
-                slide.pitch = first;
-                slide.slide = true;
-                if(rises) {
-                    slide.startBeat = now; slide.durationBeats = attack; slide.velocity = velocity;
-                    notes.push_back(slide);
-                }
-                if(sounding - (rises ? attack : 0.0) >= smallest) {
-                    slide.startBeat = now + (rises ? attack : 0.0);
-                    slide.durationBeats = sounding - (rises ? attack : 0.0);
-                    slide.velocity = roll.end;
-                    notes.push_back(slide);
-                }
-            }
         }
-        now = until > now + 1e-9 ? until : now + smallest;
+        now = until;
     }
     return notes;
 }
@@ -359,8 +348,8 @@ inline ofxOceanodeTimelinePianoTool hooks() {
     ofxOceanodeTimelinePianoTool tool;
     tool.name = kKey;
     tool.tab = "Random";
-    tool.description = "The roll's notes drawn at random: each event its own length, keys, velocity and note handle values, with rests and a level shape.";
-    tool.repeatWhole = true;   // (its slides and handle values are part of each draw)
+    tool.description = "The roll's notes drawn at random: each event its own length, keys, velocity and note handle values, with rests.";
+    tool.repeatWhole = true;   // (its handle values are part of each draw)
     tool.refresh = [](ofxOceanodeTimelinePianoToolContext& context) { refresh(context); };
     tool.stale = [](ofxOceanodeTimelinePianoToolContext& context) { return stale(context); };
     tool.rerolls = [](const ofxOceanodeTimelineLane& lane) { return rerolls(lane); };

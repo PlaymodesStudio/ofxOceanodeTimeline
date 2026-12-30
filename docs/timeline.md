@@ -1530,18 +1530,17 @@ replaces the notes (one undo step); the controls change them live;
 - **Rhythm**: an event lasts **Length** divided by **Divide**, each drawn in
   its range. Divide 1 to 1 gives plain lengths; Length 1..8 with Divide 1..8
   is what a clock gives whose division and multiplier are both drawn each
-  cycle. **Grid** keeps lengths in whole steps (0: any length). **Gate**: how
+  cycle. The clip's end cuts the last event; a stub shorter than any
+  length it could draw goes to the event before. **Grid** keeps lengths in whole steps (0: any length). **Gate**: how
   much of an event its notes sound. **Rests**: the chance an event is silent.
-- **Level**: **Velocity**, drawn in its range. With **Shape**, each event
-  starts at **Low**, rises to its velocity by **Attack** (a place in the
-  event, drawn in its range) and falls to **End**, written as two slide
-  notes; **Shape chance** below 100% leaves some events at Low. A shape is
-  heard where the gate carries the level.
+- **Level**: **Velocity**, drawn in its range. How the level moves over
+  each note is not the generator's: it is the lane's **Level shape** (below),
+  so the notes it writes are plain notes.
 - **Note handles**: each handle of the lane takes a value per event, drawn
   in the part of its range set here (the same on every note of the event).
 - **Seed**: above 0, every repeat and every render play the same draws. 0:
   each repeat and each loop pass is drawn again (the roll shows one take),
-  slides and handle values included. **New take** draws others.
+  handle values included. **New take** draws others.
 
 Its numbers come from the core's transport-locked random
 (`ofxOceanodeDeterministicRandom`), a pure function of seed, event and what
@@ -1608,6 +1607,28 @@ the Lane tab removes the curve. It is cut, reversed, trimmed and merged with
 its notes, repeats with the clip's content, and is saved as `pianoChanceCurve`
 on the lane (absent: none).
 
+## Piano level shape
+
+A piano roll's **Level shape** (Lane tab) moves every note's level over the
+note as it plays, from its start to where it stops sounding. The notes stay
+plain notes, to read and edit as ever; nothing is written into the roll. It
+is heard where the gate carries the level (an instrument with no velocity
+input), and a Relation reads it.
+
+- **Swell**: up in a line over **Attack** (a part of the note, drawn per
+  note in its range), then down to **End** by the note's end; **Fall** bends
+  the way down (1 a line, above 1 fast then a tail, below 1 held then down).
+- **Oscillator**: one cycle of the Oscillator node over the note
+  (Roundness, Skew, Pulse width, Pow, BiPow, as the LFO lane has them).
+- **Low**: the level the shape starts from, as a part of the velocity.
+- **Shape chance**: the chance a note is shaped; else it stays at Low for
+  its whole length. Notes that start together share it (a chord swells or
+  doesn't). The track's **Level Chance** knob scales it.
+
+Saved as `"pianoShape"` on the lane (absent: none). `pianoShapeFactor` in
+`Timeline/ofxOceanodeTimelineEvaluation.cpp`, test
+`tests/piano_shape_regression.py`.
+
 ## Piano Relation
 
 A piano roll's **Relation** (Lane tab) lets another track decide how often
@@ -1631,6 +1652,44 @@ note's own probability and the chance curve, never instead of them; the
 frame and the scheduler roll alike. Saved as `"relation"` on the lane
 (absent: none). `ofxOceanodeTimelineManager::pianoRelationScale`, test
 `tests/piano_relation_regression.py`.
+
+## A track's chance controls
+
+A channel track's chances have four knobs on its **Macro pad** (the first
+pad of its Track graph): right-click the pad's title, **Add chance controls**.
+They are routers in the track's macro, so they take cables and automation
+like any macro control; the timeline reads them as it plays. 1 leaves
+everything as written.
+
+- **Chance**: the chance of every note of the track's Piano Rolls. It
+  multiplies each note's own probability, the chance curve and what a
+  Relation leaves: turn it down and the track plays less often.
+- **Level Chance**: the chance of the track's other lanes (gates, values,
+  curves), multiplied into each lane's own chance: a lane that holds a level
+  at 1 over a clip then rests at 0 in some clips, while the notes go on. It
+  also scales the Shape chance of the track's Level shapes (how many notes
+  or chords swell).
+- **Relation**: how much of the notes' chance the track's Relation can take
+  (it multiplies the amount).
+- **Clip Chance**: the chance each clip of the track plays at all, notes and
+  other lanes together, rolled once per clip start (it multiplies the clip's
+  own chance). With the track cut into phrase-long clips, this is the chance
+  per phrase.
+
+A control moved while playing is heard at once (the rolls remembered are
+dropped); notes already sent within the scheduler's lookahead stay. Drum Grid
+hits do not read them yet. `Timeline/ofxOceanodeTimelineChanceControls.h`,
+test `tests/chance_controls_regression.py`.
+
+A **track's Relations** are set once for all its clips: the track's menu,
+**Relation** > Avoid or Follow, with a tick per other track; tick any number
+of them. Each has its own Amount and Level range there. What each leaves of
+a note's chance is multiplied, so a track that avoids two others plays only
+where neither sounds. A narrow Level range from 0 makes any sound of the
+other track count as full (never together). Every Piano Roll lane of the
+track takes them unless the lane has a Relation of its own. A pair of
+tracks that would wait for each other is refused. Saved as `"relations"` on
+the track (absent: none).
 
 ## Wave track filter
 

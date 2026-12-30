@@ -142,6 +142,18 @@ public:
     bool setMuteTrackTarget(ofxOceanodeTimelineSequence& sequence, const std::string& muteId, const std::string& candidateId, bool on);
     bool setMuteTrackAll(ofxOceanodeTimelineSequence& sequence, const std::string& muteId, bool all);
     bool setMuteTrackGlide(ofxOceanodeTimelineSequence& sequence, const std::string& muteId, float milliseconds);
+    // A track's Relations (ofxOceanodeTimelineTrack::relations): `sourceId`
+    // is a track every Piano Roll lane of its clips avoids (mode 0) or
+    // follows (1), unless the lane has a Relation of its own; mode -1 takes
+    // that one away. Any number of them, one per other track. Not itself,
+    // and not a track that already takes a Relation from it.
+    bool setTrackRelation(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int mode);
+    bool setTrackRelationRange(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId,
+                               float amount, float low, float high);
+    // The level a Relation reads on a track at a beat of its sequence, as it
+    // plays now: the loudest velocity sounding on its Piano Rolls, slides
+    // and level shapes included; 0 when nothing sounds.
+    float pianoTrackLevel(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, double beat) const;
     // The Mute Track's mixer strips found in the patch now (for its header):
     // targets with a strip, and how many targets found none.
     int muteTrackStripCount(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& mute, int* missing = nullptr) const;
@@ -1091,6 +1103,13 @@ public:
     // what it drove keeps its value and takes its automation back.
     void requestRenameMacroControl(ofxOceanodeAbstractParameter& pin, const std::string& name);
     void requestRemoveMacroControl(ofxOceanodeAbstractParameter& pin);
+    // At the next update: the track's macro gets the chance controls it lacks
+    // (Chance, Level Chance, Relation, Clip Chance: routers 0..1 at 1, cabled to nothing;
+    // the timeline reads them, see ofxOceanodeTimelineChanceControls.h). A
+    // graph still loose in the Song is first wrapped into a macro.
+    void requestChanceControls(const TimelineRef& ref, const std::string& trackId);
+    // Whether a macro control (by its name) is one the timeline reads.
+    static bool isChanceControlName(const std::string& name);
     // The track's macro saved to the Macro library as `name` (in
     // Macros/AUDIO), with Oceanode's own macro saving: its routers become
     // the saved macro's pins, and the track's macro then uses that library
@@ -2434,13 +2453,21 @@ private:
     // (path: the parameter's, or the control's pin's; text: a new name, or
     // the name to save as)
     struct MacroControlEdit {
-        enum class Kind { Add, Rename, Remove, Save, Wrap } kind = Kind::Add;
+        enum class Kind { Add, Rename, Remove, Save, Wrap, Chance } kind = Kind::Add;
         TimelineRef ref;
         std::string trackId, path, text;
         bool overwrite = false;
     };
     std::vector<MacroControlEdit> pendingMacroControlEdits;
     void serviceMacroControlEdits();
+    // Each update: every channel track's chance controls (routers named
+    // Chance, Level Chance, Relation in its macro: pins on it) into
+    // ofxOceanodeTimelineChanceControls. The pins' paths are found again when
+    // the patch or the tracks change.
+    void serviceChanceControls();
+    uint64_t chanceControlsGeneration = 0, chanceControlsSignature = 0;
+    struct ChanceControlPaths { std::string key, trackId; const ofxOceanodeTimelineSequence* sequence = nullptr; std::string chance, level, relation, clip; };
+    std::vector<ChanceControlPaths> chanceControlPaths;
     // A loose track graph wrapped into a macro of its own (core's
     // encapsulation, which retargets the timeline's paths); nullptr with `error`.
     ofxOceanodeNodeMacro* wrapTrackGraph(const ofxOceanodeTimelineTrack& track, std::string& error);
@@ -2632,7 +2659,8 @@ private:
     // context, so the frame path and the scheduler roll alike.
     float pianoRelationScale(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence* sequence,
                              const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
-                             int64_t repeat, double sourceBeat) const;
+                             int64_t repeat, double sourceBeat, float amountScale = 1.0f,
+                             const ofxOceanodeTimelineTrack* owner = nullptr) const;
     // The loudest velocity sounding on a track's Piano Rolls at a beat of its sequence.
     float pianoLevelAt(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
                        const ofxOceanodeTimelineTrack& track, double beat) const;
@@ -2664,6 +2692,9 @@ private:
         // Solo set by a track's Toggle lanes. Never saved; held after the
         // block until a lane or the user sets it again.
         std::unordered_map<PlayKey, bool, PlayKeyHash> drivenSolo;
+        // The chance controls' serial these rolls were made under
+        // (ofxOceanodeTimelineChanceControls::serial): another, and they go.
+        uint64_t chanceSerial = 0;
         void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); }
     };
     mutable PlaybackState playback;

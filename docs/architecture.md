@@ -266,6 +266,29 @@ context only: clip and lane chance, the notes of that repeat (`repeatNotes`, the
 `PlaybackState::relationNotes`, cleared with the other rolls), each note's own roll, slides. The source is read without its
 own Relation: no chains, no cycles. In the change hash; saved only when set. Test: tests/piano_relation_regression.py.
 
+## Piano level shape
+
+`ofxOceanodeTimelineLane::pianoShapeKind` (+ chance, low, attack, end, fall, and the oscillator's controls; Lane tab > Level
+shape): `pianoShapeFactor` multiplies a sounding note's velocity where the gate value is made (the frame/scheduler walk's
+`valueOf`, gate role), over the note from its start to its voicing end; the scheduler steps such a lane's notes every 32nd of
+a beat, as it does a slide. Its rolls are by the note's start (a chord together), repeat and clip start. `pianoLevelAt` applies
+the same factor, so a Relation reads the shaped level. Nothing is written into the notes. In the change hash; saved as
+"pianoShape" only when set. Test: tests/piano_shape_regression.py (through `pianoTrackLevel`).
+
+## Chance controls
+
+`Timeline/ofxOceanodeTimelineChanceControls.h`: a channel track's Chance, Level Chance and Relation, routers by those names in
+its macro (the Macro pad shows them; "Add chance controls" makes them: `requestChanceControls`, a `MacroControlEdit` of kind
+Chance). `serviceChanceControls` (the primary, each update, after the Song's controls) reads the pins by path (found again
+when `nodeGraphGeneration` or the channel tracks change) and publishes one process-wide snapshot: tracks by canvas and source,
+lanes by id. Evaluation reads it: `ofxOceanodeTimelineLaneChanceSilenced` (Level Chance on lanes that are not notes), the
+three piano note rolls (Chance, and Relation as `pianoRelationScale`'s amount scale), `pianoLevelAt` (a source's own Chance),
+and `pianoShapeFactor` (Level Chance on a lane's Shape chance). A published
+change moves the snapshot's serial: `PlaybackState::chanceSerial` differing drops the remembered rolls in any manager, engines
+included. A track below Chance 1 or with a Relation goes through `repeatPlayback` whatever its voicing's `chance` flag says.
+`ofxOceanodeTimelineTrack::relations` (one per other track: mode, amount, low, high; `setTrackRelation`, mode -1 removes):
+the Relations of every Piano Roll lane of the track that has none of its own, their scales multiplied in `pianoRelationScale`. Tests: tests/chance_controls_regression.py, tests/piano_relation_regression.py.
+
 ## FX Track
 
 `ofxOceanodeTimelineTrack::isFxTrack` (`ofxOceanodeTimelineFxTracks.inl`, UI in

@@ -692,6 +692,23 @@ struct ofxOceanodeTimelineLane {
     int relationMode = 0;   // 0 Avoid, 1 Follow
     float relationAmount = 1.0f;
     float relationLow = 0.0f, relationHigh = 1.0f;
+    // Piano Roll lanes: the level shape, none or one. Every note's level
+    // (its velocity, where the gate carries it) follows a shape over the
+    // note, from its start to where it stops sounding: the notes stay plain
+    // notes. The level is velocity x (Low + (1 - Low) x shape), shape 0..1:
+    //   1 Swell       up in a line over Attack (a part of the note, drawn per
+    //                 note between Min and Max), then down to End by the
+    //                 note's end along (1 - u)^Fall
+    //   2 Oscillator  one cycle of the Oscillator node over the note
+    //                 (Roundness, Skew, Pulse width, Pow, BiPow: the core's
+    //                 baseOscillator, as the LFO lane)
+    // pianoShapeChance: the chance a note is shaped at all (else it stays at
+    // Low for its whole length); notes starting together share the roll.
+    // A track's Level Chance control scales it. See pianoShapeFactor.
+    int pianoShapeKind = 0;
+    float pianoShapeChance = 1.0f, pianoShapeLow = 0.0f;
+    float pianoShapeAttackMin = 0.1f, pianoShapeAttackMax = 0.1f, pianoShapeEnd = 0.0f, pianoShapeFall = 1.0f;
+    float pianoShapeRoundness = 0.5f, pianoShapeSkew = 0.0f, pianoShapePulseWidth = 0.5f, pianoShapePow = 0.0f, pianoShapeBiPow = 0.0f;
     // Piano Roll lanes: curves a piano tool automates over the clip (the
     // arpeggiator's Length, Velocity...), ordinary Curve data in source beats
     // with their real values (valueMin..valueMax), edited over the PROB strip
@@ -1699,6 +1716,23 @@ struct ofxOceanodeTimelineTrack {
     std::string channelSource;
     std::string channelCanvas;
     bool isChannelTrack() const { return !channelSource.empty(); }
+    // The track's Relations: what every Piano Roll lane of its clips takes
+    // when it has none of its own (ofxOceanodeTimelineLane::relationTrackId,
+    // same fields, same meaning). One per other track, any number: what each
+    // leaves of a note's chance is multiplied (a drum that avoids both a
+    // choir and a flute plays only where neither sounds). Set from the
+    // track's menu; empty: none.
+    struct Relation {
+        std::string trackId;
+        int mode = 0;   // 0 Avoid, 1 Follow
+        float amount = 1.0f;
+        float low = 0.0f, high = 1.0f;
+    };
+    std::vector<Relation> relations;
+    const Relation* relationWith(const std::string& trackId) const {
+        for(const auto& relation : relations) if(relation.trackId == trackId) return &relation;
+        return nullptr;
+    }
     // A strip of the Song's mixer shown as a track (docs/daw-channels-plan.md,
     // phase 3): "return" (an aux return: a shared reverb), "group" (on a
     // folder: its channel tracks play into a bus) or "master". mixerIndex:

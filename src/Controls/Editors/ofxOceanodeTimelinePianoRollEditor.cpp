@@ -283,6 +283,42 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
         if(ImGui::SmallButton("Clear##pianoChanceCurve")) lane->pianoChanceCurve.clear();
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Remove the chance curve: every note keeps its own probability.");
     }
+    // Level shape: every note's level over its length (ofxOceanodeTimelineLane::pianoShapeKind).
+    {
+        static const char* const kinds[] = {"None", "Swell", "Oscillator"};
+        propertyLabel("Level shape");
+        lane->pianoShapeKind = std::clamp(lane->pianoShapeKind, 0, 2);
+        if(ImGui::BeginCombo("##pianoShapeKind", kinds[lane->pianoShapeKind])) {
+            for(int kind = 0; kind < 3; ++kind) if(ImGui::Selectable(kinds[kind], kind == lane->pianoShapeKind)) lane->pianoShapeKind = kind;
+            ImGui::EndCombo();
+        }
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("How each note's level moves over the note (heard where the gate carries the level).\n"
+                              "The notes stay plain notes: the shape is applied as they play.\n"
+                              "Swell: up over Attack, then down to End. Oscillator: one cycle of the Oscillator node over the note.");
+        if(lane->pianoShapeKind != 0) {
+            auto slider = [&](const char* label, const char* id, float& value, float lo, float hi, const char* help) {
+                propertyLabel(label);
+                ImGui::SliderFloat(id, &value, lo, hi, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", help);
+            };
+            slider("Shape chance", "##pianoShapeChance", lane->pianoShapeChance, 0.0f, 1.0f, "The chance a note is shaped (else it stays at Low). Notes starting together share it.\nThe track's Level Chance knob scales it.");
+            slider("Low", "##pianoShapeLow", lane->pianoShapeLow, 0.0f, 1.0f, "The level the shape starts from, as a part of the note's velocity");
+            if(lane->pianoShapeKind == 1) {
+                propertyLabel("Attack");
+                ImGui::DragFloatRange2("##pianoShapeAttack", &lane->pianoShapeAttackMin, &lane->pianoShapeAttackMax, 0.005f, 0.0f, 1.0f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Where in the note the top comes, drawn per note in this range (0: at once)");
+                slider("End", "##pianoShapeEnd", lane->pianoShapeEnd, 0.0f, 1.0f, "Where the shape is by the note's end (0: back at Low)");
+                slider("Fall", "##pianoShapeFall", lane->pianoShapeFall, 0.05f, 8.0f, "The way down: 1 a straight line; above 1 it drops fast and tails off; below 1 it holds, then drops");
+            } else {
+                slider("Roundness", "##pianoShapeRound", lane->pianoShapeRoundness, 0.0f, 1.0f, "0 a triangle, 0.5 a sine, 1 a square");
+                slider("Skew", "##pianoShapeSkew", lane->pianoShapeSkew, -1.0f, 1.0f, "Where the top comes: left it comes late (a long rise), right early (a long fall)");
+                slider("Pulse width", "##pianoShapePw", lane->pianoShapePulseWidth, 0.0f, 1.0f, "How much of the note the cycle takes");
+                slider("Pow", "##pianoShapePow", lane->pianoShapePow, -1.0f, 1.0f, "Right: fuller (it reaches the top sooner and stays); left: thinner");
+                slider("BiPow", "##pianoShapeBiPow", lane->pianoShapeBiPow, -1.0f, 1.0f, "Pushes the level towards its ends (right) or its middle (left)");
+            }
+        }
+    }
     // Relation: another track's level, where each note starts, scales the
     // note's chance (ofxOceanodeTimelineLane::relationTrackId).
     {

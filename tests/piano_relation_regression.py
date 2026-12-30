@@ -117,6 +117,62 @@ int main() {
     near(drumPart()->relationAmount, 0.75); near(drumPart()->relationLow, 0.2); near(drumPart()->relationHigh, 0.9);
     drumPart()->relationTrackId.clear();
     assert(model.toJson().dump().find("\"relation\"") == std::string::npos);
+    // The track's Relations: every clip of the track takes them; a lane's own wins; no pair waiting for each other.
+    choirPart()->pianoNotes = {{0, 4, 60, 1.0f, 1}};
+    drumPart()->pianoNotes = {{1, 0.5, 40, 1.0f, 1}, {5, 0.5, 40, 1.0f, 1}};
+    assert(plays(1.25, 40) == 40);
+    assert(model.setTrackRelation(model.editSequence(), drum, choir, 0));
+    assert(plays(1.25) == 0 && plays(5.25) == 200);
+    assert(!model.setTrackRelation(model.editSequence(), choir, drum, 0));      // (the drum already waits for the choir)
+    assert(!model.setTrackRelation(model.editSequence(), drum, drum, 0));
+    assert(model.setTrackRelation(model.editSequence(), drum, choir, 1));        // Follow
+    assert(plays(1.25) == 200 && plays(5.25) == 0);
+    drumPart()->relationTrackId = choir; drumPart()->relationMode = 0;            // the lane's own: Avoid
+    drumPart()->relationAmount = 1.0f; drumPart()->relationLow = 0.0f; drumPart()->relationHigh = 1.0f;
+    assert(plays(1.25) == 0 && plays(5.25) == 200);
+    drumPart()->relationTrackId.clear();
+    assert(model.setTrackRelationRange(model.editSequence(), drum, choir, 0.5f, 0.0f, 1.0f));
+    { const int n = plays(5.25); assert(n > 70 && n < 130); }                     // Follow at half: half the hits in the choir's rest
+    saved = model.toJson();
+    model.fromJson(saved);
+    assert(model.getTrack(drum) != nullptr && model.getTrack(drum)->relations.size() == 1 && model.getTrack(drum)->relations[0].trackId == choir &&
+           model.getTrack(drum)->relations[0].mode == 1);
+    near(model.getTrack(drum)->relations[0].amount, 0.5);
+    assert(model.setTrackRelation(model.editSequence(), drum, choir, -1));
+    assert(model.toJson().dump().find("\"relation") == std::string::npos);
+    assert(plays(1.25, 40) == 40);
+    // Several at once: a drum that avoids both a choir (beats 0..4) and a flute (beats 4..6) plays only where neither sounds.
+        ofParameter<float> flutePitches("FlutePitch", 40, 0, 127), fluteGates("FluteGate", 0, 0, 1);
+        ofxOceanodeParameter<float> flutePitch, fluteGate;
+        flutePitch.bindParameter(flutePitches); fluteGate.bindParameter(fluteGates);
+        owner.targets[flutePitch.getEscapedName()] = &flutePitch; owner.targets[fluteGate.getEscapedName()] = &fluteGate;
+        std::string fluteClip, fluteLane;
+        const auto flute = make("Flute", flutePitch, fluteGate, fluteClip, fluteLane);
+        model.getLane(flute, fluteClip, fluteLane)->pianoNotes = {{4, 2, 45, 0.2f, 1}};      // a quiet one
+        drumPart()->pianoNotes = {{1, 0.5, 40, 1.0f, 1}, {5, 0.5, 40, 1.0f, 1}, {7, 0.5, 40, 1.0f, 1}};
+        assert(plays(1.25, 40) == 40 && plays(5.25, 40) == 40 && plays(7.25, 40) == 40);
+        assert(model.setTrackRelation(model.editSequence(), drum, choir, 0));
+        assert(model.setTrackRelation(model.editSequence(), drum, flute, 0));
+        assert(model.getTrack(drum)->relations.size() == 2);
+        assert(plays(1.25) == 0);                                                // under the choir
+        { const int n = plays(5.25); assert(n > 130 && n < 185); }               // under the quiet flute: its 0.2 takes a fifth
+        assert(plays(7.25) == 200);                                              // where neither sounds
+        // A narrow level range: any sound of the flute counts as full.
+        assert(model.setTrackRelationRange(model.editSequence(), drum, flute, 1.0f, 0.0f, 0.05f));
+        assert(plays(5.25) == 0 && plays(7.25) == 200 && plays(1.25) == 0);
+        // One taken away: the other stays.
+        assert(model.setTrackRelation(model.editSequence(), drum, choir, -1));
+        assert(plays(1.25) == 200 && plays(5.25) == 0);
+        // Saved and loaded, both; one object alone (as first written) reads too.
+        assert(model.setTrackRelation(model.editSequence(), drum, choir, 0));
+        saved = model.toJson();
+        model.fromJson(saved);
+        assert(model.getTrack(drum)->relations.size() == 2 && model.getTrack(drum)->relationWith(flute) != nullptr);
+        near(model.getTrack(drum)->relationWith(flute)->high, 0.05);
+        assert(plays(1.25) == 0 && plays(5.25) == 0 && plays(7.25) == 200);
+        assert(model.setTrackRelation(model.editSequence(), drum, choir, -1) && model.setTrackRelation(model.editSequence(), drum, flute, -1));
+        model.removeTrack(flute);
+        drumPart()->pianoNotes = {{1, 0.5, 40, 1.0f, 1}, {5, 0.5, 40, 1.0f, 1}};
     // The scheduler rolls as the frame does: no hit is sent under the choir.
     owner.transport->pause(); model.update();
     drumPart()->relationTrackId = choir; drumPart()->relationMode = 0; drumPart()->relationAmount = 1.0f;
@@ -133,7 +189,7 @@ int main() {
     owner.transport->seekToBeat(0); owner.transport->play(); model.update(); model.update();
     assert(std::any_of(sent.begin(), sent.end(), [](const auto& event) { return event.value == "1"; }));
     ofxOceanodeScheduling::unregisterOwner(&model);
-    std::cout << "Piano Relation passed: Avoid, Follow, amount, level range, own probability, slides, a source by chance, clip chance, a missing track, persistence, the scheduler.\n";
+    std::cout << "Piano Relation passed: Avoid, Follow, amount, level range, own probability, slides, a source by chance, clip chance, a missing track, persistence, the track's Relations (several at once), the scheduler.\n";
     return 0;
 }
 '''
