@@ -955,6 +955,9 @@ int main() {
         const auto origin=ImGui::GetMainViewport()->Pos;
         event.position=glm::vec2(x-origin.x,y-origin.y);
         ofNotifyEvent(ofEvents().fileDragEvent,event);
+        // A dropped file goes through the conversion pass first (a WAV or a
+        // MIDI file passes as it is): run here, as the next edit pass would.
+        ui.serviceAudioConversions(model);
     };
     auto waveRow=std::find_if(ui.clipDropRows.begin(),ui.clipDropRows.end(),
         [&](const auto& row){return row.trackId==wt;});
@@ -1220,7 +1223,7 @@ int main() {
         assert(!ui.audioDropPreviewActive);
         frame();
         // A Wave file and a MIDI file dropped together: a track each, one undo step.
-        ui.queueAudioDrop({samplePath.string(),midiPath.string()},dx,normalY);
+        ui.queueAudioDrop({samplePath.string(),midiPath.string()},dx,normalY); ui.serviceAudioConversions(model);
         assert(ui.pendingAudioDrops.size()==1 && ui.pendingAudioDrops.front().files.size()==2);
         frame();
         assert(model.editSequence().tracks.size()==trackCount+2);
@@ -1279,7 +1282,7 @@ int main() {
     // it never emits the main OF window's fileDragEvent.
     frame();
     ui.fileDropMainViewport=false;
-    ui.queueAudioDrop({samplePath.string()},dx,normalY);
+    ui.queueAudioDrop({samplePath.string()},dx,normalY); ui.serviceAudioConversions(model);
     assert(ui.pendingAudioDrops.size()==1);
     frame();
     assert(model.editSequence().tracks.size()==trackCount+1);
@@ -1311,7 +1314,7 @@ int main() {
     assert(std::abs(previewLeft-expectedLeft)<2 && std::abs(previewRight-expectedRight)<2);
     assert(model.toJson()==hoverModel && ui.pendingAudioDrops.empty());
     // The drop lands where its outline was, whatever position comes with it.
-    ui.queueAudioDrop({samplePath.string()},px+37,ui.fileDropBounds.y+2);
+    ui.queueAudioDrop({samplePath.string()},px+37,ui.fileDropBounds.y+2); ui.serviceAudioConversions(model);
     assert(ui.pendingAudioDrops.size()==1 && ui.pendingAudioDrops.front().trackId==wt);
     assert(ui.pendingAudioDrops.front().beat==previewBeat);
     ui.pendingAudioDrops.clear();
