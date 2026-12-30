@@ -693,6 +693,51 @@ inline std::function<std::vector<harmonybox::Chord>(const GenerateRequest&)>& ge
     return slot;
 }
 
+// Progressions saved elsewhere, to write on the Harmony track (the row's
+// Load menu): ChordBox's snapshots, banks and presets, which the audio addon
+// (ofxOceanodeSuperCollider) lists; empty: none here. An item's length is in
+// beats (0: one bar). load() fills the chords and the key they are in, and
+// `note` says what did not come along (empty: all of it); false: unreadable.
+struct ProgressionItem { harmonybox::Chord chord; double beats = 0.0; };
+struct ProgressionSource {
+    std::string group, name;   // its submenu ("ChordBox snapshots") and its entry
+    std::function<bool(std::vector<ProgressionItem>& items, harmonybox::Key& key, std::string& note)> load;
+};
+inline std::function<std::vector<ProgressionSource>()>& progressionSources() {
+    static std::function<std::vector<ProgressionSource>()> slot;
+    return slot;
+}
+// `items` one after another from `start`, over what was there. `key` goes in
+// at `start` when it is not the key there (with `forceKey`; without, only
+// when the track has no key), and the song's key comes back after them.
+// The written chords' start beats.
+inline std::vector<double> writeProgression(Data& h, const std::vector<ProgressionItem>& items, const harmonybox::Key& key,
+                                            double start, double bar, bool forceKey) {
+    std::vector<double> written;
+    if(items.empty()) return written;
+    bar = std::max(1e-6, bar);
+    h.shown = true;
+    double end = start;
+    for(const auto& item : items) end += item.beats > 1e-6 ? item.beats : bar;
+    const auto there = keyAt(h, start);
+    const auto afterwards = keyAt(h, end);   // the key after them, as it was
+    const bool hadKeys = !h.keys.empty();
+    if(!hadKeys || (forceKey && (there.tonic != harmonybox::pc(key.tonic) || there.mode != key.mode))) {
+        putKey(h, hadKeys ? start : 0.0, key.tonic, key.mode);
+        // Only for these bars: the song's key comes back after them.
+        const auto now = keyAt(h, end);
+        if(hadKeys && (now.tonic != afterwards.tonic || now.mode != afterwards.mode)) putKey(h, end, afterwards.tonic, afterwards.mode);
+    }
+    double at = start;
+    for(const auto& item : items) {
+        const double length = item.beats > 1e-6 ? item.beats : bar;
+        putChord(h, fromChord(item.chord, at, length));
+        written.push_back(at);
+        at += length;
+    }
+    return written;
+}
+
 // Notes from the harmony for a part that plays it (a pad, a bass line),
 // one per chord stretch from `from` to `to` (timeline beats): the chord
 // voiced close from near `around` (a pad), or its bass in the octave from

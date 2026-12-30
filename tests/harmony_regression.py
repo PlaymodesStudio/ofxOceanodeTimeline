@@ -513,9 +513,28 @@ int main(int, char**) {
         check(std::none_of(sus.begin(), sus.end(), [](const auto& m) { return m.ring == 3; }), "Chord map: no P, L, R around a sus4");
     }
 
+    // ---- A progression loaded from elsewhere (the Load menu, ChordBox's To Harmony track).
+    {
+        auto chord = [](const char* text) { harmonybox::Chord c; harmonybox::parseChord(text, c); return c; };
+        harmonybox::Key dMinor; dMinor.tonic = 2; dMinor.mode = harmonybox::MODE_MINOR;
+        theory::Data empty;
+        const auto at = theory::writeProgression(empty, {{chord("Dm"), 0.0}, {chord("A7"), 2.0}, {chord("Dm"), 6.0}}, dMinor, 4.0, 4.0, false);
+        check(at == std::vector<double>({4.0, 8.0, 10.0}) && empty.chords.size() == 3 && empty.chords[1].length == 2.0 && empty.chords[2].length == 6.0,
+              "writeProgression: one after another from the start, a bar where no length");
+        check(empty.keys.size() == 1 && empty.keys[0].beat == 0.0 && empty.keys[0].tonic == 2 && empty.keys[0].mode == harmonybox::MODE_MINOR,
+              "writeProgression: no key yet: its key from the start of the song");
+        theory::Data keyed;
+        keyed.keys = {{0.0, 0, 0}};   // C major
+        theory::writeProgression(keyed, {{chord("Dm"), 0.0}}, dMinor, 4.0, 4.0, false);
+        check(keyed.keys.size() == 1 && keyed.keys[0].tonic == 0, "writeProgression: a key there stays (not forced)");
+        theory::writeProgression(keyed, {{chord("Dm"), 0.0}}, dMinor, 4.0, 4.0, true);
+        check(keyed.keys.size() == 3 && theory::keyAt(keyed, 5.0).tonic == 2 && theory::keyAt(keyed, 9.0).tonic == 0,
+              "writeProgression: forced, its key for its bars, the song's after");
+    }
+
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Harmony passed: a key moved with its chords, chord groups (moved, stretched, placed), piano tools follow with no roll open (one step), scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
-                 "save/load, undo, Global Pitch following, the chord map.\n";
+                 "save/load, undo, Global Pitch following, the chord map, loaded progressions.\n";
     return 0;
 }
 '''

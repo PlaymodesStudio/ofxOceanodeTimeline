@@ -662,4 +662,28 @@ Harmony row, opens it (one per Timeline window).
 - Theory: `chordMap()` in `ofxOceanodeTimelineHarmony.h`, tested in
   `tests/harmony_regression.py`.
 - Not done: a Tonnetz layout; voice-led audition; likely-next from the
-  project's own songs or `chord_progressions.json`; reading ChordBox presets.
+  project's own songs or `chord_progressions.json`.
+
+## Load: ChordBox's saved progressions (2026-12-30)
+
+**Load**, beside Map, lists ChordBox's snapshots, banks and named presets
+(`data/nodeSnapshots/ChordBox`: `snapshot_<k>.json`, `banks/*.json`,
+`Presets/*.json`), a submenu each, with no ChordBox in the patch. Hovering one
+shows its key and chords; clicking writes them from the playhead's bar (the
+next bar while playing), selected, one undo step, as ChordBox's own
+**To Harmony track** does.
+
+- What comes along: the chords its chord outputs play (not Scale, Root, Key
+  or Sum outputs), with their lengths: one lap of an Ascending or Descending
+  progression; a take of a Random or Markov one (seed 1, a lap's length, at
+  least 16 beats); an Index one each step once, a bar each. Its key (the
+  global key, the mode by the global scale's name) goes in only when the
+  track has no key. Voicings, spread, inversion and the outputs' other
+  settings do not: the track keeps chords, not voicings.
+- How: the timeline's `progressionSources()` slot (filled by
+  ofxOceanodeSuperCollider, as `generator()`), and `writeProgression()`, which
+  ChordBox's and HarmonyBox's To Harmony track now use too.
+  `chordbox::harmonyItems()` (`scChordBoxHarmony.h`) is the one reading of a
+  ChordBox state for both.
+- Not read: a ChordBox's state inside a patch preset (load the patch preset
+  and use the node's To Harmony track).

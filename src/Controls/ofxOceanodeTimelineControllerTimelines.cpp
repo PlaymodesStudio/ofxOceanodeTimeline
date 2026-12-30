@@ -2415,6 +2415,12 @@ void ofxOceanodeTimelineController::drawChannelPanel(ofxOceanodeTimelineManager&
 
 // ---- The Harmony track ----
 
+struct ofxOceanodeTimelineController::HarmonyLoadMenu {
+    std::vector<ofxOceanodeTimelineHarmonyTheory::ProgressionSource> sources;
+    std::map<size_t, std::string> previews;   // each entry's chords as text, read when first hovered
+    std::string message;                      // what the last load wrote
+};
+
 namespace {
 // A chord's colour, by its function in the key: the tonic, dominants,
 // the subdominants, others; borrowed or secondary; a scale.
@@ -2765,6 +2771,76 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
     if(mapShown) ImGui::PopStyleColor();
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("The chord map: the chords near one, to find a progression by ear.\n"
                                                  "Click a chord to hear it, double-click to write it, right-click to go there.");
+    ImGui::SameLine(0.0f, 4.0f * scale);
+    if(ImGui::SmallButton("Load##harmonyLoad")) {
+        if(harmonyLoad == nullptr) harmonyLoad = std::make_shared<HarmonyLoadMenu>();
+        harmonyLoad->sources = theory::progressionSources() ? theory::progressionSources()() : std::vector<theory::ProgressionSource>{};
+        harmonyLoad->previews.clear();
+        ImGui::OpenPopup("##harmonyLoadMenu");
+    }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Load a saved progression (ChordBox's snapshots, banks and presets) at %s",
+                                                 playing ? "the next bar" : "the playhead's bar");
+    if(harmonyLoad != nullptr && ImGui::BeginPopup("##harmonyLoadMenu")) {
+        auto& menu = *harmonyLoad;
+        if(!theory::progressionSources()) ImGui::TextDisabled("Needs ChordBox (ofxOceanodeSuperCollider).");
+        else if(menu.sources.empty()) ImGui::TextDisabled("No ChordBox snapshots, banks or presets saved (data/nodeSnapshots/ChordBox).");
+        if(!menu.message.empty()) { ImGui::TextDisabled("%s", menu.message.c_str()); ImGui::Separator(); }
+        // Its entries by group, a submenu each.
+        std::vector<std::string> groups;
+        for(const auto& source : menu.sources)
+            if(std::find(groups.begin(), groups.end(), source.group) == groups.end()) groups.push_back(source.group);
+        bool done = false;
+        for(const auto& group : groups) {
+            if(done || !ImGui::BeginMenu(group.c_str())) continue;
+            for(size_t i = 0; i < menu.sources.size() && !done; ++i) {
+                auto& source = menu.sources[i];
+                if(source.group != group) continue;
+                const bool picked = ImGui::MenuItem((source.name + "##harmonyLoad" + std::to_string(i)).c_str());
+                if(ImGui::IsItemHovered()) {
+                    // What it would write (read once).
+                    auto found = menu.previews.find(i);
+                    if(found == menu.previews.end()) {
+                        std::vector<theory::ProgressionItem> items;
+                        harmonybox::Key key;
+                        std::string note, text;
+                        if(!source.load || !source.load(items, key, note)) text = "Unreadable.";
+                        else {
+                            text = theory::keyName(key) + ": ";
+                            for(size_t k = 0; k < items.size(); ++k) {
+                                if(k > 0) text += k % 8 == 0 ? "\n" : "  ";
+                                text += items[k].chord.name(harmonybox::spellFlats(items[k].chord, key));
+                                if(items[k].beats > 1e-6 && std::abs(items[k].beats - bar) > 1e-6) text += " (" + ofToString(items[k].beats, 2) + ")";
+                            }
+                            if(items.empty()) text += "no chords.";
+                            if(!note.empty()) text += "\n" + note;
+                        }
+                        found = menu.previews.emplace(i, text).first;
+                    }
+                    ImGui::SetTooltip("%s\n\nLengths in beats where not a bar. Click: write it at bar %d.", found->second.c_str(),
+                                      static_cast<int>(std::floor(writeBeat / bar + 1e-9)) + 1);
+                }
+                if(!picked) continue;
+                done = true;
+                std::vector<theory::ProgressionItem> items;
+                harmonybox::Key key;
+                std::string note;
+                if(!source.load || !source.load(items, key, note) || items.empty()) {
+                    menu.message = "Nothing read from " + source.name + ".";
+                    continue;
+                }
+                edit();
+                // (The key only when the track has none, as ChordBox's own To Harmony track.)
+                const auto written = theory::writeProgression(harmony, items, key, writeBeat, bar, false);
+                harmonySelection = written;
+                harmonySelectionOf = &harmony;
+                harmonySelAnchorBeat = written.empty() ? -1.0 : written.front();
+                menu.message = "Last: " + std::to_string(items.size()) + " chords of " + source.name + " at bar " +
+                               std::to_string(static_cast<int>(std::floor(writeBeat / bar + 1e-9)) + 1) + (note.empty() ? "." : ". " + note);
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndPopup();
+    }
     // ---- Unfolded: how it sounds, live (the chords stay as written) ----
     if(unfolded) {
         ImGui::SetCursorScreenPos(ImVec2(min.x + 5.0f, stripTop + (stripHeight - ImGui::GetFrameHeight()) * 0.5f));
