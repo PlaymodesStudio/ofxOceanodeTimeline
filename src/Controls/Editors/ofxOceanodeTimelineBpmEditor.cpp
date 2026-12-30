@@ -122,6 +122,15 @@ void ofxOceanodeTimelineBpmEditor::draw(const ofxOceanodeTimelineTempoLane& lane
 
     auto& sourcePoints = *lane.points;
     auto& sourceTensions = *lane.tensions;
+    // A bend belongs to a segment (the one after point i is tension i): a
+    // point taken out takes one segment's with it, and the others stay on
+    // theirs. (The last point's is the segment before it.)
+    auto removePoint = [&](int index) {
+        sourceTensions.resize(sourcePoints.empty() ? 0 : sourcePoints.size() - 1);
+        if(!sourceTensions.empty())
+            sourceTensions.erase(sourceTensions.begin() + std::min<size_t>(static_cast<size_t>(index), sourceTensions.size() - 1));
+        sourcePoints.erase(sourcePoints.begin() + index);
+    };
     if(bpmDragPointIndex < 0 && bpmTensionSegment < 0)
         std::sort(sourcePoints.begin(), sourcePoints.end(), [](const auto& a, const auto& b) { return a.beat < b.beat; });
     sourceTensions.resize(sourcePoints.empty() ? 0 : sourcePoints.size() - 1);
@@ -203,13 +212,8 @@ void ofxOceanodeTimelineBpmEditor::draw(const ofxOceanodeTimelineTempoLane& lane
             }
             if(bpmDragPointIndex >= 0 && ImGui::GetIO().KeyShift) {
                 // Matches the regular curve lane editor's shift-click-to-delete
-                // gesture. Tensions are keyed by segment index, so removing a
-                // point shifts every tension after it -- reset them the same
-                // way the curve editor does rather than leave stale shaping on
-                // the wrong (now different) pair of neighbours.
-                sourcePoints.erase(sourcePoints.begin() + bpmDragPointIndex);
-                sourceTensions.assign(sourcePoints.size() > 0 ? sourcePoints.size() - 1 : 0,
-                                      ofxOceanodeTimelineCurveTension{});
+                // gesture. The other segments keep their bends.
+                removePoint(bpmDragPointIndex);
                 bpmDragPointIndex = -1;
                 bpmValuePointIndex = -1;
             } else {
@@ -235,12 +239,18 @@ void ofxOceanodeTimelineBpmEditor::draw(const ofxOceanodeTimelineTempoLane& lane
                     }
                 }
                 if(bpmDragPointIndex < 0 && bpmTensionSegment < 0 && !ImGui::GetIO().KeyAlt) {
-                    sourcePoints.push_back({beat, value});
-                    std::sort(sourcePoints.begin(), sourcePoints.end(), [](const auto& a, const auto& b) { return a.beat < b.beat; });
+                    // The new point goes in at its beat, and the segment it cuts
+                    // keeps its bend on both parts: the segments after it stay on theirs.
                     sourceTensions.resize(sourcePoints.empty() ? 0 : sourcePoints.size() - 1);
-                    bpmDragPointIndex = static_cast<int>(std::min_element(sourcePoints.begin(), sourcePoints.end(), [&](const auto& a, const auto& b) {
-                        return std::abs(a.beat - beat) < std::abs(b.beat - beat);
-                    }) - sourcePoints.begin());
+                    const auto at = std::upper_bound(sourcePoints.begin(), sourcePoints.end(), beat,
+                                                     [](double b, const auto& point) { return b < point.beat; });
+                    const size_t index = static_cast<size_t>(at - sourcePoints.begin());
+                    const bool inside = index > 0 && index < sourcePoints.size();
+                    if(!sourcePoints.empty())
+                        sourceTensions.insert(sourceTensions.begin() + std::min(index, sourceTensions.size()),
+                                              inside ? sourceTensions[index - 1] : ofxOceanodeTimelineCurveTension{});
+                    sourcePoints.insert(at, {beat, value});
+                    bpmDragPointIndex = static_cast<int>(index);
                 }
             }
         }
@@ -281,8 +291,7 @@ void ofxOceanodeTimelineBpmEditor::draw(const ofxOceanodeTimelineTempoLane& lane
             }
             contextMenuSection("Remove");
             if(ImGui::MenuItem("Delete point")) {
-                sourcePoints.erase(sourcePoints.begin() + bpmValuePointIndex);
-                sourceTensions.resize(sourcePoints.empty() ? 0 : sourcePoints.size() - 1);
+                removePoint(bpmValuePointIndex);
                 bpmValuePointIndex = -1;
                 ImGui::CloseCurrentPopup();
             }
