@@ -30,6 +30,26 @@ An LFO is a lane type whose oscillator is shaped by control sublanes
 
 All `Editors/` paths above are under `src/Controls/`.
 
+### Files that are parts of another file
+
+An app's Xcode project lists every `.cpp` of the addon by hand, so a long
+`.cpp` is split into `.inl` parts that it includes, in order: nothing changes
+in any project, and the regression fixture (which leaves
+`ofxOceanodeTimelineMacroSequences.cpp` out and stubs it) stays as it is. A
+part uses the includes and file-local helpers of the file that includes it,
+and is never compiled on its own.
+
+| File | Its parts |
+| --- | --- |
+| `Timeline/ofxOceanodeTimelineMacroSequences.cpp`: macro timelines and where they are saved, Morph source documents, encapsulation, timelines by reference, targets outside a macro | `Clipboard.inl` (copied nodes' automation, copied tracks and clips), `ChannelTracks.inl` (requests to the audio provider and their service, macro controls, combined undo, delete and duplicate, adopting hand-made tracks), `LiveInput.inl`, `MixerTracks.inl` (returns, groups, master; Song and chance controls), `HarmonyFollow.inl` (Global Pitch, piano tools, reharmonize, audition, fill), `MuteTracks.inl`, `FxTracks.inl` |
+| `Controls/ofxOceanodeTimelineController.cpp`: helpers, `draw()` (bars, rows, the track loop), history gestures, scopes | `ControllerAudioFiles.inl` (dropped and browsed files, Wave clips from files, splits), `ControllerRowEdits.inl` (`handleTrackAreaGestures`, `serviceEditRequests`: what `draw()` does after the rows), `ControllerClipDrags.inl` (`serviceClipDrags`), `ControllerPaste.inl`, `ControllerRuler.inl` (jumps, markers, ruler), `ControllerClipEditors.inl` (piano roll and clip settings windows, inspector, Wave clip properties, lane editors), `ControllerClipDialogs.inl` |
+| `Controls/ofxOceanodeTimelineControllerTimelines.cpp`: scope bar, timelines tree, New Timeline, "+ Track", player bar, windows | `ControllerChannelPanel.inl`, `ControllerHarmonyRow.inl`, `ControllerChordMap.inl` |
+
+(Each name above is prefixed `ofxOceanodeTimeline`.) `draw()` is still one
+function of about 7,000 lines; its track loop shares some thirty locals and
+lambdas with the rows drawn around it, which have to become members before it
+can move out.
+
 ## Per-type editors
 
 Each automation lane type has a concrete editor class in its own header:

@@ -449,6 +449,15 @@ private:
     void copySelection(ofxOceanodeTimelineManager& timeline);
     void pasteAtSelection(ofxOceanodeTimelineManager& timeline, double playheadBeat);
     void serviceTrackPaste(ofxOceanodeTimelineManager& timeline);
+    // draw(), after the track rows (ofxOceanodeTimelineControllerRowEdits.inl):
+    // the gestures that need every row laid out, and the edits the rows and
+    // their menus asked for.
+    void handleTrackAreaGestures(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineSequence& arrangement,
+                                 const ofxOceanodeTransportState& transportState, double endBeat, float zoneLeft, float timelineScrollX,
+                                 bool emptyTrackAreaClickedThisFrame, bool trackPadClickedThisFrame);
+    void serviceEditRequests(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTransportState& transportState, double endBeat);
+    // And the clip drags and menu actions it finishes there (ofxOceanodeTimelineControllerClipDrags.inl).
+    void serviceClipDrags(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTransportState& transportState, double endBeat);
     void drawPasteNoticePopup();
     std::string saveMacroTrackId; // the macro track whose (library) Macro is saved, after the rows
     // Tracks of unfolded macro timelines that are selected, by sequence and
