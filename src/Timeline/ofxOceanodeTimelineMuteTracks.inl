@@ -28,8 +28,81 @@
 //
 
 namespace {
-bool muteListed(const ofxOceanodeTimelineTrack& mute, const std::string& id) {
-    return std::find(mute.muteTracks.begin(), mute.muteTracks.end(), id) != mute.muteTracks.end();
+// A Mute or an FX Track's rule (ofxOceanodeTimelineTrack::muteAll / muteTracks,
+// fxAll / fxTracks): with `all`, every channel track except those listed;
+// else only the listed ones. A listed plain folder stands for the channel
+// tracks in it; a return or a group's bus is in only when listed itself.
+// One implementation for both kinds: `targetable` says what each can target.
+using TrackRuleTargetable = bool (*)(const ofxOceanodeTimelineTrack&);
+
+bool ruleListed(const std::vector<std::string>& list, const std::string& id) {
+    return std::find(list.begin(), list.end(), id) != list.end();
+}
+
+bool ruleTargets(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& owner, bool all,
+                 const std::vector<std::string>& list, const ofxOceanodeTimelineTrack& candidate, TrackRuleTargetable targetable) {
+    if(&owner == &candidate || !targetable(candidate)) return false;
+    // A return, a group's bus: only when listed (they keep ringing otherwise).
+    if(candidate.isMixerTrack()) return ruleListed(list, candidate.id);
+    if(!candidate.isChannelTrack()) return false;   // (a plain folder stands for its channel tracks)
+    // Listed, or in a listed plain folder.
+    bool listed = ruleListed(list, candidate.id);
+    size_t steps = 0;
+    for(const auto* folder = sequence.parentOf(candidate); !listed && folder != nullptr && steps <= sequence.tracks.size();
+        folder = sequence.parentOf(*folder), ++steps)
+        listed = !folder->isMixerTrack() && ruleListed(list, folder->id);
+    return all ? !listed : listed;
+}
+
+// `candidate` in or out of the rule, every other track staying where it is.
+// True when the list changed.
+bool ruleSetTarget(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& owner, bool all,
+                   std::vector<std::string>& list, const ofxOceanodeTimelineTrack& candidate, bool on, TrackRuleTargetable targetable) {
+    auto setListed = [&](const std::string& id, bool listed) {
+        list.erase(std::remove(list.begin(), list.end(), id), list.end());
+        if(listed) list.push_back(id);
+    };
+    auto targets = [&](const ofxOceanodeTimelineTrack& track) { return ruleTargets(sequence, owner, all, list, track, targetable); };
+    // A return, a group or a plain folder: listed means in (a folder: its
+    // channel tracks out, with All).
+    if(!candidate.isChannelTrack()) {
+        const bool listed = ruleListed(list, candidate.id);
+        const bool wantListed = all && candidate.isFolder && !candidate.isMixerTrack() ? !on : on;
+        if(listed == wantListed) return false;
+        setListed(candidate.id, wantListed);
+        return true;
+    }
+    if(targets(candidate) == on) return false;
+    // A listed folder around it decides for it: the folder leaves the list,
+    // its other tracks keep what they had.
+    for(const auto* folder = sequence.parentOf(candidate); folder != nullptr; folder = sequence.parentOf(*folder)) {
+        if(folder->isMixerTrack() || !ruleListed(list, folder->id)) continue;
+        std::vector<std::pair<const ofxOceanodeTimelineTrack*, bool>> inside;
+        for(const auto& other : sequence.tracks) {
+            if(!other.isChannelTrack() || &other == &candidate) continue;
+            for(const auto* up = sequence.parentOf(other); up != nullptr; up = sequence.parentOf(*up))
+                if(up == folder) { inside.emplace_back(&other, targets(other)); break; }
+        }
+        setListed(folder->id, false);
+        for(const auto& [other, was] : inside)
+            if(targets(*other) != was) setListed(other->id, !ruleListed(list, other->id));
+    }
+    if(targets(candidate) != on) setListed(candidate.id, !ruleListed(list, candidate.id));
+    return true;
+}
+
+// The list for the other mode, the same tracks staying targeted (folders are
+// spelled out as their tracks).
+std::vector<std::string> ruleListForMode(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& owner, bool all,
+                                         const std::vector<std::string>& list, bool newAll, TrackRuleTargetable targetable) {
+    std::vector<std::string> rewritten;
+    for(const auto& track : sequence.tracks) {
+        const bool on = ruleTargets(sequence, owner, all, list, track, targetable);
+        if(track.isMixerTrack()) { if(on) rewritten.push_back(track.id); continue; }
+        if(!track.isChannelTrack()) continue;
+        if(newAll ? !on : on) rewritten.push_back(track.id);
+    }
+    return rewritten;
 }
 }
 
@@ -42,17 +115,7 @@ bool ofxOceanodeTimelineManager::muteTrackTargetable(const ofxOceanodeTimelineTr
 
 bool ofxOceanodeTimelineManager::muteTrackTargets(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& mute,
                                                   const ofxOceanodeTimelineTrack& candidate) {
-    if(!mute.isMuteTrack || &mute == &candidate || !muteTrackTargetable(candidate)) return false;
-    // A return, a group's bus: only when listed (they keep ringing otherwise).
-    if(candidate.isMixerTrack()) return muteListed(mute, candidate.id);
-    if(!candidate.isChannelTrack()) return false;   // (a plain folder stands for its channel tracks)
-    // Listed, or in a listed plain folder.
-    bool listed = muteListed(mute, candidate.id);
-    size_t steps = 0;
-    for(const auto* folder = sequence.parentOf(candidate); !listed && folder != nullptr && steps <= sequence.tracks.size();
-        folder = sequence.parentOf(*folder), ++steps)
-        listed = !folder->isMixerTrack() && muteListed(mute, folder->id);
-    return mute.muteAll ? !listed : listed;
+    return mute.isMuteTrack && ruleTargets(sequence, mute, mute.muteAll, mute.muteTracks, candidate, &muteTrackTargetable);
 }
 
 std::string ofxOceanodeTimelineManager::createMuteTrack(ofxOceanodeTimelineSequence& sequence, const std::string& requestedName) {
@@ -72,37 +135,7 @@ bool ofxOceanodeTimelineManager::setMuteTrackTarget(ofxOceanodeTimelineSequence&
     auto* mute = getTrack(sequence, muteId);
     const auto* candidate = getTrack(sequence, candidateId);
     if(mute == nullptr || !mute->isMuteTrack || candidate == nullptr || !muteTrackTargetable(*candidate)) return false;
-    auto& list = mute->muteTracks;
-    auto setListed = [&](const std::string& id, bool listed) {
-        list.erase(std::remove(list.begin(), list.end(), id), list.end());
-        if(listed) list.push_back(id);
-    };
-    // A return, a group or a plain folder: listed means in (a folder: its
-    // channel tracks out, with All).
-    if(!candidate->isChannelTrack()) {
-        const bool listed = muteListed(*mute, candidateId);
-        const bool wantListed = mute->muteAll && candidate->isFolder && !candidate->isMixerTrack() ? !on : on;
-        if(listed == wantListed) return false;
-        setListed(candidateId, wantListed);
-        invalidateEvaluationIndexes();
-        return true;
-    }
-    if(muteTrackTargets(sequence, *mute, *candidate) == on) return false;
-    // A listed folder around it decides for it: the folder leaves the list,
-    // its other tracks keep what they had.
-    for(const auto* folder = sequence.parentOf(*candidate); folder != nullptr; folder = sequence.parentOf(*folder)) {
-        if(folder->isMixerTrack() || !muteListed(*mute, folder->id)) continue;
-        std::vector<std::pair<const ofxOceanodeTimelineTrack*, bool>> inside;
-        for(const auto& other : sequence.tracks) {
-            if(!other.isChannelTrack() || &other == candidate) continue;
-            for(const auto* up = sequence.parentOf(other); up != nullptr; up = sequence.parentOf(*up))
-                if(up == folder) { inside.emplace_back(&other, muteTrackTargets(sequence, *mute, other)); break; }
-        }
-        setListed(folder->id, false);
-        for(const auto& [other, was] : inside)
-            if(muteTrackTargets(sequence, *mute, *other) != was) setListed(other->id, !muteListed(*mute, other->id));
-    }
-    if(muteTrackTargets(sequence, *mute, *candidate) != on) setListed(candidateId, !muteListed(*mute, candidateId));
+    if(!ruleSetTarget(sequence, *mute, mute->muteAll, mute->muteTracks, *candidate, on, &muteTrackTargetable)) return false;
     invalidateEvaluationIndexes();
     return true;
 }
@@ -110,20 +143,9 @@ bool ofxOceanodeTimelineManager::setMuteTrackTarget(ofxOceanodeTimelineSequence&
 bool ofxOceanodeTimelineManager::setMuteTrackAll(ofxOceanodeTimelineSequence& sequence, const std::string& muteId, bool all) {
     auto* mute = getTrack(sequence, muteId);
     if(mute == nullptr || !mute->isMuteTrack || mute->muteAll == all) return false;
-    // The same tracks stay targeted: the list is rewritten for the new mode
-    // (folders are spelled out as their tracks).
-    std::vector<std::string> targeted;
-    for(const auto& track : sequence.tracks)
-        if(muteTrackTargets(sequence, *mute, track)) targeted.push_back(track.id);
-    std::vector<std::string> list;
-    for(const auto& track : sequence.tracks) {
-        const bool on = std::find(targeted.begin(), targeted.end(), track.id) != targeted.end();
-        if(track.isMixerTrack()) { if(on) list.push_back(track.id); continue; }
-        if(!track.isChannelTrack()) continue;
-        if(all ? !on : on) list.push_back(track.id);
-    }
+    // The same tracks stay targeted: the list is rewritten for the new mode.
+    mute->muteTracks = ruleListForMode(sequence, *mute, mute->muteAll, mute->muteTracks, all, &muteTrackTargetable);
     mute->muteAll = all;
-    mute->muteTracks = std::move(list);
     invalidateEvaluationIndexes();
     return true;
 }

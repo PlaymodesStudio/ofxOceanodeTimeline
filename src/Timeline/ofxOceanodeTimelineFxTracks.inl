@@ -41,10 +41,6 @@ namespace {
 using ofxOceanodeTimelineDetail::clipCoversBeat;
 using ofxOceanodeTimelineDetail::laneAudible;
 
-bool fxListed(const ofxOceanodeTimelineTrack& fx, const std::string& id) {
-    return std::find(fx.fxTracks.begin(), fx.fxTracks.end(), id) != fx.fxTracks.end();
-}
-
 uint64_t fxMix(uint64_t z) {
     z += 0x9e3779b97f4a7c15ULL;
     z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -187,17 +183,8 @@ bool ofxOceanodeTimelineManager::fxTrackTargetable(const ofxOceanodeTimelineTrac
 }
 
 bool ofxOceanodeTimelineManager::fxTrackTargets(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& fx,
-                                                const ofxOceanodeTimelineTrack& candidate) {
-    if(!fx.isFxTrack || &fx == &candidate || !fxTrackTargetable(candidate)) return false;
-    // A group's bus, a return: only when listed.
-    if(candidate.isMixerTrack()) return fxListed(fx, candidate.id);
-    if(!candidate.isChannelTrack()) return false;
-    bool listed = fxListed(fx, candidate.id);
-    size_t steps = 0;
-    for(const auto* folder = sequence.parentOf(candidate); !listed && folder != nullptr && steps <= sequence.tracks.size();
-        folder = sequence.parentOf(*folder), ++steps)
-        listed = !folder->isMixerTrack() && fxListed(fx, folder->id);
-    return fx.fxAll ? !listed : listed;
+                                                  const ofxOceanodeTimelineTrack& candidate) {
+    return fx.isFxTrack && ruleTargets(sequence, fx, fx.fxAll, fx.fxTracks, candidate, &fxTrackTargetable);
 }
 
 std::string ofxOceanodeTimelineManager::createFxTrack(ofxOceanodeTimelineSequence& sequence, const std::string& requestedName) {
@@ -224,37 +211,11 @@ std::string ofxOceanodeTimelineManager::createFxTrack(ofxOceanodeTimelineSequenc
 }
 
 bool ofxOceanodeTimelineManager::setFxTrackTarget(ofxOceanodeTimelineSequence& sequence, const std::string& fxId,
-                                                  const std::string& candidateId, bool on) {
+                                                    const std::string& candidateId, bool on) {
     auto* fx = getTrack(sequence, fxId);
     const auto* candidate = getTrack(sequence, candidateId);
     if(fx == nullptr || !fx->isFxTrack || candidate == nullptr || !fxTrackTargetable(*candidate)) return false;
-    auto& list = fx->fxTracks;
-    auto setListed = [&](const std::string& id, bool listed) {
-        list.erase(std::remove(list.begin(), list.end(), id), list.end());
-        if(listed) list.push_back(id);
-    };
-    if(!candidate->isChannelTrack()) {
-        const bool listed = fxListed(*fx, candidateId);
-        const bool wantListed = fx->fxAll && candidate->isFolder && !candidate->isMixerTrack() ? !on : on;
-        if(listed == wantListed) return false;
-        setListed(candidateId, wantListed);
-        invalidateEvaluationIndexes();
-        return true;
-    }
-    if(fxTrackTargets(sequence, *fx, *candidate) == on) return false;
-    for(const auto* folder = sequence.parentOf(*candidate); folder != nullptr; folder = sequence.parentOf(*folder)) {
-        if(folder->isMixerTrack() || !fxListed(*fx, folder->id)) continue;
-        std::vector<std::pair<const ofxOceanodeTimelineTrack*, bool>> inside;
-        for(const auto& other : sequence.tracks) {
-            if(!other.isChannelTrack() || &other == candidate) continue;
-            for(const auto* up = sequence.parentOf(other); up != nullptr; up = sequence.parentOf(*up))
-                if(up == folder) { inside.emplace_back(&other, fxTrackTargets(sequence, *fx, other)); break; }
-        }
-        setListed(folder->id, false);
-        for(const auto& [other, was] : inside)
-            if(fxTrackTargets(sequence, *fx, *other) != was) setListed(other->id, !fxListed(*fx, other->id));
-    }
-    if(fxTrackTargets(sequence, *fx, *candidate) != on) setListed(candidateId, !fxListed(*fx, candidateId));
+    if(!ruleSetTarget(sequence, *fx, fx->fxAll, fx->fxTracks, *candidate, on, &fxTrackTargetable)) return false;
     invalidateEvaluationIndexes();
     return true;
 }
@@ -262,18 +223,9 @@ bool ofxOceanodeTimelineManager::setFxTrackTarget(ofxOceanodeTimelineSequence& s
 bool ofxOceanodeTimelineManager::setFxTrackAll(ofxOceanodeTimelineSequence& sequence, const std::string& fxId, bool all) {
     auto* fx = getTrack(sequence, fxId);
     if(fx == nullptr || !fx->isFxTrack || fx->fxAll == all) return false;
-    std::vector<std::string> targeted;
-    for(const auto& track : sequence.tracks)
-        if(fxTrackTargets(sequence, *fx, track)) targeted.push_back(track.id);
-    std::vector<std::string> list;
-    for(const auto& track : sequence.tracks) {
-        const bool on = std::find(targeted.begin(), targeted.end(), track.id) != targeted.end();
-        if(track.isMixerTrack()) { if(on) list.push_back(track.id); continue; }
-        if(!track.isChannelTrack()) continue;
-        if(all ? !on : on) list.push_back(track.id);
-    }
+    // The same tracks stay targeted: the list is rewritten for the new mode.
+    fx->fxTracks = ruleListForMode(sequence, *fx, fx->fxAll, fx->fxTracks, all, &fxTrackTargetable);
     fx->fxAll = all;
-    fx->fxTracks = std::move(list);
     invalidateEvaluationIndexes();
     return true;
 }

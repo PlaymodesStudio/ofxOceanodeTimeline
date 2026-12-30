@@ -92,10 +92,6 @@ public:
     // The mixer that path reaches (the panel's last pad opens its window);
     // nullptr when none.
     virtual ofxOceanodeNodeModel* channelMixer(ofxOceanodeNodeModel& /*source*/) { return nullptr; }
-    // The level of the strip `source` reaches (0..1 nominal, up to 2), for a
-    // track's meter; negative when it reaches none. Asked each frame while a
-    // meter shows: keep it cheap.
-    virtual float channelLevel(ofxOceanodeNodeModel& /*source*/) { return -1.0f; }
 
     // A Wave track as a channel: a node in the Song macro that plays only the
     // track keyed `waveTrackKey` (its timeline's time source id, "|", its id)
@@ -151,7 +147,6 @@ public:
     virtual int stripCount(ofxOceanodeNodeModel& /*mixer*/) { return 0; }
     // A strip's settings (name, colour, fader, sends...), to put back later.
     virtual bool stripState(ofxOceanodeNodeModel& /*mixer*/, int /*index*/, ofJson& /*state*/) { return false; }
-    virtual bool setStripState(ofxOceanodeNodeModel& /*mixer*/, int /*index*/, const ofJson& /*state*/) { return false; }
     // Strip `index` taken out (the ones after it move up, with their
     // sources), or a new one put in at `index` with `state` (the ones from
     // there move down). Outside any canvas edit: the timeline's undo puts
@@ -257,7 +252,8 @@ public:
     virtual bool setFxStripRole(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, int /*role*/) { return false; }
     virtual bool setMixerStripLook(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/, const std::string& /*name*/,
                                    const ofColor& /*color*/) { return false; }
-    // Its level, as channelLevel (negative: none).
+    // Its level (0..1 nominal, up to 2; negative: none), for a track's meter.
+    // Asked each frame while a meter shows: keep it cheap.
     virtual float mixerStripLevel(ofxOceanodeNodeModel& /*mixer*/, int /*kind*/, int /*index*/) { return -1.0f; }
 
     // Delete track: `source`'s graph (its track macro, or its loose synth
