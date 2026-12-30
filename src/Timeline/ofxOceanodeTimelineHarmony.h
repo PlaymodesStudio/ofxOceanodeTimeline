@@ -744,6 +744,49 @@ inline std::vector<GridChord> functionGrid(const harmonybox::Key& key, bool seve
     return out;
 }
 
+// Bartók's axis system (Lendvai): the circle of fifths split into three
+// interleaved axes, each a function: tonic (I, bIII, #IV, VI), dominant (V,
+// bVII, bII, III) and subdominant (IV, II, bVI, VII).
+// On each axis the principal branch is a pole and its counterpole a
+// tritone away (C and F#), the secondary branch the two a minor third off
+// (A and Eb); chords on one axis stand in for each other.
+// axis: 0 tonic, 1 subdominant, 2 dominant (as functionIn); branch: 0
+// principal, 1 secondary; pole: the root itself on the principal branch
+// (C for the tonic axis), false its counterpole or a secondary root.
+struct AxisPlace { int axis = 0, branch = 0; bool pole = false; };
+inline AxisPlace axisOf(int root, const harmonybox::Key& key) {
+    const int fifths = harmonybox::pc((root - key.tonic) * 7);   // steps round the circle of fifths from the tonic
+    AxisPlace place;
+    // Positions 0, 3, 6, 9 tonic; 1, 4, 7, 10 dominant; 2, 5, 8, 11 subdominant
+    // (F is 11, a fifth below: so the subdominant's pole is 11, not 2).
+    const int r = fifths % 3;
+    place.axis = r == 0 ? 0 : r == 1 ? 2 : 1;
+    const int pole = place.axis == 0 ? 0 : place.axis == 2 ? 1 : 11;
+    const int from = harmonybox::pc(fifths - pole);   // 0, 3, 6 or 9 steps from the pole
+    place.branch = from == 0 || from == 6 ? 0 : 1;
+    place.pole = from == 0;
+    return place;
+}
+inline std::string axisLabel(const AxisPlace& place) {
+    static const char* const axes[3] = {"Tonic axis", "Subdominant axis", "Dominant axis"};
+    return std::string(axes[std::clamp(place.axis, 0, 2)]) + (place.branch == 0 ? (place.pole ? ", its pole" : ", its counterpole (a tritone from the pole)")
+                                                                               : ", the secondary branch (a minor third from the pole)");
+}
+// The wheel: a major and a minor chord on each of the 12 roots (with
+// sevenths: a dominant seventh on the dominant axis, maj7 on the others;
+// m7), in circle-of-fifths order from the tonic.
+struct AxisChord { harmonybox::Chord chord; AxisPlace place; int step = 0; bool minor = false; };
+inline std::vector<AxisChord> axisWheel(const harmonybox::Key& key, bool sevenths) {
+    std::vector<AxisChord> out;
+    for(int step = 0; step < 12; ++step) {
+        const int root = harmonybox::pc(key.tonic + 7 * step);
+        const auto place = axisOf(root, key);
+        out.push_back({harmonybox::makeChord(root, sevenths ? (place.axis == 2 ? "7" : "maj7") : ""), place, step, false});
+        out.push_back({harmonybox::makeChord(root, sevenths ? "m7" : "m"), place, step, true});
+    }
+    return out;
+}
+
 // Modal interchange: the chord on each degree (0..6) of each mode
 // (harmonybox::Mode order) on the same tonic. Row [mode][degree].
 inline std::vector<std::vector<harmonybox::Chord>> modalInterchange(int tonic, bool sevenths) {

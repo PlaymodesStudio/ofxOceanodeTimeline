@@ -544,6 +544,20 @@ int main(int, char**) {
         check(modes.size() == harmonybox::NUM_MODES && modes[harmonybox::MODE_DORIAN][3].name(false) == "F" &&
               modes[harmonybox::MODE_PHRYGIAN][1].name(true) == "Db" && modes[harmonybox::MODE_LYDIAN][1].name(false) == "D" &&
               modes[harmonybox::MODE_MIXOLYDIAN][6].name(true) == "Bb", "Modal interchange: the borrowed degrees on C");
+        // Bartók's axes in C: C pole and F# counterpole, A and Eb the tonic axis's secondary branch;
+        // F, B, D, Ab subdominant (F the pole); G, Db, E, Bb dominant (G the pole).
+        auto axis = [&](int root) { return theory::axisOf(root, cMajor); };
+        check(axis(0).axis == 0 && axis(0).pole && axis(6).axis == 0 && axis(6).branch == 0 && !axis(6).pole &&
+              axis(9).axis == 0 && axis(9).branch == 1 && axis(3).axis == 0 && axis(3).branch == 1, "Axes: the tonic axis C, F#, A, Eb");
+        check(axis(5).axis == 1 && axis(5).pole && axis(11).axis == 1 && axis(11).branch == 0 && axis(2).axis == 1 && axis(2).branch == 1 &&
+              axis(8).axis == 1, "Axes: the subdominant axis F (pole), B, D, Ab");
+        check(axis(7).axis == 2 && axis(7).pole && axis(1).axis == 2 && axis(1).branch == 0 && axis(4).axis == 2 && axis(10).axis == 2,
+              "Axes: the dominant axis G (pole), Db, E, Bb");
+        harmonybox::Key aMinorKey; aMinorKey.tonic = 9; aMinorKey.mode = harmonybox::MODE_MINOR;
+        check(theory::axisOf(9, aMinorKey).pole && theory::axisOf(0, aMinorKey).axis == 0, "Axes: relative to the key's tonic (A minor: A pole, C on its axis)");
+        const auto wheel = theory::axisWheel(cMajor, true);
+        check(wheel.size() == 24 && wheel[2].chord.name(false) == "G7" && wheel[0].chord.name(false) == "Cmaj7" && wheel[1].chord.name(false) == "Cm7",
+              "Axes: the wheel, a major and a minor chord per root round the fifths (G7 on the dominant axis)");
         // likelyAfter: after G7, C first; the centre itself scores 0.
         const auto scores = theory::likelyAfter(chord("G7"), {chord("C"), chord("Am"), chord("G7")}, cMajor);
         check(scores[0] >= scores[1] && scores[2] == 0.0f, "likelyAfter: G7 to C beats G7 to Am; the centre scores 0");
@@ -570,7 +584,7 @@ int main(int, char**) {
 
     if(failures > 0) { std::cerr << failures << " failure(s)\n"; return 1; }
     std::cout << "Harmony passed: a key moved with its chords, chord groups (moved, stretched, placed), piano tools follow with no roll open (one step), scales as regions (typed, as chords and as scales, follow, save), typing (symbols, numerals, bars), writing over, keys, palette, follower scales, roll masks, "
-                 "save/load, undo, Global Pitch following, the chord map (and its Tonnetz, grid, modes), loaded progressions.\n";
+                 "save/load, undo, Global Pitch following, the chord map (and its Tonnetz, grid, modes, axes), loaded progressions.\n";
     return 0;
 }
 '''

@@ -4226,7 +4226,10 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
     const float pillHeight = ImGui::GetFontSize() * 2.3f;
     const float pi = 3.14159265f;
     // Hovered: its tooltip, and the clicks (hear, write, go there).
+    // (A tab can take the clicks over: the Axes tab's key areas.)
+    std::function<void(const harmonybox::Chord&, bool)> interactInstead;
     auto interact = [&](const harmonybox::Chord& c, const std::string& relation, float likely, bool isCentre) {
+        if(interactInstead) { interactInstead(c, isCentre); return; }
         const std::string name = nameOf(c), numeral = harmonybox::roman(c, key);
         ImGui::SetTooltip("%s  (%s)\n%s%s\n\nClick: hear it.  Double-click: write it at bar %d (%s) and go there.  Right-click: go there.",
                           name.c_str(), numeral.c_str(), relation.c_str(),
@@ -4240,7 +4243,7 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
     // glow as strong as it is likely to follow the centre. Faint: there,
     // but nothing new (a mode's chord the key has already).
     auto node = [&](const std::string& id, const harmonybox::Chord& c, ImVec2 pos, float halfWidth, const std::string& name,
-                    const std::string& numeral, float likely, const std::string& relation, bool isCentre, bool faint = false) {
+                    const std::string& numeral, float likely, const std::string& relation, bool isCentre, bool faint = false, ImU32 colour = 0) {
         const float halfHeight = pillHeight * 0.5f * (isCentre ? 1.15f : 1.0f);
         const ImVec2 a(pos.x - halfWidth, pos.y - halfHeight), b(pos.x + halfWidth, pos.y + halfHeight);
         ImGui::SetCursorScreenPos(a);
@@ -4251,7 +4254,7 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
             dl->AddRect(ImVec2(a.x - 3.0f * scale, a.y - 3.0f * scale), ImVec2(b.x + 3.0f * scale, b.y + 3.0f * scale),
                         IM_COL32(255, 200, 90, alpha), halfHeight, 0, 2.5f * scale);
         }
-        const ImU32 fill = harmonyChordFill(c, key, false);
+        const ImU32 fill = colour != 0 ? colour : harmonyChordFill(c, key, false);
         dl->AddRectFilled(a, b, faint ? ((fill & 0x00FFFFFFu) | (80u << 24)) : fill, halfHeight);
         if(hovered) dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, 40), halfHeight);
         if(isCentre || hovered || c.same(centre))
@@ -4537,6 +4540,103 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
         ImGui::Dummy(ImVec2(1.0f, 1.0f));
     };
 
+    // ---- Axes: Bartók's axis system as a wheel ----
+    // The roots round the circle of fifths (the tonic at the top), each
+    // coloured by its axis: tonic, subdominant, dominant. Lines join each
+    // axis's pole and counterpole (thick) and its secondary branch (thin);
+    // majors outside, minors inside. Chords on one axis stand in for each other.
+    auto axes = [&]() {
+        static const ImU32 axisColours[3] = {IM_COL32(60, 110, 80, 255), IM_COL32(95, 85, 125, 255), IM_COL32(120, 70, 60, 255)};
+        static const char* const axisNames[3] = {"tonic", "subdominant", "dominant"};
+        // Chords, or key areas: an axis's roots are keys too (Eb major keeps C's tonic function).
+        if(ImGui::RadioButton("Chords##chordMapAxes", !chordMapAxisKeys)) chordMapAxisKeys = false;
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Each root as a chord: double-click writes it");
+        ImGui::SameLine();
+        if(ImGui::RadioButton("Keys##chordMapAxes", chordMapAxisKeys)) chordMapAxisKeys = true;
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Each root as a key area (all its chords): double-click writes a key change\n"
+                                                     "at the cursor, on the key row; the chords stay as written");
+        if(chordMapAxisKeys) {
+            interactInstead = [&](const harmonybox::Chord& c, bool isCentre) {
+                const int mode = c.isMinor() ? harmonybox::MODE_MINOR : harmonybox::MODE_MAJOR;
+                harmonybox::Key area;
+                area.tonic = harmonybox::pc(c.root);
+                area.mode = mode;
+                const auto place = theory::axisOf(c.root, key);
+                const auto tonic = harmonybox::makeChord(c.root, mode == harmonybox::MODE_MINOR ? "m" : "");
+                ImGui::SetTooltip("%s: a key area\n%s of %s: it %s.\n\nClick: hear its tonic chord.  Double-click: a key change to it at bar %d"
+                                  " (the chords stay as written).",
+                                  theory::keyName(area).c_str(), theory::axisLabel(place).c_str(), theory::keyName(key).c_str(),
+                                  place.axis == 0 ? "keeps the tonic function" : place.axis == 1 ? "takes the subdominant function" : "takes the dominant function",
+                                  barNumber);
+                if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    if(isCentre && area.tonic == key.tonic && area.mode == key.mode) return;   // (already the key)
+                    edit();
+                    theory::putKey(harmony, cursor, area.tonic, area.mode);
+                    chordMapCentre = theory::fromChord(tonic, cursor, step);
+                    chordMapHasCentre = true;
+                    if(chordMapCursor < 0.0) chordMapCursor = cursor;
+                    hear(tonic);
+                } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) hear(tonic);
+            };
+        }
+        const auto wheel = theory::axisWheel(key, harmonySevenths && !chordMapAxisKeys);
+        std::vector<harmonybox::Chord> chords;
+        for(const auto& w : wheel) chords.push_back(w.chord);
+        const auto scores = theory::likelyAfter(centre, chords, key);
+        const auto centrePlace = theory::axisOf(centre.root, key);
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const float legend = ImGui::GetTextLineHeightWithSpacing() * 2.0f;
+        const float side = std::max(200.0f * scale, std::min(avail.x, avail.y - legend));
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const ImVec2 mid(origin.x + avail.x * 0.5f, origin.y + side * 0.5f);
+        const float outer = side * 0.5f - pillHeight * 0.6f;
+        const float majorRadius = outer * 0.84f, minorRadius = outer * 0.54f, lineRadius = outer * 0.34f;
+        auto angleOf = [&](int step) { return -pi * 0.5f + step * (2.0f * pi / 12.0f); };
+        auto pointAt = [&](int step, float radius) { const float a = angleOf(step); return ImVec2(mid.x + std::cos(a) * radius, mid.y + std::sin(a) * radius); };
+        // Each root's sector, in its axis's colour.
+        for(int step = 0; step < 12; ++step) {
+            const int axis = theory::axisOf(harmonybox::pc(key.tonic + 7 * step), key).axis;
+            const float a0 = angleOf(step) - pi / 12.0f, a1 = angleOf(step) + pi / 12.0f;
+            dl->PathArcTo(mid, outer + pillHeight * 0.45f, a0, a1, 12);
+            dl->PathArcTo(mid, minorRadius - pillHeight * 0.65f, a1, a0, 12);
+            dl->PathFillConvex((axisColours[axis] & 0x00FFFFFFu) | ((axis == centrePlace.axis ? 70u : 34u) << 24));
+        }
+        // Each axis: pole to counterpole, and its secondary branch.
+        for(int axis = 0; axis < 3; ++axis) {
+            const int pole = axis == 0 ? 0 : axis == 2 ? 1 : 11;
+            const bool current = axis == centrePlace.axis;
+            const ImU32 colour = (axisColours[axis] & 0x00FFFFFFu) | ((current ? 255u : 130u) << 24);
+            dl->AddLine(pointAt(pole, lineRadius), pointAt(pole + 6, lineRadius), colour, (current ? 4.0f : 2.5f) * scale);
+            dl->AddLine(pointAt(pole + 3, lineRadius), pointAt(pole + 9, lineRadius), colour, (current ? 2.0f : 1.0f) * scale);
+        }
+        for(size_t k = 0; k < wheel.size(); ++k) {
+            const auto& w = wheel[k];
+            const std::string name = nameOf(w.chord), numeral = harmonybox::roman(w.chord, key);
+            const bool sameAxis = w.place.axis == centrePlace.axis;
+            node("##chordMapAxis" + std::to_string(k), w.chord, pointAt(w.step, w.minor ? minorRadius : majorRadius), pillHalfWidth(name, numeral), name, numeral,
+                 scores[k], theory::axisLabel(w.place) + (sameAxis && !w.chord.same(centre) ? "\nOn the centre's axis: it can stand in for " + nameOf(centre) : std::string()),
+                 false, false, axisColours[w.place.axis]);
+        }
+        {
+            const std::string name = nameOf(centre), numeral = harmonybox::roman(centre, key);
+            node("##chordMapAxisCentre", centre, mid, pillHalfWidth(name, numeral) + 4.0f * scale, name, numeral, 0.0f,
+                 "The centre: " + theory::axisLabel(centrePlace), true, false, axisColours[centrePlace.axis]);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + side));
+        for(int axis = 0; axis < 3; ++axis) {
+            if(axis > 0) ImGui::SameLine(0.0f, 12.0f * scale);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float box = ImGui::GetFontSize();
+            dl->AddRectFilled(ImVec2(p.x, p.y + 2.0f), ImVec2(p.x + box, p.y + box), axisColours[axis], 2.0f);
+            ImGui::Dummy(ImVec2(box, box));
+            ImGui::SameLine(0.0f, 4.0f * scale);
+            ImGui::TextDisabled("%s axis", axisNames[axis]);
+        }
+        ImGui::TextDisabled(chordMapAxisKeys ? "Thick line: pole and counterpole (a tritone apart); thin: the secondary branch. Major keys outside, minor inside."
+                                             : "Thick line: pole and counterpole (a tritone apart); thin: the secondary branch. Majors outside, minors inside.");
+        interactInstead = nullptr;
+    };
+
     if(ImGui::BeginTabBar("##chordMapTabs")) {
         if(ImGui::BeginTabItem("Neighbours")) { neighbours(); ImGui::EndTabItem(); }
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Three rings round the centre: the key's chords, its colours, moves from the centre");
@@ -4546,6 +4646,9 @@ void ofxOceanodeTimelineController::drawChordMap(ofxOceanodeTimelineManager& tim
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("The key's chords by function (tonic, subdominant, dominant) and where they come from");
         if(ImGui::BeginTabItem("Modes")) { modes(); ImGui::EndTabItem(); }
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Each degree's chord in every mode on the key's tonic: what each mode lends the key");
+        if(ImGui::BeginTabItem("Axes")) { axes(); ImGui::EndTabItem(); }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Bartok's axis system: the circle of fifths in three axes (tonic, subdominant, dominant);\n"
+                                                     "chords on one axis stand in for each other");
         ImGui::EndTabBar();
     }
     ImGui::End();

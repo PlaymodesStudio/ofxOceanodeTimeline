@@ -1216,6 +1216,7 @@ private:
     int chordMapBass = -1;             // the last heard chord's bass: the next is heard around it
     std::vector<double> chordMapSeenSelection;   // the track's selection it last centred on
     const void* chordMapOf = nullptr;            // the Harmony track it shows (another timeline: start over)
+    bool chordMapAxisKeys = false;               // the Axes tab's roots as key areas (a double-click writes a key), not chords
     // The Harmony row's Load menu: progressions saved elsewhere (ChordBox's
     // snapshots, banks, presets), listed when it opens; what it last wrote.
     struct HarmonyLoadMenu;

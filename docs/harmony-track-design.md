@@ -680,8 +680,20 @@ Harmony row, opens it (one per Timeline window).
     brightest (Lydian) to darkest (Locrian), then harmonic and melodic
     minor; the key's mode highlighted, chords the key already has faint.
     `modalInterchange()`.
+  - *Axes:* Bartók's axis system (Lendvai) as a wheel: the roots round the
+    circle of fifths from the key's tonic, coloured by axis (tonic: I, bIII,
+    #IV, VI; subdominant: IV, II, bVI, VII; dominant: V, III, bII, bVII).
+    Lines join each axis's pole and counterpole (a tritone apart, thick) and
+    its secondary branch (thin); the centre's axis is brighter. Majors
+    outside, minors inside (with 7: dominant sevenths on the dominant axis,
+    maj7 elsewhere, m7). **Chords / Keys:** an axis point is a key area too;
+    in Keys, a double-click writes a key change at the cursor on the key row
+    (`putKey`: the chords stay as written, only the key's name changes), the
+    wheel turns to the new key and its tonic chord is the centre.
+    `axisOf()`, `axisWheel()`.
 - Not done: voice-led audition; likely-next from the project's own songs or
-  `chord_progressions.json`; a trail outside Neighbours.
+  `chord_progressions.json`; a trail outside Neighbours; likely-next by axis
+  (a substitution on the centre's axis is not scored higher).
 
 ## Load: ChordBox's saved progressions (2026-12-30)
 
