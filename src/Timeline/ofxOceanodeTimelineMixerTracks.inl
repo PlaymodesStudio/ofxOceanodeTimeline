@@ -116,6 +116,44 @@ void ofxOceanodeTimelineManager::serviceChanceControls() {
                 paths.sequence = entry.second;
                 chanceControlPaths.push_back(std::move(paths));
             }
+        // Each timeline's Density router: a float router named "Density" in the canvas the timeline lives in.
+        densityRouterPaths.clear();
+        for(const auto& entry : sequences) {
+            auto* canvas = canvasContainer(entry.first.canvas);
+            if(canvas == nullptr) continue;
+            for(auto* node : canvas->getAllModules()) {
+                auto* knob = dynamic_cast<::router<float>*>(&node->getNodeModel());
+                if(knob == nullptr || knob->getNameParam().get() != "Density") continue;
+                auto* value = routerValueOf(*knob);
+                if(value == nullptr || value->valueType() != typeid(float).name()) continue;
+                densityRouterPaths.emplace_back(entry.second, container->getTimelineParameterPath(*value));
+                break;
+            }
+        }
+    }
+    // The live Density of each timeline (1 without a router): it multiplies the Dialogue's Amount.
+    {
+        bool moved = false;
+        for(const auto& entry : sequences) {
+            float live = 1.0f;
+            for(const auto& router : densityRouterPaths) {
+                if(router.first != entry.second) continue;
+                auto* parameter = router.second.empty() ? nullptr : findParameterCached(router.second);
+                if(parameter != nullptr && parameter->valueType() == typeid(float).name()) {
+                    const float value = parameter->cast<float>().getParameter().get();
+                    live = std::isfinite(value) ? ofClamp(value, 0.0f, 2.0f) : 1.0f;
+                }
+            }
+            if(entry.second->turns.density.live == live) continue;
+            entry.second->turns.density.live = live;
+            moved = true;
+        }
+        // (Every roll remembered is of the old value; the players' copies take it in syncPlayer.)
+        if(moved) {
+            playback.clearRolls();
+            ++rollRevision;
+            invalidateSchedule();
+        }
     }
     std::unordered_map<std::string, chance::Values> tracks;
     std::unordered_map<std::string, float> valueLanes, noteLanes, clipChances;

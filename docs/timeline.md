@@ -71,6 +71,11 @@ them greyed out, with where to go. Tracks also appear without the menu when
 audio or MIDI files are dropped on empty timeline space (see **MIDI files**),
 and from **Duplicate track**, pasting, and loading a clip onto a new track.
 
+One audio file dropped on a Wave clip that is already there asks first:
+**Replace its sample** (the clip keeps its place, length, chance and fades;
+only the sound changes) or **New clip here**. Dropped on empty track space,
+or several files at once, it makes new clips as before.
+
 In a parameter's **Add to Timeline Track** menu, choosing an existing track
 adds a lane to the selected clip on that track and opens its editor. An open
 clip editor is the next choice, followed by the clip at the playhead or the
@@ -1798,8 +1803,8 @@ track sounds in this pass. It is the sum of everything: turns, phrases,
 chances and what the tracks take from each other.
 
 Click the Dialogue row to select it: its panel opens under the tracks,
-where a selected track shows its graph. On the left, the settings of the
-Turns region last clicked; on the right, the matrix.
+where a selected track shows its graph. On the left, the Density (below);
+then the settings of the Turns region last clicked; on the right, the matrix.
 
 The **matrix** is the network as a grid, tracks by tracks. A cell says how
 the row's track treats the column's: click to go through none, avoids,
@@ -1813,6 +1818,47 @@ has just stopped (it sounded **After** beats before, and does not now).
 
 A timeline without Turns regions, phrases of its own or Relations plays as
 it always did: nothing here changes an older preset.
+
+### Density
+
+One control over the whole chance-based piece, kept with the Dialogue. Its
+settings are on the left of the Dialogue panel; its curve is the thin band
+at the top of the Dialogue row.
+
+**Amount** goes from 0 to 2. **1 plays the piece as written.** Below 1 it
+thins: notes (or whole clips and phrases) that would have played are held
+back. Above 1 it fills: what a chance left out comes back (a note's own
+chance, the lane's chance curve, the track's Chance knobs, a clip's or a
+phrase's chance). Filling does not override Relations or Turns, and a
+chance set to 0 stays off. What plays at one value also plays at every
+higher value, so moving it slowly adds or removes things without reshuffling
+the rest.
+
+The **curve** multiplies Amount over time: double-click the band to add a
+point, drag a point to move it (Alt: off the grid), right-click a point to
+delete it. The band shows 0 at the bottom, 2 at the top and a faint line at
+1. A note reads the density where it starts; a clip or a phrase where it
+starts. A float router named **Density** in the timeline's canvas multiplies
+Amount too, so a knob, a cable or an LFO can move it while it plays.
+
+- **Acts on**: **Notes** (single notes drop out or come back), **Clips and
+  phrases** (whole clips; on a track with phrases of its own length, its
+  phrases) or **Both**.
+- **Mode**: **Evenly** thins every track at the same rate. **One by one**:
+  below 1 the tracks leave one at a time, in the order of the list (the top
+  one leaves last, the bottom one first; the arrows change the order). Each
+  track fades out before the next one starts to.
+- **Relax**: above 1, the tracks' Avoid relations weaken as well (at 2 they
+  do not avoid each other at all), so parts that kept apart start to
+  overlap.
+- **Tracks**: tick a track to make it **immune** (Density never touches it:
+  a pad that should always be there).
+
+Density touches the tracks that have notes and the Wave tracks (their
+clips, with Acts on Clips or Both). Drum Grid steps, FX tracks, macro tracks
+and tracks of automation alone are left as written. A note or a clip it holds back
+says so: the piano roll's tooltip reads "Held back by Density". Amount 1
+without a curve is the same piece as before, note for note.
 
 A track's chances are in one place: the **Chance** tab of its piano roll
 (also **Chance** in the track's menu). It has three parts.
@@ -1854,6 +1900,10 @@ A track may read the same other track more than once (**Read it another
 way too**): its level and its held notes, say, each with its own Amount and
 range. What each reading leaves is multiplied.
 
+A **Wave track** takes part as well: its Relations decide each of its clips
+as a whole, and other tracks read it as present while one of its clips plays
+(see Wave track filter, below).
+
 Two tracks may hold Relations with each other (a melody that does not start
 under a chord, chords that do not swell under the melody). Each then hears
 what the other started earlier. Where both start on the same beat, the track
@@ -1874,6 +1924,24 @@ track's: every clip on it goes through the same one. The audio backend plays it
 ofxOceanodeSuperCollider's Wave Track SynthDefs must be the ones with the
 `filterType` / `filterFreq` / `filterRes` controls, or nothing is heard to
 change. Saved as `waveFilter` on the track (absent: off).
+
+**A Wave track in the dialogue.** A Wave clip takes one decision per pass,
+where it starts, and the clip is drawn dark when it will not play:
+
+- its own **chance**;
+- the Dialogue's **Density** (Acts on Clips or Both; an immune track is left
+  alone);
+- the **Turns** regions that list the track: a clip that starts in a step
+  the track did not win does not play;
+- the track's **Relations**: what they leave where the clip starts is the
+  chance the clip plays (one roll for the clip). Whatever **Holds back**
+  says, on a Wave track a Relation decides the whole clip. **Answers** makes
+  a hit come right after another track stops.
+
+Other tracks can read a Wave track too: it is "there" while one of its clips
+plays in this pass (**Whole phrases**), and its level then reads 1 (0
+otherwise), so a melody can avoid a cymbal roll or follow a boom. A Wave
+track without any of this plays exactly as before.
 
 A Wave clip's menu also has **Show source in canvas**: it selects the Timeline
 Wave Track node that plays the track.

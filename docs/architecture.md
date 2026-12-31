@@ -315,6 +315,28 @@ Pitchclass bank's scales (`ofxOceanodeChordNames::shared().scaleLibrary`) to the
 (`drawDialoguePanel`) takes the track graph's place under the tracks while the Dialogue row is selected.
 In the change hash; saved only when set. Tests: tests/piano_relation_regression.py, tests/chance_controls_regression.py.
 
+Density: `ofxOceanodeTimelineTurns::density` (`ofxOceanodeTimelineDensity`: amount, curve points, acts, mode, relax, immune,
+order; `live` is the "Density" router's value, not saved). `ofxOceanodeTimelineDensityFor(sequence, track, beat, kind)` is the
+one resolver (amount x live x curve, acts, immune, the One by one rank; exactly 1 when neutral, and then nothing else runs). It
+touches the tracks with a Piano Roll lane and the Wave tracks. Each item has one draw of its own (`ofxOceanodeTimelineDensityDraw`, by identity and
+epoch): held back when draw >= d below 1, brought back when draw < d - 1 above 1, so the sets nest. Notes: `pianoNoteSounds`
+wraps the one `pianoProbabilityPasses` roll at every site (repeatPlayback, pianoRepeatPlaysIn, pianoLevelAt, the frame walk);
+filling re-tests the same roll with the note's own chance as 1 and the Relation scale kept. Clips:
+`ofxOceanodeTimelineClipSilenced(sequence, track, clip, context)` wraps `ofxOceanodeTimelineClipChanceSilenced` where the
+sequence and track are known (the frame walk, the readers, the pass on show); the clips of tracks without notes (macro, FX,
+Wave) keep the bare call. Phrases of a track's own: inside `pianoClipHeldBack` (same stream for thinning and filling). Relax
+scales the Avoid amounts in `pianoRelationScale` (part of its cache key). Why: `PianoPassNote::why` 5, `clipPlaysInPass`'s
+`byDensity`. `setDensity` invalidates like `setTurn`; in the change hash (not `live`: `serviceChanceControls` reads the router,
+clears the rolls and `syncPlayer` hands the value to the played copy; copies of macro timelines placed inside take it at their
+next rebuild). Undo restores `turns` (regions and density) with the rest of the sequence. Saved under "turns" as "density", only
+when it is not the default. UI: `drawDialogueDensity` and the band of `drawDialogueRow`.
+
+Wave tracks in the dialogue: `waveClipHeldBack(context, sequence, track, clip)` is the one decision for a Wave clip, read where
+it starts: `ofxOceanodeTimelineClipSilenced` (its chance, Density), `turnsHoldBack`, then `pianoClipHeldBack` (a Wave track's
+Relations all count as acts 1: `gatesPhrases`, `pianoRelationScale`). The frame's report to the audio backend (`reportWaveClips`
+in `update`) and `clipPlaysInPass` both call it. Read by others: in `pianoRelationScale`'s `left`, a Wave source always takes
+the whole-clip branch (1 while a clip of it plays in the pass, with the same tie rule), whatever `reads` says.
+
 ## Piano level shape
 
 `ofxOceanodeTimelineLane::pianoShapeKind` (+ chance, low, attack, end, fall, and the oscillator's controls; Lane tab > Level

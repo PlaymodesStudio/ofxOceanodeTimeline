@@ -141,6 +141,7 @@ ofxOceanodeTimelineManager::SequenceSnapshot ofxOceanodeTimelineManager::capture
     snapshot.pattern = sequence.pattern;
     snapshot.play = sequence.play;
     snapshot.harmony = sequence.harmony;
+    snapshot.turns = sequence.turns;
     snapshot.nextTrack = sequence.nextTrackNumber;
     snapshot.nextBinding = sequence.nextBindingNumber;
     snapshot.nextClip = sequence.nextClipNumber;
@@ -173,6 +174,14 @@ void ofxOceanodeTimelineManager::restoreSequence(ofxOceanodeTimelineSequence& se
     sequence.pattern = snapshot.pattern;   // (the pattern the edit was made in)
     sequence.play = snapshot.play;
     sequence.harmony = snapshot.harmony;
+    {
+        // The Dialogue's Turns and Density (whether its row shows is a view, and the live multiplier the router's).
+        const bool shown = sequence.turns.shown;
+        const float live = sequence.turns.density.live;
+        sequence.turns = snapshot.turns;
+        sequence.turns.shown = shown;
+        sequence.turns.density.live = live;
+    }
     sequence.play.free = free; // the clock source is not undone (its player would change hands)
     sequence.nextTrackNumber = snapshot.nextTrack;
     sequence.nextBindingNumber = snapshot.nextBinding;

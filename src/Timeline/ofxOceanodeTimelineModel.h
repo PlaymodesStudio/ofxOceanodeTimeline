@@ -1763,7 +1763,8 @@ struct ofxOceanodeTimelineTrack {
     bool ownPhrases() const { return phraseMax > 0.0; }
     bool gatesPhrases() const {
         if(ownPhrases() || phraseChance < 1.0f) return true;
-        for(const auto& relation : relations) if(relation.acts == 1) return true;
+        // (A Wave track's clips are its phrases: every Relation of it is on the whole clip.)
+        for(const auto& relation : relations) if(relation.acts == 1 || isWaveTrack) return true;
         return false;
     }
     const Relation* relationWith(const std::string& trackId) const {
@@ -2390,9 +2391,56 @@ struct ofxOceanodeTimelineTurn {
         return std::max<int64_t>(0, step);
     }
 };
+// Density: one control over the whole chance-based composition, kept with
+// the Dialogue. 1 plays the piece as written (nothing below is consulted:
+// the rolls are exactly those of a timeline without it). Below 1 it thins:
+// every note, clip or phrase it acts on has one draw of its own for the pass
+// (apart from its chance draw) and is held back when the draw is not under
+// the density, so what plays at 0.5 also plays at 0.7. Above 1 it fills: an
+// item its own chance left out comes back when that draw is under density - 1
+// (what Relations and Turns hold back stays held back). The density at a
+// beat is amount x live x the curve there, within 0..2; a note reads it where
+// it starts, a clip or a phrase where it starts. It touches the tracks with
+// notes (a Piano Roll lane in some clip) and the Wave tracks (their clips, as
+// clips), unless immune.
+struct ofxOceanodeTimelineDensity {
+    float amount = 1.0f;                              // 0..2
+    std::vector<std::pair<double, float>> points;     // the curve: (beat, value 0..2), by beat; none: 1 everywhere
+    int acts = 2;                                     // 0 notes, 1 clips and phrases, 2 both
+    // 0 evenly: every track it touches at the same density. 1 one by one:
+    // below 1 the tracks leave one at a time, the last of the order first
+    // (with N tracks, the one at rank r plays at density x N - r, within 0..1).
+    int mode = 0;
+    bool relax = false;                               // above 1, Avoid relations weaken too (their amount x (2 - density))
+    std::vector<std::string> immune;                  // track ids it never touches
+    std::vector<std::string> order;                   // one by one: first = leaves last; tracks not listed follow in track order
+    // The "Density" router of the timeline's canvas, read at every update
+    // (not saved; 1 without one). Multiplies amount.
+    float live = 1.0f;
+    bool neutral() const { return amount == 1.0f && live == 1.0f && points.empty(); }
+    bool defaults() const { return amount == 1.0f && points.empty() && acts == 2 && mode == 0 && !relax && immune.empty() && order.empty(); }
+    bool isImmune(const std::string& trackId) const { return std::find(immune.begin(), immune.end(), trackId) != immune.end(); }
+    // The curve alone: linear between points, the first and last held outside.
+    float curveAt(double beat) const {
+        if(points.empty()) return 1.0f;
+        if(beat <= points.front().first) return points.front().second;
+        if(beat >= points.back().first) return points.back().second;
+        const auto next = std::upper_bound(points.begin(), points.end(), beat, [](double b, const auto& point) { return b < point.first; });
+        const auto before = std::prev(next);
+        const double span = next->first - before->first;
+        if(span <= 1e-9) return next->second;
+        return before->second + (next->second - before->second) * static_cast<float>((beat - before->first) / span);
+    }
+    float at(double beat) const {
+        if(neutral()) return 1.0f;
+        const float value = amount * live * curveAt(beat);
+        return std::isfinite(value) ? std::max(0.0f, std::min(2.0f, value)) : 1.0f;
+    }
+};
 struct ofxOceanodeTimelineTurns {
     bool shown = false;   // the Dialogue row (the regions and who plays), a view kept with the timeline
     std::vector<ofxOceanodeTimelineTurn> regions;
+    ofxOceanodeTimelineDensity density;
 };
 
 class ofxOceanodeTimelineSequence {
@@ -2475,6 +2523,85 @@ public:
     // the relative order of siblings. A list without folders is unchanged.
     void normalizeFolders();
 };
+
+// Whether a timeline's Density touches a track: one with notes, or a Wave track with clips, not immune.
+inline bool ofxOceanodeTimelineDensityTouches(const ofxOceanodeTimelineDensity& density, const ofxOceanodeTimelineTrack& track) {
+    if(density.isImmune(track.id)) return false;
+    if(track.isWaveTrack) {
+        if(!track.clips.empty()) return true;
+        for(const auto& stored : track.patternClips) if(!stored.second.empty()) return true;
+        return false;
+    }
+    auto notes = [](const std::vector<ofxOceanodeTimelineClip>& clips) {
+        for(const auto& clip : clips)
+            for(const auto& lane : clip.lanes) if(lane.type == ofxOceanodeTimelineLaneType::PianoRoll) return true;
+        return false;
+    };
+    if(notes(track.clips)) return true;
+    for(const auto& stored : track.patternClips) if(notes(stored.second)) return true;
+    return false;
+}
+// The tracks Density touches, in the order they leave last to first (One by one).
+inline std::vector<std::string> ofxOceanodeTimelineDensityRanks(const ofxOceanodeTimelineSequence& sequence) {
+    const auto& density = sequence.turns.density;
+    std::vector<std::string> ranks;
+    auto listed = [&](const std::string& id) { return std::find(ranks.begin(), ranks.end(), id) != ranks.end(); };
+    for(const auto& id : density.order)
+        for(const auto& track : sequence.tracks)
+            if(track.id == id && !listed(id) && ofxOceanodeTimelineDensityTouches(density, track)) ranks.push_back(id);
+    for(const auto& track : sequence.tracks)
+        if(!listed(track.id) && ofxOceanodeTimelineDensityTouches(density, track)) ranks.push_back(track.id);
+    return ranks;
+}
+// Counts the edits that may change which tracks Density touches or their order (the manager's
+// invalidateEvaluationIndexes): what ofxOceanodeTimelineDensityFor remembers of them is of one count.
+inline std::atomic<uint64_t>& ofxOceanodeTimelineDensityEdited() { static std::atomic<uint64_t> edits{1}; return edits; }
+// The density of one track at a beat of its timeline: 1 leaves it as written.
+// kind: 0 for a note, 1 for a clip or a phrase (1 when Density does not act
+// on that kind, or does not touch the track).
+inline float ofxOceanodeTimelineDensityFor(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track,
+                                           double beat, int kind) {
+    const auto& density = sequence.turns.density;
+    if(density.neutral() || (density.acts != 2 && density.acts != kind)) return 1.0f;
+    const float value = density.at(beat);
+    if(value == 1.0f || !ofxOceanodeTimelineDensityTouches(density, track)) return 1.0f;
+    if(density.mode != 1 || value > 1.0f) return value;
+    // Its rank and how many there are. Asked for every note and clip of the frame: the ranks are remembered
+    // for the frame, until a timeline is edited (ofxOceanodeTimelineDensityEdited).
+    struct Memo { const ofxOceanodeTimelineSequence* sequence = nullptr; uint64_t edits = 0, frame = 0; std::vector<std::string> ranks; };
+    thread_local Memo memo;
+    const uint64_t edits = ofxOceanodeTimelineDensityEdited().load(), frame = static_cast<uint64_t>(ofGetFrameNum());
+    if(memo.sequence != &sequence || memo.edits != edits || memo.frame != frame) memo = Memo{&sequence, edits, frame, ofxOceanodeTimelineDensityRanks(sequence)};
+    const auto found = std::find(memo.ranks.begin(), memo.ranks.end(), track.id);
+    if(found == memo.ranks.end()) return 1.0f;
+    const int count = static_cast<int>(memo.ranks.size()), rank = static_cast<int>(found - memo.ranks.begin());
+    const float local = value * static_cast<float>(count) - static_cast<float>(rank);
+    return std::max(0.0f, std::min(1.0f, local));
+}
+// Whether a track's notes are rolled because of Density (they may all be certain otherwise).
+inline bool ofxOceanodeTimelineDensityRollsNotes(const ofxOceanodeTimelineSequence* sequence, const ofxOceanodeTimelineTrack& track) {
+    if(sequence == nullptr) return false;
+    const auto& density = sequence->turns.density;
+    return !density.neutral() && density.acts != 1 && ofxOceanodeTimelineDensityTouches(density, track);
+}
+// What Relax leaves of an Avoid relation's amount for a track at a beat (1: all of it).
+inline float ofxOceanodeTimelineDensityRelax(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track, double beat) {
+    const auto& density = sequence.turns.density;
+    if(!density.relax || density.neutral()) return 1.0f;
+    const float value = density.at(beat);
+    if(value <= 1.0f || !ofxOceanodeTimelineDensityTouches(density, track)) return 1.0f;
+    return 2.0f - value;
+}
+// Density's own draw for an item (a note, a clip, a phrase: `identity`) in a
+// pass (its
+// epoch): uniform in 0..1, apart from the item's chance draw.
+float ofxOceanodeTimelineDensityDraw(uint64_t identity, uint64_t epoch);
+// Whether a clip is left out of this pass: by its own chance
+// (ofxOceanodeTimelineClipChanceSilenced), as its timeline's Density thins or
+// fills it. byDensity: set when Density alone holds it back.
+bool ofxOceanodeTimelineClipSilenced(const ofxOceanodeTimelineSequence* sequence, const ofxOceanodeTimelineTrack& track,
+                                     const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelinePlayContext& context,
+                                     bool* byDensity = nullptr);
 
 // One canvas's timelines (the root canvas's, or a macro's): any number, none
 // special, in the order they were made. A canvas may have none.

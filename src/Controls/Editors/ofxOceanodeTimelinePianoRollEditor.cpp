@@ -1348,6 +1348,7 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 reason = pass[n].why == 3 ? (other != nullptr ? other->name + " has the floor (Turns)" : std::string("Another track has the floor (Turns)"))
                        : pass[n].why == 4 ? (other != nullptr ? "Held back by " + other->name : std::string("Held back by another track"))
                        : pass[n].why == 2 ? std::string("Its phrase does not play in this pass")
+                       : pass[n].why == 5 ? std::string("Held back by Density (the Dialogue's) in this pass")
                        : std::string("Left out by its own chance in this pass");
             }
             playedBlame.push_back(blame);
@@ -2338,9 +2339,9 @@ void ofxOceanodeTimelinePianoRollEditor::drawPreview(const ofxOceanodeTimelineCl
             const float ny = noteY(note.pitch) + 3.0f;   // (the rectangles below run from ny - 3)
             if(!played.sounds) {
                 // Why not: in the colour of the track that holds it back (filled) or has the floor (hollow);
-                // its own chance or its phrase: faint.
+                // its own chance, its phrase or the timeline's Density: faint.
                 const auto* other = played.by.empty() ? nullptr : preview.timeline.getTrack(preview.sequence, played.by);
-                if(other == nullptr) dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny - 3.0f + noteHeight), previewInk(preview, played.why == 2 ? 24 : 40), 1.0f);
+                if(other == nullptr) dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny - 3.0f + noteHeight), previewInk(preview, played.why == 2 || played.why == 5 ? 24 : 40), 1.0f);
                 else if(played.why == 3) dl->AddRect(ImVec2(nx1, ny - 3.0f), ImVec2(std::max(nx2, nx1 + 2.0f), ny - 3.0f + noteHeight), IM_COL32(other->color.r, other->color.g, other->color.b, 170), 1.0f);
                 else dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny - 3.0f + noteHeight), IM_COL32(other->color.r, other->color.g, other->color.b, 120), 1.0f);
             }

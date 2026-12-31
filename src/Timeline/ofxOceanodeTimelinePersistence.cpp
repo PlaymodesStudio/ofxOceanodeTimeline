@@ -1111,7 +1111,7 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
         }
         json["harmony"] = std::move(harmony);
     }
-    if(sequence.turns.shown || !sequence.turns.regions.empty()) {
+    if(sequence.turns.shown || !sequence.turns.regions.empty() || !sequence.turns.density.defaults()) {
         ofJson regions = ofJson::array();
         for(const auto& turn : sequence.turns.regions) {
             ofJson weights = ofJson::array();
@@ -1124,6 +1124,16 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
                                {"seats", turn.seats}, {"hold", turn.hold}, {"seed", turn.seed}, {"weights", weights}});
         }
         json["turns"] = {{"shown", sequence.turns.shown}, {"regions", regions}};
+        // The Dialogue's Density, where it is not the default (1, no curve, both, evenly).
+        if(const auto& density = sequence.turns.density; !density.defaults()) {
+            ofJson points = ofJson::array();
+            for(const auto& point : density.points) points.push_back({point.first, point.second});
+            json["turns"]["density"] = {{"amount", density.amount},
+                                        {"acts", density.acts == 0 ? "Notes" : density.acts == 1 ? "Clips" : "Both"},
+                                        {"mode", density.mode == 1 ? "OneByOne" : "Evenly"},
+                                        {"relax", density.relax}, {"immune", density.immune}, {"order", density.order},
+                                        {"points", points}};
+        }
     }
     return json;
 }
@@ -1327,6 +1337,31 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                     }
                 if(!turn.id.empty()) sequence.turns.regions.push_back(std::move(turn));
             }
+        // Its Density (a missing key is the default).
+        if(t.contains("density") && t["density"].is_object()) {
+            const auto& d = t["density"];
+            auto& density = sequence.turns.density;
+            if(d.contains("amount") && d["amount"].is_number()) density.amount = ofClamp(d["amount"].get<float>(), 0.0f, 2.0f);
+            if(d.contains("acts") && d["acts"].is_string()) {
+                const auto acts = d["acts"].get<std::string>();
+                density.acts = acts == "Notes" ? 0 : acts == "Clips" ? 1 : 2;
+            }
+            if(d.contains("mode") && d["mode"].is_string()) density.mode = d["mode"].get<std::string>() == "OneByOne" ? 1 : 0;
+            if(d.contains("relax") && d["relax"].is_boolean()) density.relax = d["relax"].get<bool>();
+            auto ids = [&](const char* name, std::vector<std::string>& out) {
+                if(!d.contains(name) || !d[name].is_array()) return;
+                for(const auto& id : d[name])
+                    if(id.is_string() && std::find(out.begin(), out.end(), id.get<std::string>()) == out.end()) out.push_back(id.get<std::string>());
+            };
+            ids("immune", density.immune);
+            ids("order", density.order);
+            if(d.contains("points") && d["points"].is_array())
+                for(const auto& point : d["points"]) {
+                    if(!point.is_array() || point.size() < 2 || !point[0].is_number() || !point[1].is_number() || density.points.size() >= 4096) continue;
+                    density.points.emplace_back(std::max(0.0, point[0].get<double>()), ofClamp(point[1].get<float>(), 0.0f, 2.0f));
+                }
+            std::stable_sort(density.points.begin(), density.points.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        }
     }
     if(json.is_object() && json.contains("harmony") && json["harmony"].is_object()) {
         const auto& h = json["harmony"];

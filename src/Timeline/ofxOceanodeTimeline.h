@@ -170,6 +170,9 @@ public:
     bool removeTurn(ofxOceanodeTimelineSequence& sequence, const std::string& turnId);
     // (weights: as given; a track not in it is not part of the region)
     bool setTurn(ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTurn& turn);
+    // ---- Density (ofxOceanodeTimelineDensity, kept with the Dialogue): sets the whole of it, within its ranges
+    // (the live multiplier stays the router's).
+    bool setDensity(ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineDensity& density);
     // The tracks that have the floor of a region at a beat of the pass on show ("" seats left out: fewer
     // tracks with a weight than seats). Empty: the region holds nobody back there.
     std::vector<std::string> turnWinners(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTurn& turn, double beat) const;
@@ -1511,13 +1514,16 @@ public:
     // generator's draw, mutations): which sound (chance, phrases, Relations)
     // and which swell (their level shape). Kept until the pass changes.
     // why, for a note that does not sound: 1 its own chance (its PROB, the lane's curve, the track's Chance), 2 its
-    // phrase or clip did not play, 3 a Turn gave the floor to `by`, 4 the track `by` held it back (a Relation).
+    // phrase or clip did not play, 3 a Turn gave the floor to `by`, 4 the track `by` held it back (a Relation),
+    // 5 the timeline's Density held it back (the note, its clip or its phrase: it would have played at density 1).
     struct PianoPassNote { ofxOceanodeTimelinePianoNote note; bool sounds = true, swells = true; int why = 0; std::string by; };
     const std::vector<PianoPassNote>& pianoPassNotes(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track,
                                                       const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane, int64_t repeat) const;
     // Whether a clip plays at all in that pass (its chance; where a phrase is a clip, the track's phrase chance
     // and its Relations on the whole clip).
-    bool clipPlaysInPass(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip) const;
+    // (byDensity: set when the timeline's Density alone holds it back.)
+    bool clipPlaysInPass(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip,
+                         bool* byDensity = nullptr) const;
     // The phrases a track cuts for itself (ofxOceanodeTimelineTrack::phraseMax) over a clip in that pass, and whether each plays.
     struct PassPhrase { double start = 0.0, end = 0.0; bool plays = true; };
     std::vector<PassPhrase> trackPhrasesInPass(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track,
@@ -1917,6 +1923,7 @@ private:
         int pattern = 0;
         ofxOceanodeTimelinePlaySettings play;
         ofxOceanodeTimelineHarmony harmony;
+        ofxOceanodeTimelineTurns turns;   // (its Turns regions and its Density)
         uint64_t nextTrack = 1, nextBinding = 1, nextClip = 1, nextLane = 1, nextGroup = 1;
         size_t bytes = 0;
         uint64_t gesture = 0; // on an entry's snapshots: the gesture that recorded it
@@ -2546,6 +2553,9 @@ private:
     uint64_t chanceControlsGeneration = 0, chanceControlsSignature = 0;
     struct ChanceControlPaths { std::string key, trackId; const ofxOceanodeTimelineSequence* sequence = nullptr; std::string chance, level, relation, clip; };
     std::vector<ChanceControlPaths> chanceControlPaths;
+    // A timeline's live Density: the value of the router named "Density" in the timeline's own canvas, found
+    // with the chance controls and read at every update into ofxOceanodeTimelineDensity::live.
+    std::vector<std::pair<const ofxOceanodeTimelineSequence*, std::string>> densityRouterPaths;
     // A loose track graph wrapped into a macro of its own (core's
     // encapsulation, which retargets the timeline's paths); nullptr with `error`.
     ofxOceanodeNodeMacro* wrapTrackGraph(const ofxOceanodeTimelineTrack& track, std::string& error);
@@ -2750,6 +2760,13 @@ private:
     bool pianoClipHeldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
                            const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip, double beat,
                            int depth = 0, const RelationAsk* ask = nullptr) const;
+    // Whether a Wave track's clip is left out of a pass: the one decision playback and the pass on show share.
+    bool waveClipHeldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                          const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip, bool* byDensity = nullptr) const;
+    // Whether the timeline's Density, below 1, holds back the phrase of a track that cuts its own at a beat
+    // (the draw pianoClipHeldBack makes: for the display's "why").
+    bool pianoPhraseThinned(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                            const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip, double beat) const;
     // The phrase of a track that holds a beat (ofxOceanodeTimelineTrack::
     // phraseMax): the clip there, or the track's own cut of the timeline in
     // this pass. index: which phrase of the pass (own phrases).

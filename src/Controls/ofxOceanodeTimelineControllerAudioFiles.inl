@@ -419,6 +419,18 @@ void ofxOceanodeTimelineController::importDroppedAudio(ofxOceanodeTimelineManage
             }
             auto trackId = drop.trackId;
             const bool newTrack = trackId.empty();
+            // On a clip that is already there (one file): replace its sample, or a new clip? Asked next.
+            if(!newTrack && drop.files.size() == 1) {
+                if(const auto* onto = scope(timeline).findTrack(trackId)) {
+                    const auto under = std::find_if(onto->clips.begin(), onto->clips.end(), [&](const auto& clip) {
+                        return !clip.waveFilePath.empty() && drop.beat >= clip.startBeat - 1e-6 && drop.beat < clip.startBeat + clip.durationBeats - 1e-6;
+                    });
+                    if(under != onto->clips.end()) {
+                        waveDropQuestion = {trackId, under->id, path, drop.beat, true};
+                        continue;
+                    }
+                }
+            }
             if(newTrack) trackId = timeline.createWaveTrack(scope(timeline), ofFilePath::getBaseName(path));
             if(!createWaveClipFromFile(timeline, trackId, path, drop.beat, timeline.beatsPerBarOf(scope(timeline)))) {
                 if(newTrack) timeline.removeTrack(scope(timeline), trackId);
@@ -481,6 +493,58 @@ bool ofxOceanodeTimelineController::createWaveClipFromFile(ofxOceanodeTimelineMa
     }
     timeline.removeClip(scope(timeline), trackId, clipId);
     return false;
+}
+
+void ofxOceanodeTimelineController::drawWaveDropQuestion(ofxOceanodeTimelineManager& timeline) {
+    if(waveDropQuestion.path.empty()) return;
+    const char* title = "Sample dropped on a clip##waveDropQuestion";
+    if(waveDropQuestion.ask) { ImGui::OpenPopup(title); waveDropQuestion.ask = false; }
+    const auto* track = shownSequence != nullptr ? scope(timeline).findTrack(waveDropQuestion.trackId) : nullptr;
+    const auto* clip = track != nullptr ? timeline.getClip(scope(timeline), waveDropQuestion.trackId, waveDropQuestion.clipId) : nullptr;
+    if(clip == nullptr || timeline.isEditLocked()) { waveDropQuestion = {}; return; }   // the clip went meanwhile
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if(!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if(!ImGui::IsPopupOpen(title)) waveDropQuestion = {};   // closed without an answer
+        return;
+    }
+    const std::string name = ofFilePath::getFileName(waveDropQuestion.path);
+    ImGui::Text("%s", name.c_str());
+    ImGui::TextDisabled("dropped on the clip \"%s\" of %s", clip->name.c_str(), track->name.c_str());
+    ImGui::Spacing();
+    int answer = 0;   // 1 replace, 2 new clip, 3 cancel
+    if(ImGui::Button("Replace its sample")) answer = 1;
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("The clip stays where it is, with its length, chance and fades; only the sound changes");
+    ImGui::SameLine();
+    if(ImGui::Button("New clip here")) answer = 2;
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("A new clip from where the file was dropped; the clip under it stays");
+    ImGui::SameLine();
+    if(ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) answer = 3;
+    if(answer != 0) {
+        const auto question = waveDropQuestion;
+        waveDropQuestion = {};
+        ImGui::CloseCurrentPopup();
+        if(answer != 3) {
+            timeline.beginTimelineEdit(*shownSequence);
+            if(answer == 1) {
+                if(replaceWaveClipFromFile(timeline, question.trackId, question.clipId, question.path)) {
+                    selectedClips.clear();
+                    selectedClips.insert({question.trackId, question.clipId});
+                }
+            } else if(createWaveClipFromFile(timeline, question.trackId, question.path, question.beat, timeline.beatsPerBarOf(scope(timeline)))) {
+                if(auto* made = timeline.getTrack(scope(timeline), question.trackId); made != nullptr && !made->clips.empty()) {
+                    const std::string clipId = made->clips.back().id;
+                    timeline.renameClip(scope(timeline), question.trackId, clipId, ofFilePath::getBaseName(question.path));
+                    selectedClips.clear();
+                    selectedClips.insert({question.trackId, clipId});
+                }
+            }
+            if(timeline.endTimelineEdit(*shownSequence)) {
+                undoOrder.push_back(shownSequence);
+                redoOrder.clear();
+            }
+        }
+    }
+    ImGui::EndPopup();
 }
 
 bool ofxOceanodeTimelineController::replaceWaveClipFromFile(ofxOceanodeTimelineManager& timeline,

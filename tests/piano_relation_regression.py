@@ -5,6 +5,14 @@ chance (the two never sound together), no Relation = as before, saved and loaded
 import timeline_regression as fixture
 
 CASES = fixture.CASES.split('int main()')[0] + r'''
+// What the audio backend is told of each Wave clip: whether it plays now.
+struct WaveProbe : ofxOceanodeTimelineWaveAudioProvider {
+    std::map<std::string, bool> active;
+    void updateWaveClip(const std::string&, const std::string& clipId, const std::string&,
+        float, float, int, double, double, double, double, float, bool, float,
+        bool, bool playingClip, bool) override { active[clipId] = playingClip; }
+    void releaseWaveClip(const std::string&, const std::string&) override {}
+};
 int main() {
     ofSeedRandom();
     ofxOceanodeContainer owner;
@@ -535,7 +543,372 @@ int main() {
     owner.transport->seekToBeat(0); owner.transport->play(); model.update(); model.update();
     assert(std::any_of(sent.begin(), sent.end(), [](const auto& event) { return event.value == "1"; }));
     ofxOceanodeScheduling::unregisterOwner(&model);
-    std::cout << "Piano Relation passed: Avoid, Follow, amount, level range, own probability, slides, a source by chance, clip chance, a missing track, persistence, the track's Relations (several at once, a chain, whole clips, two that hold one with each other, the whole clip, the swell, held notes, a muted track, phrases, Turns, Answer), the scheduler.\n";
+    {
+        // ---- Density (ofxOceanodeTimelineDensity, kept with the Dialogue): one control that thins (below 1) or
+        //      fills (above 1) what chance wrote. A timeline of its own: a melody whose notes are a coin each, and
+        //      three parts whose notes are certain.
+        ofxOceanodeContainer stage;
+        stage.transport->setDriverMode(TransportDriverMode::External);
+        ofParameter<float> pitches[4] = {{"MelPitch", 60, 0, 127}, {"OnePitch", 60, 0, 127}, {"TwoPitch", 60, 0, 127}, {"ThreePitch", 60, 0, 127}};
+        ofParameter<float> gates[4] = {{"MelGate", 0, 0, 1}, {"OneGate", 0, 0, 1}, {"TwoGate", 0, 0, 1}, {"ThreeGate", 0, 0, 1}};
+        ofxOceanodeParameter<float> pitchPins[4], gatePins[4];
+        std::string tracks[4], clips[4], lanes[4];
+        TestTimeline piece(&stage);
+        piece.setSchedulingEnabled(false);
+        for(int t = 0; t < 4; ++t) {
+            pitchPins[t].bindParameter(pitches[t]); gatePins[t].bindParameter(gates[t]);
+            stage.targets[pitchPins[t].getEscapedName()] = &pitchPins[t]; stage.targets[gatePins[t].getEscapedName()] = &gatePins[t];
+            tracks[t] = piece.createTrack(t == 0 ? "Melody" : "Part " + std::to_string(t));
+            const auto pb = piece.addBinding(tracks[t], pitchPins[t]), gb = piece.addBinding(tracks[t], gatePins[t]);
+            const auto group = piece.createNoteGroup(tracks[t], "Notes", pb, gb, "");
+            clips[t] = piece.createNoteGroupClip(tracks[t], group, "Clip", 0, 8, &lanes[t]);
+            auto& notes = piece.getLane(tracks[t], clips[t], lanes[t])->pianoNotes;
+            for(int n = 0; n < 16; ++n) notes.push_back({n * 0.5, 0.5, 60 + t, 1.0f, t == 0 ? 0.5f : 1.0f});
+        }
+        auto& seq = piece.editSequence();
+        // Which notes of a track sound in the pass on show.
+        auto shown = [&](int t) {
+            std::vector<int> out;
+            for(const auto& played : piece.pianoPassNotes(seq, *piece.getTrack(tracks[t]), *piece.getClip(tracks[t], clips[t]), *piece.getLane(tracks[t], clips[t], lanes[t]), 0))
+                out.push_back(played.sounds ? 1 : 0);
+            return out;
+        };
+        auto count = [](const std::vector<int>& sounding) { return static_cast<int>(std::count(sounding.begin(), sounding.end(), 1)); };
+        auto within = [](const std::vector<int>& inner, const std::vector<int>& outer) {
+            for(size_t n = 0; n < inner.size(); ++n) if(inner[n] && !outer[n]) return false;
+            return inner.size() == outer.size();
+        };
+        auto set = [&](float amount, int acts = 2, int mode = 0, std::vector<std::string> immune = {}, std::vector<std::string> order = {},
+                       std::vector<std::pair<double, float>> points = {}, bool relax = false) {
+            ofxOceanodeTimelineDensity density;
+            density.amount = amount; density.acts = acts; density.mode = mode; density.immune = immune; density.order = order;
+            density.points = points; density.relax = relax;
+            assert(piece.setDensity(seq, density));
+        };
+        // A new pass (new rolls), laid out while stopped.
+        auto newPass = [&](double beat = 0.0) { stage.transport->pause(); stage.transport->seekToBeat(beat); piece.update(); };
+        // Neutral: amount 1 and no curve is the timeline without it, whatever its other settings; the same pass is
+        // compared (nothing touches the transport in between).
+        int coins = 0;
+        for(int i = 0; i < 60; ++i) {
+            newPass();
+            set(1.0f);
+            const auto written = shown(0);
+            assert(written.size() == 16);
+            coins += count(written);
+            set(1.0f, 0, 1, {tracks[1]}, {tracks[3], tracks[2]}, {}, true);
+            assert(shown(0) == written && count(shown(1)) == 16 && count(shown(2)) == 16);
+            assert(piece.clipPlaysInPass(seq, *piece.getTrack(tracks[0]), *piece.getClip(tracks[0], clips[0])));
+        }
+        assert(coins > 60 * 16 * 0.4 && coins < 60 * 16 * 0.6);
+        // Nesting: what sounds at 0.4 sounds at 0.7, at 1 (as written) and at 1.5; 0 leaves nothing, 2 everything.
+        // On its notes alone, then on clips too (the one clip is in or out as a whole).
+        for(int acts : {0, 2}) {
+            int thinned = 0, more = 0, filled = 0, total04 = 0, total15 = 0;
+            for(int i = 0; i < 80; ++i) {
+                newPass();
+                set(0.0f, acts); const auto none = shown(0);
+                set(0.4f, acts); const auto low = shown(0);
+                set(0.7f, acts); const auto mid = shown(0);
+                set(1.0f, acts); const auto written = shown(0);
+                set(1.5f, acts); const auto high = shown(0);
+                set(2.0f, acts); const auto all = shown(0);
+                assert(count(none) == 0 && count(all) == 16);
+                assert(within(low, mid) && within(mid, written) && within(written, high));
+                thinned += count(low) < count(mid); more += count(mid) < count(written); filled += count(written) < count(high);
+                total04 += count(low); total15 += count(high);
+                // (a certain part is thinned too, and never filled past what it is)
+                set(0.4f, acts); const auto partLow = shown(1);
+                set(1.5f, acts); assert(count(shown(1)) == 16 && within(partLow, shown(1)));
+            }
+            std::cerr << "DENSITY acts " << acts << ": 0.4 below 0.7 in " << thinned << ", 0.7 below 1 in " << more << ", 1 below 1.5 in " << filled
+                      << " of 80 passes; notes at 0.4: " << total04 << ", at 1.5: " << total15 << " of " << 80 * 16 << "\n";
+            assert(thinned > 20 && more > 20 && filled > 60);
+            // (on notes: a coin times 0.4, and a coin and half of the rest)
+            if(acts == 0) assert(total04 > 80 * 16 * 0.14 && total04 < 80 * 16 * 0.26 && total15 > 80 * 16 * 0.68 && total15 < 80 * 16 * 0.82);
+        }
+        // An immune track is left as written.
+        for(int i = 0; i < 40; ++i) {
+            newPass();
+            set(1.0f); const auto written = shown(0);
+            set(0.2f, 2, 0, {tracks[0]}); assert(shown(0) == written);
+            set(1.8f, 2, 0, {tracks[0]}); assert(shown(0) == written);
+            set(0.0f, 2, 0, {tracks[1]}); assert(count(shown(1)) == 16 && count(shown(2)) == 0);
+        }
+        // One by one: with the melody immune the three parts leave in order, the last of the order first
+        // (Part 3 leaves last, then Part 1; Part 2, not listed, goes first).
+        for(int acts : {0, 2})
+            for(int i = 0; i < 40; ++i) {
+                newPass();
+                const std::vector<std::string> immune{tracks[0]}, order{tracks[3], tracks[1]};
+                set(0.7f, acts, 1, immune, order);
+                assert(count(shown(3)) == 16 && count(shown(1)) == 16 && count(shown(2)) < 16);
+                set(0.5f, acts, 1, immune, order);
+                assert(count(shown(3)) == 16 && count(shown(2)) == 0);
+                const auto half = shown(1);
+                set(0.34f, acts, 1, immune, order);
+                assert(count(shown(3)) == 16 && count(shown(2)) == 0 && within(shown(1), half));
+                set(0.3f, acts, 1, immune, order);
+                assert(count(shown(1)) == 0 && count(shown(2)) == 0);
+                set(1.0f, acts, 1, immune, order);
+                assert(count(shown(1)) == 16 && count(shown(2)) == 16 && count(shown(3)) == 16);
+            }
+        // A curve: 0 at the start, 2 at the end of the clip (1 in the middle). The first half is thinned, the second filled.
+        {
+            ofxOceanodeTimelineDensity curve;
+            curve.points = {{0.0, 0.0f}, {8.0, 2.0f}};
+            assert(std::abs(curve.at(2.0) - 0.5f) < 1e-6f && std::abs(curve.at(6.0) - 1.5f) < 1e-6f && curve.at(-1.0) == 0.0f && curve.at(20.0) == 2.0f);
+            curve.amount = 0.5f;
+            assert(std::abs(curve.at(6.0) - 0.75f) < 1e-6f);
+        }
+        int early = 0, late = 0, writtenEarly = 0, writtenLate = 0;
+        for(int i = 0; i < 80; ++i) {
+            newPass();
+            set(1.0f); const auto written = shown(0);
+            set(1.0f, 0, 0, {}, {}, {{0.0, 0.0f}, {8.0, 2.0f}}); const auto curved = shown(0);
+            assert(curved[0] == 0);   // (density 0 on the first beat)
+            for(int n = 0; n < 16; ++n) {
+                if(n < 8) { assert(!curved[n] || written[n]); early += curved[n]; writtenEarly += written[n]; }
+                else { assert(curved[n] || !written[n]); late += curved[n]; writtenLate += written[n]; }
+            }
+        }
+        std::cerr << "DENSITY curve: first half " << early << " of " << writtenEarly << " written, second half " << late << " of " << writtenLate << "\n";
+        assert(early < writtenEarly * 0.5 && late > writtenLate * 1.3);
+        // The pass on show is what plays, with a curve: a thinned note (beat 1.5, density 0.375), a filled one
+        // (beat 6.5, 1.625), and a certain part's note that only Density can hold back (and says so).
+        {
+            int agree = 0, heardLow = 0, heardHigh = 0, blamed = 0, partHeard = 0;
+            for(int i = 0; i < 240; ++i) {
+                const double beat = i % 2 == 0 ? 1.75 : 6.75;
+                const size_t note = i % 2 == 0 ? 3 : 13;
+                set(1.0f, 0, 0, {}, {}, {{0.0, 0.0f}, {8.0, 2.0f}});
+                stage.transport->pause(); stage.transport->seekToBeat(beat); gates[0] = 0.0f; gates[1] = 0.0f; piece.update();
+                const auto melody = piece.pianoPassNotes(seq, *piece.getTrack(tracks[0]), *piece.getClip(tracks[0], clips[0]), *piece.getLane(tracks[0], clips[0], lanes[0]), 0);
+                const auto part = piece.pianoPassNotes(seq, *piece.getTrack(tracks[1]), *piece.getClip(tracks[1], clips[1]), *piece.getLane(tracks[1], clips[1], lanes[1]), 0);
+                stage.transport->play(); piece.update(); piece.applyAutomation();
+                const bool on = gates[0].get() > 0.5f, partOn = gates[1].get() > 0.5f;
+                agree += melody[note].sounds == on && part[note].sounds == partOn;
+                (i % 2 == 0 ? heardLow : heardHigh) += on;
+                partHeard += partOn;
+                assert(part[note].sounds || part[note].why == 5);
+                assert(melody[note].sounds || melody[note].why == 1 || melody[note].why == 5);
+                blamed += !part[note].sounds;
+            }
+            std::cerr << "DENSITY forecast: agrees " << agree << " of 240; heard at density 0.375: " << heardLow << ", at 1.625: " << heardHigh
+                      << " of 120; the certain part held back by Density " << blamed << " times\n";
+            assert(agree == 240 && heardLow > 8 && heardLow < 40 && heardHigh > 82 && heardHigh < 112 && blamed > 40 && blamed < 110);
+            stage.transport->pause(); piece.update();
+        }
+        // On clips: the whole clip is in or out, the clip says Density held it back, and that is what plays.
+        {
+            int agree = 0, out = 0;
+            for(int i = 0; i < 160; ++i) {
+                set(0.5f, 1);
+                stage.transport->pause(); stage.transport->seekToBeat(1.75); gates[1] = 0.0f; piece.update();
+                bool byDensity = false;
+                const bool plays = piece.clipPlaysInPass(seq, *piece.getTrack(tracks[1]), *piece.getClip(tracks[1], clips[1]), &byDensity);
+                const auto part = piece.pianoPassNotes(seq, *piece.getTrack(tracks[1]), *piece.getClip(tracks[1], clips[1]), *piece.getLane(tracks[1], clips[1], lanes[1]), 0);
+                assert(byDensity == !plays);
+                for(const auto& played : part) assert(played.sounds == plays && (plays || played.why == 5));
+                stage.transport->play(); piece.update(); piece.applyAutomation();
+                agree += (gates[1].get() > 0.5f) == plays; out += !plays;
+            }
+            std::cerr << "DENSITY clips: the clip held back " << out << " of 160, playback agrees " << agree << "\n";
+            assert(agree == 160 && out > 55 && out < 105);
+            stage.transport->pause(); piece.update();
+        }
+        // Phrases of a track's own (2 beats: 4 notes each): below 1 whole phrases are held back, nested, and say so.
+        {
+            piece.getTrack(tracks[2])->phraseMin = 2.0; piece.getTrack(tracks[2])->phraseMax = 2.0;
+            int fewer = 0;
+            for(int i = 0; i < 60; ++i) {
+                newPass();
+                set(0.4f, 1); const auto low = shown(2);
+                const auto why = piece.pianoPassNotes(seq, *piece.getTrack(tracks[2]), *piece.getClip(tracks[2], clips[2]), *piece.getLane(tracks[2], clips[2], lanes[2]), 0);
+                set(0.8f, 1); const auto mid = shown(2);
+                set(1.0f, 1); assert(count(shown(2)) == 16);
+                assert(within(low, mid));
+                for(int n = 0; n < 16; n += 4) assert(low[n] == low[n + 1] && low[n] == low[n + 2] && low[n] == low[n + 3]);
+                for(const auto& played : why) assert(played.sounds || played.why == 5);
+                fewer += count(low) < count(mid);
+            }
+            assert(fewer > 20);
+            piece.getTrack(tracks[2])->phraseMin = 0.0; piece.getTrack(tracks[2])->phraseMax = 0.0;
+        }
+        // Filling a clip its own chance left out; one whose chance is 0 stays out.
+        {
+            int written = 0, filled = 0;
+            for(int i = 0; i < 120; ++i) {
+                newPass();
+                piece.getClip(tracks[3], clips[3])->chance = 0.5f;
+                set(1.0f, 1); const bool plays = piece.clipPlaysInPass(seq, *piece.getTrack(tracks[3]), *piece.getClip(tracks[3], clips[3]));
+                set(1.6f, 1); const bool more = piece.clipPlaysInPass(seq, *piece.getTrack(tracks[3]), *piece.getClip(tracks[3], clips[3]));
+                assert(more || !plays);
+                assert(count(shown(3)) == (more ? 16 : 0));
+                written += plays; filled += more;
+                piece.getClip(tracks[3], clips[3])->chance = 0.0f;
+                set(2.0f, 1); assert(!piece.clipPlaysInPass(seq, *piece.getTrack(tracks[3]), *piece.getClip(tracks[3], clips[3])));
+            }
+            piece.getClip(tracks[3], clips[3])->chance = 1.0f;
+            std::cerr << "DENSITY fill: the clip plays " << written << " of 120 as written, " << filled << " at 1.6\n";
+            assert(written > 40 && written < 80 && filled > written + 15);
+        }
+        // Relax: Part 1 avoids Part 3 (always there): filling alone leaves it held back, with Relax it lets some through.
+        {
+            assert(piece.setTrackRelation(seq, tracks[1], tracks[3], 0));
+            int strict = 0, relaxed = 0;
+            for(int i = 0; i < 40; ++i) {
+                newPass();
+                set(1.5f, 0); strict += count(shown(1));
+                set(1.5f, 0, 0, {}, {}, {}, true); relaxed += count(shown(1));
+                // (below 1 it changes nothing; Part 3 immune there, or its thinned notes would leave room)
+                set(0.9f, 0, 0, {tracks[3]}, {}, {}, true); assert(count(shown(1)) == 0);
+            }
+            std::cerr << "DENSITY relax: " << strict << " notes at 1.5, " << relaxed << " of " << 40 * 16 << " with Relax\n";
+            assert(strict == 0 && relaxed > 40 * 16 * 0.38 && relaxed < 40 * 16 * 0.62);
+            assert(piece.setTrackRelation(seq, tracks[1], tracks[3], -1));
+        }
+        // ---- A Wave track in the dialogue: one decision per clip, where it starts, the same in the pass on show
+        //      and in what the audio backend is told.
+        {
+            WaveProbe audio;
+            piece.addWaveAudioProvider(&audio);
+            const auto wave = piece.createWaveTrack("Hits");
+            const auto early = piece.createClip(wave, "Hit", 2, 1), late = piece.createClip(wave, "Hit", 6, 1);
+            set(1.0f);
+            auto forecast = [&](const std::string& clip, bool* byDensity = nullptr) {
+                return piece.clipPlaysInPass(seq, *piece.getTrack(wave), *piece.getClip(wave, clip), byDensity);
+            };
+            // (the forecast while stopped, then what plays inside each clip)
+            auto heard = [&](const std::string& clip, double beat) {
+                stage.transport->seekToBeat(beat); stage.transport->play(); piece.update();
+                const bool on = audio.active[clip];
+                stage.transport->pause(); piece.update();
+                return on;
+            };
+            // Its own chance: half the passes, and the forecast is what plays. Nothing else set: as before.
+            {
+                piece.getClip(wave, early)->chance = 0.5f;
+                int agree = 0, played = 0;
+                for(int i = 0; i < 160; ++i) {
+                    newPass(2.5);
+                    const bool shownEarly = forecast(early), shownLate = forecast(late);
+                    assert(shownLate);
+                    stage.transport->play(); piece.update();
+                    agree += audio.active[early] == shownEarly && !audio.active[late]; played += shownEarly;
+                    stage.transport->seekToBeat(6.5); piece.update();   // (the same pass? a seek is a new one: only the certain clip is asked)
+                    assert(audio.active[late]);
+                }
+                std::cerr << "WAVE chance: plays " << played << " of 160, playback agrees " << agree << "\n";
+                assert(agree == 160 && played > 55 && played < 105);
+                piece.getClip(wave, early)->chance = 1.0f;
+            }
+            // Answer: Part 1 sounds over beats 0..1.75 only. The clip at 2 comes after it (it sounded 2 beats
+            // before, not now); the one at 6 has nothing to answer.
+            {
+                piece.getLane(tracks[1], clips[1], lanes[1])->pianoNotes = {{0, 1.75, 61, 1.0f, 1.0f}};
+                assert(piece.setTrackRelation(seq, wave, tracks[1], 2));
+                for(int i = 0; i < 20; ++i) {
+                    newPass(2.5);
+                    assert(forecast(early) && !forecast(late));
+                    assert(heard(early, 2.5) && !heard(late, 6.5));
+                }
+                // (Avoid, read the same way: the other way round at beat 0.5 would be silence; here Part 1 is
+                // silent at both starts, so both play.)
+                assert(piece.setTrackRelation(seq, wave, tracks[1], 0));
+                newPass(2.5); assert(forecast(early) && forecast(late));
+                assert(piece.setTrackRelation(seq, wave, tracks[1], -1));
+            }
+            // A piano track that avoids the Wave track's clips is silent while one plays, and only then.
+            {
+                assert(piece.setTrackRelation(seq, tracks[2], wave, 0) && piece.setTrackRelationReads(seq, tracks[2], wave, 1));
+                for(int i = 0; i < 20; ++i) {
+                    newPass();
+                    piece.getClip(wave, early)->chance = 1.0f; piece.setClipMuted(wave, late, false);
+                    auto part = shown(2);
+                    for(int n = 0; n < 16; ++n) assert(part[n] == ((n == 4 || n == 5 || n == 12 || n == 13) ? 0 : 1));
+                    // (a clip that does not play in the pass is not there)
+                    piece.getClip(wave, early)->chance = 0.0f; piece.setClipMuted(wave, late, true);
+                    part = shown(2);
+                    assert(count(part) == 16);
+                }
+                piece.getClip(wave, early)->chance = 1.0f; piece.setClipMuted(wave, late, false);
+                // (and its level reads 1 there: a Relation on the level does the same)
+                assert(piece.setTrackRelationReads(seq, tracks[2], wave, 0));
+                newPass();
+                { const auto part = shown(2); assert(part[4] == 0 && part[5] == 0 && part[3] == 1 && part[6] == 1); }
+                assert(piece.setTrackRelation(seq, tracks[2], wave, -1));
+            }
+            // Turns: a region that lists the Wave track and Part 3, one seat. A clip starts only with the floor.
+            {
+                const auto id = piece.addTurn(seq, 0, 8);
+                auto turn = *std::find_if(seq.turns.regions.begin(), seq.turns.regions.end(), [&](const auto& t) { return t.id == id; });
+                turn.stepBeats = 8; turn.weights = {{wave, {1.0f}}, {tracks[3], {1.0f}}};
+                assert(piece.setTurn(seq, turn));
+                int floor = 0;
+                for(int i = 0; i < 80; ++i) {
+                    newPass(2.5);
+                    const bool has = forecast(early);
+                    assert(has == forecast(late) && has == (count(shown(3)) == 0));
+                    stage.transport->play(); piece.update();
+                    assert(audio.active[early] == has);
+                    floor += has;
+                }
+                assert(floor > 20 && floor < 60);
+                assert(piece.removeTurn(seq, id));
+            }
+            // Density on clips: 0 leaves no Wave clip, and says so; an immune Wave track plays.
+            for(int i = 0; i < 20; ++i) {
+                newPass(2.5);
+                set(0.0f, 1);
+                bool byDensity = false;
+                assert(!forecast(early, &byDensity) && byDensity && !heard(early, 2.5));
+                set(0.0f, 1, 0, {wave});
+                assert(forecast(early, &byDensity) && !byDensity && heard(early, 2.5));
+                set(1.0f);
+                assert(forecast(early) && heard(early, 2.5));
+            }
+            piece.removeWaveAudioProvider(&audio);
+        }
+        // The scheduler rolls with Density as the frame does: at 0 no note of Part 3 is sent, at 1 they are.
+        {
+            std::vector<ofxOceanodeScheduledParameterEvent> queued;
+            ofxOceanodeScheduling::registerParameterTarget(&gatePins[3], &piece, [&](const auto& event) { queued.push_back(event); return true; });
+            piece.setSchedulingEnabled(true); piece.setSchedulingLookaheadAdaptive(false); piece.setSchedulingLookaheadMs(500);
+            set(0.0f, 0);
+            stage.transport->pause(); piece.update();
+            stage.transport->seekToBeat(0); stage.transport->play(); piece.update(); piece.update();
+            for(const auto& event : queued) assert(event.value != "1");
+            stage.transport->pause(); piece.update();
+            queued.clear();
+            set(1.0f, 0);
+            stage.transport->seekToBeat(0); stage.transport->play(); piece.update(); piece.update();
+            assert(std::any_of(queued.begin(), queued.end(), [](const auto& event) { return event.value == "1"; }));
+            stage.transport->pause(); piece.update();
+            ofxOceanodeScheduling::unregisterOwner(&piece);
+            piece.setSchedulingEnabled(false);
+        }
+        // Saved and loaded; the default is not written; an edit is a step that undoes.
+        set(1.0f);
+        assert(piece.toJson().dump().find("\"density\"") == std::string::npos);
+        set(0.6f, 0, 1, {tracks[1]}, {tracks[3], tracks[2]}, {{4.0, 1.5f}, {0.0, 0.5f}}, true);
+        const auto kept = piece.toJson();
+        assert(kept.dump().find("\"density\"") != std::string::npos);
+        piece.fromJson(kept);
+        {
+            const auto& density = piece.editSequence().turns.density;
+            assert(std::abs(density.amount - 0.6f) < 1e-6f && density.acts == 0 && density.mode == 1 && density.relax);
+            assert(density.immune == std::vector<std::string>{tracks[1]} && (density.order == std::vector<std::string>{tracks[3], tracks[2]}));
+            assert(density.points.size() == 2 && density.points[0].first == 0.0 && density.points[0].second == 0.5f && density.points[1].first == 4.0);
+            auto& loaded = piece.editSequence();
+            piece.beginTimelineEdit(loaded);
+            auto edited = density; edited.amount = 1.4f;
+            assert(piece.setDensity(loaded, edited));
+            assert(piece.endTimelineEdit(loaded) && loaded.turns.density.amount == 1.4f);
+            assert(piece.undoTimelineEdit(loaded) && std::abs(loaded.turns.density.amount - 0.6f) < 1e-6f);
+        }
+    }
+    std::cout << "Piano Relation passed: Avoid, Follow, amount, level range, own probability, slides, a source by chance, clip chance, a missing track, persistence, Density (neutral, nesting, immune, one by one, a curve, the pass on show, clips, phrases, filling, Relax, Wave tracks, the scheduler, saved), the track's Relations (several at once, a chain, whole clips, two that hold one with each other, the whole clip, the swell, held notes, a muted track, phrases, Turns, Answer), the scheduler.\n";
     return 0;
 }
 '''

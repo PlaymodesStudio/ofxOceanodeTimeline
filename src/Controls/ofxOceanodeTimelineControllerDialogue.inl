@@ -10,6 +10,10 @@
 //    a thin row per track with notes, filled where the track sounds in this
 //    pass. Everything a pass decides is in it: turns, phrases, chances and
 //    what the tracks take from each other.
+//    Above them, a thin band: the Density curve (0 at the bottom, 2 at the
+//    top, a faint line at 1), drawn with double clicks and drags.
+//  - The Dialogue panel's Density section: the one control that thins or
+//    fills the whole piece, what it acts on and which tracks it leaves alone.
 //  - The Dialogue matrix, a window: tracks by tracks. A cell is how the
 //    row's track treats the column's (avoids, follows, answers), set with a
 //    click, and its shade is how often the two really sound together over
@@ -35,7 +39,8 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
     for(const auto& track : sequence.tracks) if(dialogueTrackHasNotes(track)) tracks.push_back(&track);
     const float turnsHeight = ImGui::GetFrameHeight() * 1.25f, ribbonRow = std::max(4.0f, 5.0f * scale);
     const float ribbonHeight = static_cast<float>(tracks.size()) * ribbonRow;
-    const float height = turnsHeight + ribbonHeight + 8.0f * scale;
+    const float densityHeight = ImGui::GetFrameHeight() * 1.2f;   // (the Density curve's band, above the Turns)
+    const float height = densityHeight + 3.0f * scale + turnsHeight + ribbonHeight + 8.0f * scale;
     ImGui::Dummy(ImVec2(contentWidth, height));
     const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
     const float zoneLeft = min.x + ofxOceanodeTimelineLaneEditorUi::kLabelWidth;
@@ -47,10 +52,18 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
     dl->AddRectFilled(min, max, IM_COL32(24, 26, 30, 255));
     dl->AddRectFilled(min, ImVec2(zoneLeft, max.y), IM_COL32(70, 120, 150, 70));
     dl->AddLine(ImVec2(zoneLeft - 1.0f, min.y), ImVec2(zoneLeft - 1.0f, max.y), IM_COL32(110, 180, 220, 190));
-    const float turnsTop = min.y + 2.0f * scale, ribbonTop = turnsTop + turnsHeight + 3.0f * scale;
+    const float densityTop = min.y + 2.0f * scale;
+    const float turnsTop = densityTop + densityHeight + 3.0f * scale, ribbonTop = turnsTop + turnsHeight + 3.0f * scale;
 
-    // ---- The left column: its name, a new region, the matrix.
+    // ---- The left column: the density at the playhead, its name, a new region, the matrix.
     ImGui::PushClipRect(min, ImVec2(zoneLeft, max.y), true);
+    {
+        const auto& density = sequence.turns.density;
+        char text[48];
+        std::snprintf(text, sizeof(text), "Density %.2f", density.at(playheadBeat));
+        dl->AddText(ImVec2(min.x + 4.0f, densityTop + (densityHeight - ImGui::GetFontSize()) * 0.5f),
+                    density.neutral() ? IM_COL32(150, 156, 164, 200) : IM_COL32(235, 200, 110, 255), text);
+    }
     ImGui::SetCursorScreenPos(ImVec2(min.x + 4.0f, turnsTop));
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Dialogue");
@@ -83,9 +96,82 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
 
     dl->PushClipRect(ImVec2(zoneLeft, min.y), max, true);
     const float visibleLeft = zoneLeft, visibleRight = max.x;
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    // ---- The Density curve: 0 at the bottom of its band, 2 at the top, a faint line at 1 (as written).
+    {
+        const auto& density = sequence.turns.density;
+        const float bandBottom = densityTop + densityHeight;
+        auto yOf = [&](float value) { return bandBottom - ofClamp(value, 0.0f, 2.0f) * 0.5f * densityHeight; };
+        auto valueOf = [&](float y) { return ofClamp((bandBottom - y) / densityHeight * 2.0f, 0.0f, 2.0f); };
+        dl->AddRectFilled(ImVec2(visibleLeft, densityTop), ImVec2(visibleRight, bandBottom), IM_COL32(32, 34, 40, 255));
+        dl->AddLine(ImVec2(visibleLeft, yOf(1.0f)), ImVec2(visibleRight, yOf(1.0f)), IM_COL32(255, 255, 255, 38));
+        const ImU32 ink = IM_COL32(235, 200, 110, 255), faint = IM_COL32(235, 200, 110, 110);
+        const float scaleBy = density.amount * density.live;
+        // What plays (the curve times Amount and the Density router), then the curve as drawn where they differ.
+        auto line = [&](float by, ImU32 color, float thickness) {
+            if(density.points.empty()) { dl->AddLine(ImVec2(visibleLeft, yOf(by)), ImVec2(visibleRight, yOf(by)), color, thickness); return; }
+            dl->AddLine(ImVec2(visibleLeft, yOf(density.points.front().second * by)), ImVec2(xOf(density.points.front().first), yOf(density.points.front().second * by)), color, thickness);
+            for(size_t n = 0; n + 1 < density.points.size(); ++n)
+                dl->AddLine(ImVec2(xOf(density.points[n].first), yOf(density.points[n].second * by)),
+                            ImVec2(xOf(density.points[n + 1].first), yOf(density.points[n + 1].second * by)), color, thickness);
+            dl->AddLine(ImVec2(xOf(density.points.back().first), yOf(density.points.back().second * by)), ImVec2(visibleRight, yOf(density.points.back().second * by)), color, thickness);
+        };
+        if(scaleBy != 1.0f || density.points.empty()) line(scaleBy, density.points.empty() && scaleBy == 1.0f ? faint : ink, 1.5f);
+        if(!density.points.empty()) line(1.0f, scaleBy != 1.0f ? faint : ink, scaleBy != 1.0f ? 1.0f : 1.5f);
+        // Its points: double-click the band for a new one, drag one (Alt: off the grid), right-click one to delete it.
+        const bool bandHovered = ImGui::IsWindowHovered() && mouse.x >= zoneLeft && mouse.x <= max.x && mouse.y >= densityTop && mouse.y <= bandBottom;
+        const float grab = 6.0f * scale;
+        int hoveredPoint = -1;
+        for(size_t n = 0; n < density.points.size(); ++n) {
+            const ImVec2 at(xOf(density.points[n].first), yOf(density.points[n].second));
+            const bool over = bandHovered && dialogueDensityDragPoint < 0 && std::abs(mouse.x - at.x) <= grab && std::abs(mouse.y - at.y) <= grab;
+            if(over && hoveredPoint < 0) hoveredPoint = static_cast<int>(n);
+            const bool lit = hoveredPoint == static_cast<int>(n) || dialogueDensityDragPoint == static_cast<int>(n);
+            dl->AddCircleFilled(at, (lit ? 4.5f : 3.5f) * scale, lit ? IM_COL32(255, 255, 255, 255) : ink);
+        }
+        const double snap = std::max(1.0 / 4.0, effectiveRulerSnapBeats > 0.0 ? effectiveRulerSnapBeats : 1.0);
+        const bool freeHand = ImGui::GetIO().KeyAlt;
+        auto snapped = [&](double beat) { return freeHand ? beat : std::round(beat / snap) * snap; };
+        // (a value close to 1 lands on it)
+        auto settled = [&](float value) { return !freeHand && std::abs(value - 1.0f) < 0.06f ? 1.0f : value; };
+        if(dialogueDensityDragPoint >= 0) {
+            if(!ImGui::IsMouseDown(ImGuiMouseButton_Left) || dialogueDensityDragPoint >= static_cast<int>(density.points.size())) dialogueDensityDragPoint = -1;
+            else {
+                auto edited = density;
+                const size_t n = static_cast<size_t>(dialogueDensityDragPoint);
+                // (between its neighbours: the points keep their order)
+                const double low = n > 0 ? edited.points[n - 1].first : 0.0;
+                const double high = n + 1 < edited.points.size() ? edited.points[n + 1].first : std::numeric_limits<double>::max();
+                edited.points[n].first = std::max(low, std::min(high, snapped(beatOf(mouse.x))));
+                edited.points[n].second = settled(valueOf(mouse.y));
+                if(edited.points[n] != density.points[n]) timeline.setDensity(sequence, edited);
+                ImGui::SetTooltip("Beat %.2f: density %.2f", sequence.turns.density.points[n].first, sequence.turns.density.points[n].second);
+            }
+        } else if(hoveredPoint >= 0) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("Beat %.2f: density %.2f\nDrag to move (Alt: off the grid), right-click to delete.",
+                              density.points[static_cast<size_t>(hoveredPoint)].first, density.points[static_cast<size_t>(hoveredPoint)].second);
+            if(ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                auto edited = density;
+                edited.points.erase(edited.points.begin() + hoveredPoint);
+                timeline.beginTimelineEdit(sequence);
+                timeline.setDensity(sequence, edited);
+            } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                dialogueDensityDragPoint = hoveredPoint;
+                timeline.beginTimelineEdit(sequence);
+            }
+        } else if(bandHovered) {
+            if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                auto edited = density;
+                edited.points.emplace_back(snapped(beatOf(mouse.x)), settled(valueOf(mouse.y)));
+                timeline.beginTimelineEdit(sequence);
+                timeline.setDensity(sequence, edited);
+            } else if(density.points.empty())
+                ImGui::SetTooltip("The Density curve: double-click to add a point.\n1 (the line) plays the piece as written, lower thins it, higher fills it.");
+        }
+    }
     // ---- Turns regions: who has the floor at each step of the pass on show.
     std::string hoveredTurn;
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
     const bool rowHovered = ImGui::IsWindowHovered() && mouse.x >= zoneLeft && mouse.x <= max.x && mouse.y >= turnsTop && mouse.y <= turnsTop + turnsHeight;
     for(const auto& turn : sequence.turns.regions) {
         const float x1 = xOf(turn.startBeat), x2 = xOf(turn.startBeat + turn.durationBeats);
@@ -268,8 +354,94 @@ void ofxOceanodeTimelineController::drawDialogueTurnEditor(ofxOceanodeTimelineMa
     }
 }
 
+// The timeline's Density (in the Dialogue panel): its amount, what it acts on, how the tracks leave, and the
+// tracks it leaves alone. Its curve is drawn in the Dialogue row.
+void ofxOceanodeTimelineController::drawDialogueDensity(ofxOceanodeTimelineManager& timeline) {
+    auto& sequence = scope(timeline);
+    auto density = sequence.turns.density;
+    bool changed = false;
+    const float scale = ImGui::GetFontSize() / 13.0f;
+    const float sliderWidth = 150.0f * scale;
+    ImGui::TextDisabled("Density: thin or fill the whole piece");
+    ImGui::SetNextItemWidth(sliderWidth);
+    changed |= ImGui::SliderFloat("Amount", &density.amount, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    {
+        // (a mark at 1, the middle of the slider)
+        const ImVec2 sliderMin = ImGui::GetItemRectMin(), sliderMax = ImGui::GetItemRectMax();
+        const float x = sliderMin.x + sliderWidth * 0.5f;
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(x, sliderMin.y), ImVec2(x, sliderMin.y + 3.0f * scale), IM_COL32(255, 255, 255, 170));
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(x, sliderMax.y - 3.0f * scale), ImVec2(x, sliderMax.y), IM_COL32(255, 255, 255, 170));
+    }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("1 plays the piece as written. Below 1 thins it, above 1 fills the gaps chance left.\nWhat plays at a lower value also plays at a higher one.\nMultiplies the curve drawn in the Dialogue row.");
+    ImGui::SameLine();
+    if(ImGui::SmallButton("1##densityReset")) { density.amount = 1.0f; changed = true; }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Back to 1: as written.");
+    if(density.live != 1.0f) ImGui::TextDisabled("x %.2f from the Density router", density.live);
+    ImGui::SetNextItemWidth(sliderWidth);
+    changed |= ImGui::Combo("Acts on", &density.acts, "Notes\0Clips and phrases\0Both\0");
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Notes: single notes drop out or come back.\nClips and phrases: whole clips (or a track's own phrases) do.\nBoth: the two at once, so it thins faster.");
+    ImGui::SetNextItemWidth(sliderWidth);
+    changed |= ImGui::Combo("Mode", &density.mode, "Evenly\0One by one\0");
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Evenly: every track thins at the same rate.\nOne by one: below 1 the tracks leave one at a time, in the order below\n(the bottom one first), each fading out before the next starts to.");
+    changed |= ImGui::Checkbox("Relax", &density.relax);
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Above 1, tracks that avoid each other avoid each other less, so they start to overlap\n(at 2 they do not avoid each other at all). Off: filling never breaks an Avoid.");
+    if(!density.points.empty()) {
+        ImGui::SameLine();
+        if(ImGui::SmallButton("Clear curve")) { density.points.clear(); changed = true; }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Removes the %d points of the curve in the Dialogue row.", static_cast<int>(sequence.turns.density.points.size()));
+    } else ImGui::TextDisabled("Curve: double-click the band over the Turns.");
+    ImGui::SeparatorText("Tracks");
+    // The tracks it touches in the order they leave (the last to leave on top), then the immune ones.
+    std::vector<std::string> shownIds = ofxOceanodeTimelineDensityRanks(sequence);
+    const size_t ranked = shownIds.size();
+    {
+        ofxOceanodeTimelineDensity none;
+        for(const auto& track : sequence.tracks)
+            if(density.isImmune(track.id) && ofxOceanodeTimelineDensityTouches(none, track)) shownIds.push_back(track.id);
+    }
+    if(shownIds.empty()) ImGui::TextDisabled("No track with notes in this timeline.");
+    int moveFrom = -1, moveTo = -1;
+    for(size_t n = 0; n < shownIds.size(); ++n) {
+        const auto* track = timeline.getTrack(sequence, shownIds[n]);
+        if(track == nullptr) continue;
+        ImGui::PushID(track->id.c_str());
+        bool immune = n >= ranked;
+        if(ImGui::Checkbox("##immune", &immune)) {
+            changed = true;
+            if(immune) density.immune.push_back(track->id);
+            else density.immune.erase(std::remove(density.immune.begin(), density.immune.end(), track->id), density.immune.end());
+        }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Immune: Density never touches this track (a pad that should always be there).");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(density.mode != 1 || n >= ranked);
+        ImGui::BeginDisabled(n == 0);
+        if(ImGui::ArrowButton("##up", ImGuiDir_Up)) { moveFrom = static_cast<int>(n); moveTo = static_cast<int>(n) - 1; }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, 2.0f);
+        ImGui::BeginDisabled(n + 1 >= ranked);
+        if(ImGui::ArrowButton("##down", ImGuiDir_Down)) { moveFrom = static_cast<int>(n); moveTo = static_cast<int>(n) + 1; }
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("One by one: the order the tracks leave in. The top one leaves last, the bottom one first.");
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImVec4(track->color.r / 255.0f, track->color.g / 255.0f, track->color.b / 255.0f, n >= ranked ? 0.45f : 1.0f), "%s", track->name.c_str());
+        if(n >= ranked) { ImGui::SameLine(); ImGui::TextDisabled("immune"); }
+        else if(density.mode == 1 && ranked > 1 && (n == 0 || n + 1 == ranked)) { ImGui::SameLine(); ImGui::TextDisabled(n == 0 ? "leaves last" : "leaves first"); }
+        ImGui::PopID();
+    }
+    if(moveFrom >= 0 && moveTo >= 0 && moveTo < static_cast<int>(ranked)) {
+        // (the whole order, as shown, with the two swapped)
+        std::vector<std::string> order(shownIds.begin(), shownIds.begin() + static_cast<std::ptrdiff_t>(ranked));
+        std::swap(order[static_cast<size_t>(moveFrom)], order[static_cast<size_t>(moveTo)]);
+        density.order = std::move(order);
+        changed = true;
+    }
+    if(changed) { timeline.beginTimelineEdit(sequence); timeline.setDensity(sequence, density); }
+}
+
 // The Dialogue panel, under the tracks while the Dialogue row is selected (where a track shows its graph): the
-// selected Turns region's settings on the left, the matrix on the right.
+// timeline's Density on the left, the selected Turns region's settings, the matrix on the right.
 float ofxOceanodeTimelineController::dialoguePanelHeight() const {
     const float scale = ImGui::GetFontSize() / 13.0f;
     const float bar = ImGui::GetFrameHeight() + 4.0f * scale;
@@ -286,10 +458,14 @@ void ofxOceanodeTimelineController::drawDialoguePanel(ofxOceanodeTimelineManager
     if(ImGui::ArrowButton("##foldDialoguePanel", channelPanelOpen ? ImGuiDir_Down : ImGuiDir_Right)) channelPanelOpen = !channelPanelOpen;
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Dialogue: Turns and who plays with whom");
+    ImGui::TextUnformatted("Dialogue: Density, Turns and who plays with whom");
     if(channelPanelOpen) {
         ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + 4.0f));
-        const float left = std::min(width * 0.45f, 520.0f * scale);
+        ImGui::BeginChild("##dialogueDensity", ImVec2(std::min(width * 0.24f, 320.0f * scale), 0.0f), true, ImGuiWindowFlags_HorizontalScrollbar);
+        drawDialogueDensity(timeline);
+        ImGui::EndChild();
+        ImGui::SameLine();
+        const float left = std::min(width * 0.34f, 480.0f * scale);
         ImGui::BeginChild("##dialogueTurns", ImVec2(left, 0.0f), true, ImGuiWindowFlags_HorizontalScrollbar);
         drawDialogueTurnEditor(timeline);
         ImGui::EndChild();

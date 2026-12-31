@@ -787,6 +787,13 @@ void ofxOceanodeTimelineManager::syncPlayer(Player& player) {
         player.sourceSignature = signature;
         reapplyTransients(player);
     }
+    // The live Density (the "Density" router's value) is not content: the copy takes it as it moves, and
+    // rolls again.
+    if(engine.playedSequence.turns.density.live != sequence->turns.density.live) {
+        engine.playedSequence.turns.density.live = sequence->turns.density.live;
+        engine.playback.clearRolls();
+        engine.invalidateSchedule();
+    }
     switch(player.source) {
         case ClockSource::Global: {
             // The global transport's tempo (and tempo lane, to look ahead

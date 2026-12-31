@@ -125,6 +125,16 @@ private:
         double beat = 0.0;
     };
     std::vector<AudioFileDrop> pendingAudioDrops;
+    // One audio file dropped on a Wave clip that is already there: asked whether it
+    // replaces that clip's sample (its place, length, chance and fades stay) or
+    // becomes a new clip. Answered in a small window, next draw.
+    struct WaveDropQuestion {
+        std::string trackId, clipId, path;
+        double beat = 0.0;
+        bool ask = false;      // open the window this frame
+    };
+    WaveDropQuestion waveDropQuestion;
+    void drawWaveDropQuestion(ofxOceanodeTimelineManager& timeline);
 
     const std::vector<std::string>& patchTargetPaths() const;
     // (One list per canvas: the timeline shown and those unfolded in it
@@ -1282,12 +1292,14 @@ private:
     void drawDialogueRow(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineEditorView& view, float contentWidth, double playheadBeat);
     void drawDialogueMatrix(ofxOceanodeTimelineManager& timeline);
     void drawDialogueTurnEditor(ofxOceanodeTimelineManager& timeline);
+    void drawDialogueDensity(ofxOceanodeTimelineManager& timeline);
     void drawDialoguePanel(ofxOceanodeTimelineManager& timeline, float height);
     float dialoguePanelHeight() const;
     bool dialogueSelected = false;   // the Dialogue row is what is selected: its panel shows under the tracks
     std::string dialogueTurnToEdit, dialogueTurnEdited, dialogueDragTurn, dialogueDetailsTrack;
     bool dialogueDragResizes = false, dialogueMatrixOpen = false;
     double dialogueDragOffset = 0.0;
+    int dialogueDensityDragPoint = -1;   // the point of the Density curve being dragged in the Dialogue row
     ofxOceanodeTimelineManager::DialogueStatistics dialogueStats;
     uint64_t dialogueStatsStamp = 0;
     float dialogueStatsDue = 0.0f;

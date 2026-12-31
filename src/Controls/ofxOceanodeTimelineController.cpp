@@ -1498,6 +1498,7 @@ void ofxOceanodeTimelineController::draw() {
         }
     }
     importDroppedAudio(timeline);
+    drawWaveDropQuestion(timeline);   // a file dropped on a clip: replace its sample, or a new clip
     beginHistoryGesture(timeline);
     // The scope bar stays open: the shown timeline's transport is drawn on
     // its row below, after the name, before endScopeBar().

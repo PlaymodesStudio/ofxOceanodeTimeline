@@ -5247,7 +5247,7 @@ bool ofxOceanodeTimelineManager::applyLaneTrackSolos(double beat) {
                    !laneAudible(clip, lane)) continue;
                 driven = true;
                 // A clip its chance roll left out rests: the solo is off.
-                if(isClipChanceSilenced(clip) || ofxOceanodeTimelineLaneChanceSilenced(lane, playContext) || lane.multiGateRows.empty() ||
+                if(ofxOceanodeTimelineClipSilenced(&playedSequence, track, clip, playContext) || ofxOceanodeTimelineLaneChanceSilenced(lane, playContext) || lane.multiGateRows.empty() ||
                    !ofxOceanodeTimelineLaneCoversBeat(clip, lane, beat)) continue;
                 const double sourceBeat = ofxOceanodeTimelineClipTime::timelineToSourceBeat(clip, beat);
                 on = on || evaluateMultiGateRow(lane.multiGateRows.front(), sourceBeat, 0.0,
@@ -7250,7 +7250,7 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
                     // Read faster where the sequence plays faster (its map's ratio).
                     const double sourcePerTimelineBeat = sourcePerBeat / map.ratio;
                     const double localBeat = beat - clip.startBeat;
-                    const bool active = playing && trackAudible && !clip.muted && !ofxOceanodeTimelineClipChanceSilenced(clip, context) && localBeat >= -kEpsilon && localBeat < visibleDuration - kEpsilon;
+                    const bool active = playing && trackAudible && !clip.muted && !waveClipHeldBack(context, sequence, track, clip) && localBeat >= -kEpsilon && localBeat < visibleDuration - kEpsilon;
                     const double waveSourceBeat = active
                         ? ofClamp(localBeat * sourcePerBeat, 0.0, playedDuration) : 0.0;
                     const float volume = ofClamp(evaluateWaveClipVolume(track, clip, beat), 0.0f, 4.0f);
