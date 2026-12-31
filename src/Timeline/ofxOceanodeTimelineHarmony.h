@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <deque>
 #include <cstdint>
 #include <functional>
 #include <sstream>
@@ -42,6 +43,16 @@ inline harmonybox::Key keyAt(const Data& h, double beat) {
     return key;
 }
 
+// The scale of the key at a beat, where it is one of its own (ofxOceanodeTimelineHarmonyKey::scale): nullptr, the mode's.
+inline const std::vector<int>* keyScaleAt(const Data& h, double beat) {
+    const std::vector<int>* scale = nullptr;
+    for(const auto& k : h.keys) {
+        if(k.beat > beat + 1e-9) break;
+        scale = k.scale.empty() ? nullptr : &k.scale;
+    }
+    return scale;
+}
+
 inline const ChordData* chordAt(const Data& h, double beat) {
     for(const auto& c : h.chords)
         if(beat >= c.beat - 1e-9 && beat < c.beat + c.length - 1e-9) return &c;
@@ -52,7 +63,7 @@ inline const ChordData* chordAt(const Data& h, double beat) {
 
 struct ScaleType { const char* name; std::vector<int> steps; std::vector<const char*> aliases; };
 inline const std::vector<ScaleType>& scaleTypes() {
-    static const std::vector<ScaleType> list = {
+    static const std::vector<ScaleType> builtIn = {
         {"major", {0, 2, 4, 5, 7, 9, 11}, {"ionian"}},
         {"dorian", {0, 2, 3, 5, 7, 9, 10}, {}},
         {"phrygian", {0, 1, 3, 5, 7, 8, 10}, {}},
@@ -74,8 +85,43 @@ inline const std::vector<ScaleType>& scaleTypes() {
         {"half-whole", {0, 1, 3, 4, 6, 7, 9, 10}, {"halfwhole", "hwdiminished", "dominantdiminished"}},
         {"chromatic", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {}},
     };
-    return list;
+    // With the scales of the Pitchclass bank (scales.txt, the list SC Pitch and ChordBox read), once it is
+    // loaded: every scale there whose name the list does not have yet. Their notes are folded into one octave.
+    static std::vector<ScaleType> all = builtIn;
+    static std::deque<std::string> names;
+    static size_t bankSize = 0;
+    const auto& bank = ofxOceanodeChordNames::shared().scaleLibrary;
+    if(bank.size() != bankSize) {
+        bankSize = bank.size();
+        std::vector<ScaleType> merged = builtIn;
+        names.clear();
+        auto key = [](const std::string& text) {
+            std::string out;
+            for(char ch : text) if(std::isalnum(static_cast<unsigned char>(ch))) out += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            return out;
+        };
+        for(const auto& item : bank) {
+            std::vector<int> steps{0};
+            bool whole = true;
+            for(float v : item.values) { whole = whole && std::abs(v - std::round(v)) < 1e-4f; steps.push_back(((static_cast<int>(std::lround(v)) % 12) + 12) % 12); }
+            std::sort(steps.begin(), steps.end());
+            steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+            if(!whole || steps.size() < 2 || item.name.empty()) continue;
+            const std::string k = key(item.name);
+            bool known = false;
+            for(const auto& type : merged) {
+                known = known || key(type.name) == k;
+                for(const char* alias : type.aliases) known = known || k == alias;
+            }
+            if(known) continue;
+            names.push_back(item.name);
+            merged.push_back({names.back().c_str(), steps, {}});
+        }
+        all = std::move(merged);
+    }
+    return all;
 }
+
 // A word as the scale lookup reads it: lower case, letters and digits only.
 inline std::string scaleKey(const std::string& text) {
     std::string out;
@@ -422,9 +468,20 @@ inline void placeChords(Data& h, std::vector<int> indices, const std::vector<Cho
 
 // A key from `beat` on (the one already there replaced).
 inline void putKey(Data& h, double beat, int tonic, int mode) {
+    // (the scale of its notes stays: the one of the key that was there, or sounding there)
+    std::vector<int> scale;
+    if(const auto* own = keyScaleAt(h, beat)) scale = *own;
     h.keys.erase(std::remove_if(h.keys.begin(), h.keys.end(), [&](const auto& k) { return std::abs(k.beat - beat) < 1e-6; }), h.keys.end());
-    h.keys.push_back({beat, harmonybox::pc(tonic), std::clamp(mode, 0, harmonybox::NUM_MODES - 1)});
+    h.keys.push_back({beat, harmonybox::pc(tonic), std::clamp(mode, 0, harmonybox::NUM_MODES - 1), scale});
     std::sort(h.keys.begin(), h.keys.end(), [](const auto& x, const auto& y) { return x.beat < y.beat; });
+}
+
+// The scale the key at `beat` reads its notes in (empty: its mode's), written on the key that starts there
+// (made there when none does).
+inline void putKeyScale(Data& h, double beat, const std::vector<int>& steps) {
+    const auto key = keyAt(h, beat);
+    putKey(h, beat, key.tonic, key.mode);
+    for(auto& k : h.keys) if(std::abs(k.beat - beat) < 1e-6) k.scale = steps;
 }
 
 // The key that starts at `beat` (or the one sounding there, begun at `beat`)
@@ -900,6 +957,12 @@ inline std::vector<int> followSteps(const Data& h, double beat, int as, int& roo
              : harmonybox::pc(chord->bass >= 0 && !chord->scale ? chord->bass : chord->root);
         for(int s = 0; s < 12; ++s) steps.push_back(s);
         return steps;
+    }
+    // (A key with a scale of its own for its notes: that scale, between chords and under them. A region that
+    // is itself a scale still says its own; the chord's tones stay the chord's.)
+    if(const auto* own = keyScaleAt(h, beat); own != nullptr && (chord == nullptr || (as == 1 && !chord->scale))) {
+        root = key.tonic;
+        return *own;
     }
     if(chord == nullptr) {
         root = key.tonic;
@@ -1524,7 +1587,10 @@ inline uint64_t soundingHash(const Data& h) {
     auto mix = [&r](uint64_t v) { r ^= v; r *= 1099511628211ULL; };
     mix(static_cast<uint64_t>(h.transpose + 100)); mix(static_cast<uint64_t>(h.degreeShift + 100));
     mix(static_cast<uint64_t>(h.inversion + 100)); mix(h.negative ? 2 : 1);
-    for(const auto& k : h.keys) { mix(static_cast<uint64_t>(std::llround(k.beat * 960.0))); mix(static_cast<uint64_t>(k.tonic * 16 + k.mode + 7)); }
+    for(const auto& k : h.keys) {
+        mix(static_cast<uint64_t>(std::llround(k.beat * 960.0))); mix(static_cast<uint64_t>(k.tonic * 16 + k.mode + 7));
+        for(int v : k.scale) mix(static_cast<uint64_t>(v + 301));
+    }
     auto mixFloat = [&mix](double x) { mix(static_cast<uint64_t>(std::llround(x * 960000.0))); };
     for(const auto& c : h.chords) {
         mix(static_cast<uint64_t>(std::llround(c.beat * 960.0)));

@@ -1510,7 +1510,9 @@ public:
     // A piano lane's notes in one repeat of that pass, as they play (a
     // generator's draw, mutations): which sound (chance, phrases, Relations)
     // and which swell (their level shape). Kept until the pass changes.
-    struct PianoPassNote { ofxOceanodeTimelinePianoNote note; bool sounds = true, swells = true; };
+    // why, for a note that does not sound: 1 its own chance (its PROB, the lane's curve, the track's Chance), 2 its
+    // phrase or clip did not play, 3 a Turn gave the floor to `by`, 4 the track `by` held it back (a Relation).
+    struct PianoPassNote { ofxOceanodeTimelinePianoNote note; bool sounds = true, swells = true; int why = 0; std::string by; };
     const std::vector<PianoPassNote>& pianoPassNotes(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track,
                                                       const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane, int64_t repeat) const;
     // Whether a clip plays at all in that pass (its chance; where a phrase is a clip, the track's phrase chance
@@ -1523,7 +1525,8 @@ public:
     // The network measured: over `passes` passes to come, how much of the time each track with notes sounds, and for
     // every pair how often they sound together compared with what chance alone would give (1: independent, 0: never
     // together, above 1: they go together). together is n x n, row-major. Costly: asked for when it is shown.
-    struct DialogueStatistics { std::vector<std::string> trackIds; std::vector<float> share, together; int passes = 0; };
+    // notes: how many notes of the track start in a pass, on average.
+    struct DialogueStatistics { std::vector<std::string> trackIds; std::vector<float> share, together, notes; int passes = 0; };
     DialogueStatistics dialogueStatistics(const ofxOceanodeTimelineSequence& sequence, int passes) const;
     // Moves whenever a pass could play differently: an edit, a chance control.
     uint64_t rollStamp() const;
@@ -2230,7 +2233,7 @@ private:
     bool pianoRepeatPlaysIn(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                             const std::string& laneId, int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& notes,
                             std::vector<uint8_t>& sounding, const ofxOceanodeTimelinePlayContext* context = nullptr,
-                            std::vector<uint8_t>* swells = nullptr) const;
+                            std::vector<uint8_t>* swells = nullptr, std::vector<std::pair<int, std::string>>* why = nullptr) const;
     // Whether a timeline, as kept here, follows the global transport (its
     // position, tempo and meter; its loop is its own): not free, and not
     // placed in another timeline.
@@ -2741,7 +2744,7 @@ private:
                              const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
                              int64_t repeat, double sourceBeat, float amountScale = 1.0f,
                              const ofxOceanodeTimelineTrack* owner = nullptr, int depth = 0, int acts = 0,
-                             const RelationAsk* ask = nullptr) const;
+                             const RelationAsk* ask = nullptr, std::string* blame = nullptr) const;
     // Whether a track's Relations on the whole clip (acts 1) keep this clip
     // from playing in this pass: one reading where it starts, one roll.
     bool pianoClipHeldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
@@ -2811,6 +2814,10 @@ private:
         // thing, and a reading back in time asks it again at every step.
         std::unordered_map<uint64_t, float> relationScales;
         uint64_t relationScalesEpoch = 0;
+        // The answers that met a tie, by who asked as well (the chain of askers): the same question from the
+        // same askers is not worked out twice.
+        std::unordered_map<uint64_t, float> relationScalesAsked;
+        std::unordered_map<uint64_t, std::pair<uint64_t, bool>> clipHeldBackAsked;
         // A track's own phrases in one pass: where each ends (pianoPhraseAt).
         std::unordered_map<PlayKey, std::pair<uint64_t, std::vector<double>>, PlayKeyHash> phraseEnds;
         // pianoPassNotes, by lane and repeat, with the pass and chance controls they were laid out for.
@@ -2818,7 +2825,7 @@ private:
         std::unordered_map<PlayKey, std::pair<uint64_t, std::vector<std::string>>, PlayKeyHash> turnWinners;
         struct PassNotes { uint64_t stamp = 0; std::vector<PianoPassNote> notes; };
         std::unordered_map<PlayKey, PassNotes, PlayKeyHash> passNotes;
-        void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); clipHeldBack.clear(); relationScales.clear(); phraseEnds.clear(); passNotes.clear(); turnWinners.clear(); }
+        void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); clipHeldBack.clear(); relationScales.clear(); relationScalesAsked.clear(); clipHeldBackAsked.clear(); phraseEnds.clear(); passNotes.clear(); turnWinners.clear(); }
     };
     mutable PlaybackState playback;
     uint64_t rollRevision = 0;   // counts invalidateEvaluationIndexes (rollStamp)

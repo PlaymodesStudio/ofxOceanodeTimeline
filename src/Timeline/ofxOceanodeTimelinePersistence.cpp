@@ -1069,7 +1069,10 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
         if(h.inversion != 0) harmony["inversion"] = h.inversion;
         if(h.negative) harmony["negative"] = true;
         if(h.glide >= 0.0f) harmony["glide"] = h.glide;
-        for(const auto& key : h.keys) harmony["keys"].push_back({{"beat", key.beat}, {"tonic", key.tonic}, {"mode", key.mode}});
+        for(const auto& key : h.keys) {
+            harmony["keys"].push_back({{"beat", key.beat}, {"tonic", key.tonic}, {"mode", key.mode}});
+            if(!key.scale.empty()) harmony["keys"].back()["scale"] = key.scale;
+        }
         for(const auto& chord : h.chords)
         {
             harmony["chords"].push_back({{"beat", chord.beat}, {"length", chord.length}, {"root", chord.root},
@@ -1112,7 +1115,11 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
         ofJson regions = ofJson::array();
         for(const auto& turn : sequence.turns.regions) {
             ofJson weights = ofJson::array();
-            for(const auto& entry : turn.weights) weights.push_back({entry.first, entry.second});
+            // (a row of one value is written as that value)
+            for(const auto& entry : turn.weights) {
+                if(entry.second.size() == 1) weights.push_back({entry.first, entry.second.front()});
+                else weights.push_back({entry.first, entry.second});
+            }
             regions.push_back({{"id", turn.id}, {"startBeat", turn.startBeat}, {"durationBeats", turn.durationBeats}, {"stepBeats", turn.stepBeats},
                                {"seats", turn.seats}, {"hold", turn.hold}, {"seed", turn.seed}, {"weights", weights}});
         }
@@ -1309,9 +1316,15 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 turn.hold = r.value("hold", false);
                 turn.seed = std::clamp(r.value("seed", 0), 0, 99999);
                 if(r.contains("weights") && r["weights"].is_array())
-                    for(const auto& w : r["weights"])
-                        if(w.is_array() && w.size() >= 2 && w[0].is_string() && w[1].is_number())
-                            turn.weights.emplace_back(w[0].get<std::string>(), ofClamp(w[1].get<float>(), 0.0f, 1.0f));
+                    for(const auto& w : r["weights"]) {
+                        if(!w.is_array() || w.size() < 2 || !w[0].is_string()) continue;
+                        std::vector<float> row;
+                        if(w[1].is_number()) row.push_back(ofClamp(w[1].get<float>(), 0.0f, 1.0f));
+                        else if(w[1].is_array())
+                            for(const auto& value : w[1]) if(value.is_number() && row.size() < 256) row.push_back(ofClamp(value.get<float>(), 0.0f, 1.0f));
+                        if(row.empty()) row.push_back(1.0f);
+                        turn.weights.emplace_back(w[0].get<std::string>(), std::move(row));
+                    }
                 if(!turn.id.empty()) sequence.turns.regions.push_back(std::move(turn));
             }
     }
@@ -1333,6 +1346,12 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 if(!k.is_object()) continue;
                 ofxOceanodeTimelineHarmonyKey key;
                 key.beat = k.value("beat", 0.0); key.tonic = k.value("tonic", 0); key.mode = k.value("mode", 0);
+                if(k.contains("scale") && k["scale"].is_array()) {
+                    for(const auto& v : k["scale"]) if(v.is_number()) key.scale.push_back(((static_cast<int>(std::lround(v.get<double>())) % 12) + 12) % 12);
+                    std::sort(key.scale.begin(), key.scale.end());
+                    key.scale.erase(std::unique(key.scale.begin(), key.scale.end()), key.scale.end());
+                    if(!key.scale.empty() && key.scale.front() != 0) key.scale.insert(key.scale.begin(), 0);
+                }
                 harmony.keys.push_back(key);
             }
         if(h.contains("chords") && h["chords"].is_array())

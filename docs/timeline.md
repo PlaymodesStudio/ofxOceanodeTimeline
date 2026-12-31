@@ -1461,12 +1461,16 @@ timeline is in. So the timeline shows exactly what will play, stopped or
 playing:
 
 - A clip on the timeline draws the notes of the pass: bright if they sound,
-  faint if a chance, a phrase or another track leaves them out, hollow if
-  their swell stays down. A clip (or a phrase of the track's own) that does
-  not play at all is darkened.
+  hollow if their swell stays down. A note that does not sound shows why:
+  in the colour of the track that holds it back (filled) or of the track
+  that has the floor in a Turns region (hollow); faint if its own chance
+  left it out, fainter if its phrase does not play. A clip (or a phrase of
+  the track's own) that does not play at all is darkened.
 - The roll shows the same: a generator that draws again in every pass
   (Random notes or Walk with Seed 0) shows the notes of the pass in place of
-  the written take, which dims and stays what you edit.
+  the written take, which dims and stays what you edit. A note left out is
+  outlined in the colour of the track that holds it back or has the floor,
+  and says why when the pointer is over it.
 
 The pass is laid out again when the loop wraps, on a seek or Stop, when a
 chance control moves, and when the timeline is edited. A track that is
@@ -1754,18 +1758,36 @@ other track count as full (never together). Every Piano Roll lane of the
 track takes them unless the lane has a Relation of its own. Saved as
 `"relations"` on the track (absent: none).
 
+### The scale of a key's notes
+
+A key on the Harmony track names the chords' numerals with its mode. The
+scale the tracks take their notes from can be another: right-click the key,
+**Notes scale**. **The mode's** is the key's own scale, bent to each chord;
+any scale of the list can replace it, and then it holds between chords and
+under them (a region that is itself a scale still says its own). Chromatic
+there keeps every note free while the chords still play.
+
+Every scale list (a key's Notes scale, a scale region, a generator's named
+scale) has the built-in scales and, with them, those of the Pitchclass bank
+(`scales.txt`, the list SC Pitch and ChordBox read).
+
 ### The Dialogue row, Turns and the matrix
 
 **Dialogue** in the ☰ menu shows a row under the Harmony track with two
 things in it.
 
 **Turns** regions (**+ Turns** adds one at the playhead; drag it to move it,
-its right edge to change its length, right-click to set it up). A region
-lists tracks, each with a weight. At every **Step** the weights are a
-lottery: the tracks that win its **Seats** have the floor, and the other
-tracks it lists start no note. A track the region does not list is left
-alone; when every weight is 0 nobody is held back. **Hold** makes one draw
-for the whole region; a **Seed** above 0 gives the same turns in every pass.
+its right edge to change its length; click it and its settings show in the
+panel under the tracks). A region
+lists tracks, each with a row of weights: a bar per step, dragged up and
+down, read round and round. A row's **Steps** is its length, so rows of
+different lengths drift against each other, and a row of one step is the
+same weight throughout. At every **Step** the weights there are a lottery:
+the tracks that win its **Seats** have the floor, and the other tracks it
+lists start no note. A track the region does not list is left alone; where
+every weight is 0 nobody is held back. With **Hold** the floor is drawn
+again only at a step whose weights differ from the step before; a **Seed**
+above 0 gives the same turns in every pass.
 Regions may overlap in time, for groups that draw independently. The region
 shows who has the floor at each step of the pass, before it plays. A track
 that is muted is out of the lottery, and a track that lost the floor is not
@@ -1775,7 +1797,11 @@ Under them, **who plays**: a thin row per track with notes, filled where the
 track sounds in this pass. It is the sum of everything: turns, phrases,
 chances and what the tracks take from each other.
 
-**Matrix** opens the network as a grid, tracks by tracks. A cell says how
+Click the Dialogue row to select it: its panel opens under the tracks,
+where a selected track shows its graph. On the left, the settings of the
+Turns region last clicked; on the right, the matrix.
+
+The **matrix** is the network as a grid, tracks by tracks. A cell says how
 the row's track treats the column's: click to go through none, avoids,
 follows, answers; right-click for the row track's chances in full. Each
 cell is shaded by how often the two really sound together over a number of

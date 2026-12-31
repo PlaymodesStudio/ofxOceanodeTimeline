@@ -307,6 +307,12 @@ in `PlaybackState::turnWinners`), `turnsHoldBack` makes every acts-0 `pianoRelat
 so playback, readers and the pass on show all see it. `dialogueStatistics` measures shares and pairwise co-occurrence over passes
 to come (it clears the remembered rolls after); `rollStamp` moves with edits and chance controls. UI:
 ofxOceanodeTimelineControllerDialogue.inl (the Dialogue row and the matrix window).
+Turns weights are rows per step (`weightAt`, `drawnAt` for Hold). `PianoPassNote::why/by` say what silenced a note
+(`pianoRepeatPlaysIn`'s `why`, `pianoRelationScale`'s `blame`). Answers that met a tie are kept per chain of askers
+(`relationScalesAsked`, `clipHeldBackAsked`): without that, rules on one grid re-asked the same questions without end.
+`ofxOceanodeTimelineHarmonyKey::scale` is a key's scale for its notes (`keyScaleAt`, `followSteps`); `scaleTypes()` adds the
+Pitchclass bank's scales (`ofxOceanodeChordNames::shared().scaleLibrary`) to the built-in ones. The Dialogue panel
+(`drawDialoguePanel`) takes the track graph's place under the tracks while the Dialogue row is selected.
 In the change hash; saved only when set. Tests: tests/piano_relation_regression.py, tests/chance_controls_regression.py.
 
 ## Piano level shape

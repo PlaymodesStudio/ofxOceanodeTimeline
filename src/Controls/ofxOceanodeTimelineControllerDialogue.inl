@@ -64,15 +64,16 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
             if(turn.id == id) {
                 auto filled = turn;
                 filled.stepBeats = bar;
-                for(const auto* track : tracks) filled.weights.emplace_back(track->id, 1.0f);
+                for(const auto* track : tracks) filled.weights.emplace_back(track->id, std::vector<float>{1.0f});
                 timeline.setTurn(sequence, filled);
                 break;
             }
-        dialogueTurnToEdit = id;
+        dialogueTurnEdited = id;
+        dialogueSelected = true; selectedTracks.clear(); selectedClips.clear();
     }
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("A Turns region at the playhead: the tracks in it draw lots for the floor at every step.\nThe winners play; the other tracks it lists start no note. Right-click a region to set it up.");
     ImGui::SameLine(0.0f, 4.0f * scale);
-    if(ImGui::SmallButton("Matrix")) dialogueMatrixOpen = !dialogueMatrixOpen;
+    if(ImGui::SmallButton("Matrix")) { dialogueSelected = true; selectedTracks.clear(); selectedClips.clear(); channelPanelOpen = true; }
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("The network as a grid: which track avoids, follows or answers which,\nand how often each pair really sounds together.");
     // The ribbon's names, as small as its rows allow.
     if(ribbonRow >= 9.0f)
@@ -90,7 +91,7 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
         const float x1 = xOf(turn.startBeat), x2 = xOf(turn.startBeat + turn.durationBeats);
         if(x2 < visibleLeft || x1 > visibleRight) continue;
         dl->AddRectFilled(ImVec2(x1, turnsTop), ImVec2(x2, turnsTop + turnsHeight), IM_COL32(40, 46, 54, 255), 2.0f);
-        const double step = turn.hold ? turn.durationBeats : std::max(0.25, turn.stepBeats);
+        const double step = std::max(0.25, turn.stepBeats);   // (with Hold, the steps that keep a draw show the same winners)
         int steps = 0;
         for(double at = turn.startBeat; at < turn.startBeat + turn.durationBeats - 1e-9 && steps < 4096; at += step, ++steps) {
             const float sx1 = xOf(at), sx2 = xOf(std::min(at + step, turn.startBeat + turn.durationBeats));
@@ -119,8 +120,9 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
         const auto found = std::find_if(sequence.turns.regions.begin(), sequence.turns.regions.end(), [&](const auto& t) { return t.id == hoveredTurn; });
         const bool edge = found != sequence.turns.regions.end() && mouse.x > xOf(found->startBeat + found->durationBeats) - 6.0f * scale;
         ImGui::SetMouseCursor(edge ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_Hand);
-        if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) dialogueTurnToEdit = hoveredTurn;
+        if(ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { dialogueTurnEdited = hoveredTurn; channelPanelOpen = true; }
         else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && found != sequence.turns.regions.end()) {
+            dialogueTurnEdited = hoveredTurn;   // (its settings show in the panel below)
             dialogueDragTurn = hoveredTurn;
             dialogueDragResizes = edge;
             dialogueDragOffset = beatOf(mouse.x) - found->startBeat;
@@ -167,17 +169,25 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
     const float px = xOf(playheadBeat);
     if(px >= visibleLeft && px <= visibleRight) dl->AddLine(ImVec2(px, min.y), ImVec2(px, max.y), IM_COL32(255, 255, 255, 160));
     dl->PopClipRect();
-    if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) harmonyRowClicked = true;
-
-    // ---- A region's settings.
-    if(!dialogueTurnToEdit.empty()) {
-        dialogueTurnEdited = dialogueTurnToEdit;
-        dialogueTurnToEdit.clear();
-        ImGui::OpenPopup("##dialogueTurn");
+    // A click on the row selects it: its Turns and its matrix show in the panel under the tracks, where a track shows its graph.
+    const bool overRow = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y && mouse.y <= max.y;
+    if(overRow && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+        harmonyRowClicked = true;
+        dialogueSelected = true; selectedTracks.clear(); selectedClips.clear();
     }
-    if(ImGui::BeginPopup("##dialogueTurn")) {
+    if(dialogueSelected) dl->AddRect(min, max, IM_COL32(110, 180, 220, 255), 0.0f, 0, 2.0f);
+}
+
+// A Turns region's settings (in the Dialogue panel).
+void ofxOceanodeTimelineController::drawDialogueTurnEditor(ofxOceanodeTimelineManager& timeline) {
+    auto& sequence = scope(timeline);
+    std::vector<const ofxOceanodeTimelineTrack*> tracks;
+    for(const auto& track : sequence.tracks) if(dialogueTrackHasNotes(track)) tracks.push_back(&track);
+    {
+    // ---- A region's settings.
         const auto found = std::find_if(sequence.turns.regions.begin(), sequence.turns.regions.end(), [&](const auto& t) { return t.id == dialogueTurnEdited; });
-        if(found == sequence.turns.regions.end()) ImGui::CloseCurrentPopup();
+        if(found == sequence.turns.regions.end()) ImGui::TextDisabled(sequence.turns.regions.empty() ? "No Turns region yet: + Turns in the Dialogue row adds one at the playhead."
+                                                                                                    : "Click a Turns region in the Dialogue row to set it up here.");
         else {
             auto turn = *found;
             bool changed = false;
@@ -187,7 +197,7 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
             if(ImGui::DragFloat("Step (beats)", &step, 0.25f, 0.25f, 256.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) { turn.stepBeats = std::max(0.25, std::round(step * 4.0) / 4.0); changed = true; }
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("How often the floor is drawn again.");
             int listed = 0;
-            for(const auto& entry : turn.weights) listed += entry.second > 0.0f;
+            for(const auto& entry : turn.weights) listed += std::any_of(entry.second.begin(), entry.second.end(), [](float w) { return w > 0.0f; });
             ImGui::SetNextItemWidth(150.0f);
             changed |= ImGui::SliderInt("Seats", &turn.seats, 1, std::max(1, listed));
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("How many tracks have the floor at once: 1 is a solo, 2 a duo...");
@@ -197,39 +207,102 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
             changed |= ImGui::InputInt("Seed", &turn.seed);
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("0: drawn again in every pass. Above 0: the same turns every time.");
             ImGui::SeparatorText("Tracks and weights");
+            ImGui::TextDisabled("A bar per step: drag up and down to set its weight. Steps: the row's length\n(rows of different lengths drift against each other; 1 = the same weight always).");
+            const float barWidth = std::max(10.0f, 12.0f * (ImGui::GetFontSize() / 13.0f)), barHeight = ImGui::GetFrameHeight() * 1.4f;
             for(const auto* track : tracks) {
                 ImGui::PushID(track->id.c_str());
                 auto entry = std::find_if(turn.weights.begin(), turn.weights.end(), [&](const auto& e) { return e.first == track->id; });
                 bool in = entry != turn.weights.end();
                 if(ImGui::Checkbox("##listed", &in)) {
                     changed = true;
-                    if(in) { turn.weights.emplace_back(track->id, 1.0f); entry = std::prev(turn.weights.end()); }
+                    if(in) { turn.weights.emplace_back(track->id, std::vector<float>{1.0f}); entry = std::prev(turn.weights.end()); }
                     else { turn.weights.erase(entry); entry = turn.weights.end(); }
                 }
                 if(ImGui::IsItemHovered()) ImGui::SetTooltip("In the region: it plays only when it has the floor. Out: left alone.");
                 ImGui::SameLine();
-                ImGui::BeginDisabled(!in);
-                float weight = in ? entry->second : 0.0f;
-                ImGui::PushStyleColor(ImGuiCol_SliderGrab, dialogueTrackColor(*track, 255));
-                ImGui::SetNextItemWidth(150.0f);
-                if(ImGui::SliderFloat(track->name.c_str(), &weight, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp) && in) { entry->second = weight; changed = true; }
-                ImGui::PopStyleColor();
-                ImGui::EndDisabled();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(ImVec4(track->color.r / 255.0f, track->color.g / 255.0f, track->color.b / 255.0f, in ? 1.0f : 0.45f), "%s", track->name.c_str());
+                if(in) {
+                    auto& row = entry->second;
+                    if(row.empty()) row.push_back(1.0f);
+                    ImGui::SameLine(170.0f * (ImGui::GetFontSize() / 13.0f));
+                    int steps = static_cast<int>(row.size());
+                    ImGui::SetNextItemWidth(70.0f);
+                    if(ImGui::InputInt("##steps", &steps, 1, 4)) {
+                        steps = std::clamp(steps, 1, 64);
+                        row.resize(static_cast<size_t>(steps), row.back());
+                        changed = true;
+                    }
+                    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Steps in this track's row");
+                    ImGui::SameLine();
+                    // The row: a bar per step; press and drag across it to draw the weights.
+                    const ImVec2 origin = ImGui::GetCursorScreenPos();
+                    const float width = barWidth * static_cast<float>(row.size());
+                    ImGui::InvisibleButton("##row", ImVec2(width, barHeight));
+                    ImDrawList* bars = ImGui::GetWindowDrawList();
+                    bars->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + barHeight), IM_COL32(30, 32, 36, 255));
+                    if(ImGui::IsItemActive()) {
+                        const ImVec2 at = ImGui::GetIO().MousePos;
+                        const int step = std::clamp(static_cast<int>((at.x - origin.x) / barWidth), 0, static_cast<int>(row.size()) - 1);
+                        const float weight = ofClamp(1.0f - (at.y - origin.y) / barHeight, 0.0f, 1.0f);
+                        const float snapped = weight < 0.04f ? 0.0f : weight > 0.96f ? 1.0f : weight;
+                        if(row[static_cast<size_t>(step)] != snapped) { row[static_cast<size_t>(step)] = snapped; changed = true; }
+                    }
+                    for(size_t k = 0; k < row.size(); ++k) {
+                        const float x = origin.x + barWidth * static_cast<float>(k);
+                        bars->AddRectFilled(ImVec2(x + 1.0f, origin.y + barHeight * (1.0f - row[k])), ImVec2(x + barWidth - 1.0f, origin.y + barHeight),
+                                            dialogueTrackColor(*track, row[k] > 0.0f ? 230 : 0));
+                        bars->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + barHeight), IM_COL32(0, 0, 0, 120));
+                    }
+                    if(ImGui::IsItemHovered()) {
+                        const int step = std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - origin.x) / barWidth), 0, static_cast<int>(row.size()) - 1);
+                        ImGui::SetTooltip("Step %d: weight %.2f", step + 1, row[static_cast<size_t>(step)]);
+                    }
+                }
                 ImGui::PopID();
             }
             ImGui::Separator();
             if(changed) { timeline.beginTimelineEdit(sequence); timeline.setTurn(sequence, turn); }
-            if(ImGui::Button("Delete region")) { timeline.beginTimelineEdit(sequence); timeline.removeTurn(sequence, dialogueTurnEdited); ImGui::CloseCurrentPopup(); }
+            if(ImGui::Button("Delete region")) { timeline.beginTimelineEdit(sequence); timeline.removeTurn(sequence, dialogueTurnEdited); dialogueTurnEdited.clear(); }
         }
-        ImGui::EndPopup();
     }
 }
 
+// The Dialogue panel, under the tracks while the Dialogue row is selected (where a track shows its graph): the
+// selected Turns region's settings on the left, the matrix on the right.
+float ofxOceanodeTimelineController::dialoguePanelHeight() const {
+    const float scale = ImGui::GetFontSize() / 13.0f;
+    const float bar = ImGui::GetFrameHeight() + 4.0f * scale;
+    return channelPanelOpen ? bar + 300.0f * scale : bar;
+}
+
+void ofxOceanodeTimelineController::drawDialoguePanel(ofxOceanodeTimelineManager& timeline, float height) {
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float scale = ImGui::GetFontSize() / 13.0f;
+    ImGui::BeginChild("##dialoguePanel", ImVec2(width, height), false, ImGuiWindowFlags_NoScrollbar);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + width, at.y + ImGui::GetFrameHeight() + 2.0f), IM_COL32(28, 28, 32, 255));
+    ImGui::SetCursorScreenPos(ImVec2(at.x + 4.0f, at.y + 1.0f));
+    if(ImGui::ArrowButton("##foldDialoguePanel", channelPanelOpen ? ImGuiDir_Down : ImGuiDir_Right)) channelPanelOpen = !channelPanelOpen;
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Dialogue: Turns and who plays with whom");
+    if(channelPanelOpen) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + 4.0f));
+        const float left = std::min(width * 0.45f, 520.0f * scale);
+        ImGui::BeginChild("##dialogueTurns", ImVec2(left, 0.0f), true, ImGuiWindowFlags_HorizontalScrollbar);
+        drawDialogueTurnEditor(timeline);
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginChild("##dialogueMatrixPane", ImVec2(0.0f, 0.0f), true);
+        drawDialogueMatrix(timeline);
+        ImGui::EndChild();
+    }
+    ImGui::EndChild();
+}
+
 void ofxOceanodeTimelineController::drawDialogueMatrix(ofxOceanodeTimelineManager& timeline) {
-    if(!dialogueMatrixOpen) return;
     auto& sequence = scope(timeline);
-    ImGui::SetNextWindowSize(ImVec2(620.0f, 420.0f), ImGuiCond_FirstUseEver);
-    if(!ImGui::Begin("Dialogue: who plays with whom##dialogueMatrix", &dialogueMatrixOpen)) { ImGui::End(); return; }
     std::vector<const ofxOceanodeTimelineTrack*> tracks;
     for(const auto& track : sequence.tracks) if(dialogueTrackHasNotes(track)) tracks.push_back(&track);
     const size_t n = tracks.size();
@@ -315,5 +388,4 @@ void ofxOceanodeTimelineController::drawDialogueMatrix(ofxOceanodeTimelineManage
             ImGui::EndPopup();
         }
     } else if(n == 0) ImGui::TextDisabled("No track with notes in this timeline.");
-    ImGui::End();
 }

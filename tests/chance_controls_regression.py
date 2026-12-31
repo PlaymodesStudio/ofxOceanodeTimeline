@@ -77,6 +77,7 @@ int main() {
             const bool clipShown = model.clipPlaysInPass(model.editSequence(), *model.getTrack(drum), *model.getClip(drum, clip));
             owner.transport->play(); model.update(); model.applyAutomation();
             const bool on = drumGates.get() > 0.5f;
+            assert(shown[1].sounds || shown[1].why == 1);   // (left out by its own chance)
             agree += shown[1].sounds == on && clipShown; heard += on;
         }
         assert(agree == 200 && heard > 65 && heard < 135);

@@ -555,6 +555,21 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
                     }
                 ImGui::EndMenu();
             }
+            // The scale the tracks read their notes in, when it is not the mode's: chromatic, or any scale of the list
+            // (with the Pitchclass bank's, the ones SC Pitch reads).
+            const auto* ownScale = theory::keyScaleAt(harmony, at);
+            const bool scaleMenu = ImGui::BeginMenu((std::string(ownScale == nullptr ? "Notes scale: the mode's" : "Notes scale: " + theory::scaleName(*ownScale)) + "###notesScale" + id).c_str());
+            if(!scaleMenu && ImGui::IsItemHovered())
+                ImGui::SetTooltip("The scale the tracks that follow the Harmony track take their notes from in this key,\n"
+                                  "between chords and under them. The mode's: the key's own (bent to each chord).\n"
+                                  "Chromatic keeps every note free while the chords still play; any other scale of the list can be chosen.");
+            if(scaleMenu) {
+                if(ImGui::MenuItem("The mode's", nullptr, ownScale == nullptr)) { edit(); theory::putKeyScale(harmony, at, {}); }
+                ImGui::Separator();
+                for(const auto& type : theory::scaleTypes())
+                    if(ImGui::MenuItem(type.name, nullptr, ownScale != nullptr && *ownScale == type.steps)) { edit(); theory::putKeyScale(harmony, at, type.steps); }
+                ImGui::EndMenu();
+            }
         };
         // This key (the block under the mouse): changed where it starts.
         const double block = harmonyKeyBlockBeat < 0.0 ? 0.0 : harmonyKeyBlockBeat;

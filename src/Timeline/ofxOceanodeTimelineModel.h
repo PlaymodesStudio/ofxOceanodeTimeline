@@ -2226,6 +2226,11 @@ struct ofxOceanodeTimelineHarmonyKey {
     double beat = 0.0;
     int tonic = 0;          // pitch class
     int mode = 0;           // harmonybox::Mode (0 major ... 5 minor ...)
+    // The scale its notes are read in, where it is not the mode's: steps
+    // above the tonic, 0 first (chromatic, hirajoshi, any scale of the
+    // list). Empty: the mode's (and under a chord, the key bent to it). The
+    // mode still names the key and its chords' numerals.
+    std::vector<int> scale;
 };
 // A step of a Markov region (docs/harmony-track-design.md, "Markov regions
 // and Variation"): what it plays, written as the Harmony row reads text: a
@@ -2349,8 +2354,12 @@ struct ofxOceanodeTimelineHarmony {
 // every step of the region the weights are a lottery, and the tracks that
 // win its seats play while the other listed ones start no note (a track the
 // region does not list is left alone; all weights 0: nobody is held back).
-// Hold: one draw for the whole region instead of one per step. Seed above 0:
-// the same draws in every pass. Regions may overlap (independent groups).
+// A track's weights are a row, one per step, read round and round: rows of
+// different lengths drift against each other (a row of one value is the same
+// weight at every step). Hold: the floor is drawn again only at a step whose
+// weights differ from the step before (constant weights: one draw for the
+// whole region). Seed above 0: the same draws in every pass. Regions may
+// overlap (independent groups).
 struct ofxOceanodeTimelineTurn {
     std::string id;
     double startBeat = 0.0, durationBeats = 16.0;
@@ -2358,10 +2367,27 @@ struct ofxOceanodeTimelineTurn {
     int seats = 1;
     bool hold = false;
     int seed = 0;
-    std::vector<std::pair<std::string, float>> weights;   // track id, weight 0..1
-    float weightOf(const std::string& trackId) const {
-        for(const auto& entry : weights) if(entry.first == trackId) return entry.second;
-        return -1.0f;   // not listed
+    std::vector<std::pair<std::string, std::vector<float>>> weights;   // track id, its row of weights 0..1 (never empty)
+    bool lists(const std::string& trackId) const {
+        for(const auto& entry : weights) if(entry.first == trackId) return true;
+        return false;
+    }
+    static float weightAt(const std::vector<float>& row, int64_t step) {
+        if(row.empty()) return 0.0f;
+        const int64_t size = static_cast<int64_t>(row.size());
+        return row[static_cast<size_t>(((step % size) + size) % size)];
+    }
+    // The step a beat falls in, and (Hold) the step whose draw it keeps.
+    int64_t stepAt(double beat) const { return static_cast<int64_t>(std::floor((beat - startBeat) / std::max(1.0 / 24.0, stepBeats) + 1e-9)); }
+    int64_t drawnAt(int64_t step) const {
+        if(!hold) return step;
+        auto same = [&](int64_t a, int64_t b) {
+            for(const auto& entry : weights) if(weightAt(entry.second, a) != weightAt(entry.second, b)) return false;
+            return true;
+        };
+        int guard = 0;
+        while(step > 0 && guard++ < 100000 && same(step, step - 1)) --step;
+        return std::max<int64_t>(0, step);
     }
 };
 struct ofxOceanodeTimelineTurns {

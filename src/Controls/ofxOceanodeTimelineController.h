@@ -1281,6 +1281,10 @@ private:
     // The Dialogue row (Turns regions and who plays) and the Dialogue matrix: ofxOceanodeTimelineControllerDialogue.inl.
     void drawDialogueRow(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineEditorView& view, float contentWidth, double playheadBeat);
     void drawDialogueMatrix(ofxOceanodeTimelineManager& timeline);
+    void drawDialogueTurnEditor(ofxOceanodeTimelineManager& timeline);
+    void drawDialoguePanel(ofxOceanodeTimelineManager& timeline, float height);
+    float dialoguePanelHeight() const;
+    bool dialogueSelected = false;   // the Dialogue row is what is selected: its panel shows under the tracks
     std::string dialogueTurnToEdit, dialogueTurnEdited, dialogueDragTurn, dialogueDetailsTrack;
     bool dialogueDragResizes = false, dialogueMatrixOpen = false;
     double dialogueDragOffset = 0.0;

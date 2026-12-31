@@ -1323,6 +1323,10 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     // no preview there.
     std::vector<ofxOceanodeTimelinePianoNote> playedNotes;
     std::vector<uint8_t> playedSounding;
+    // Why a note of the pass does not sound: the colour of the track that has the floor or holds it back
+    // (0: its own chance, or its phrase), and the sentence for the tooltip.
+    std::vector<ImU32> playedBlame;
+    std::vector<std::string> playedWhy;
     const double playhead = canvas.beatPosition;
     const bool playheadInClip = playhead >= clip->startBeat && playhead < clip->startBeat + clip->durationBeats;
     int64_t playedRepeat = -1;
@@ -1336,6 +1340,18 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         for(size_t n = 0; n < pass.size(); ++n) {
             playedNotes.push_back(pass[n].note);
             playedSounding.push_back(pass[n].sounds ? 1 : 0);
+            ImU32 blame = 0;
+            std::string reason;
+            if(!pass[n].sounds) {
+                const auto* other = pass[n].by.empty() ? nullptr : timeline.getTrack(sequence, pass[n].by);
+                if(other != nullptr) blame = IM_COL32(other->color.r, other->color.g, other->color.b, 255);
+                reason = pass[n].why == 3 ? (other != nullptr ? other->name + " has the floor (Turns)" : std::string("Another track has the floor (Turns)"))
+                       : pass[n].why == 4 ? (other != nullptr ? "Held back by " + other->name : std::string("Held back by another track"))
+                       : pass[n].why == 2 ? std::string("Its phrase does not play in this pass")
+                       : std::string("Left out by its own chance in this pass");
+            }
+            playedBlame.push_back(blame);
+            playedWhy.push_back(std::move(reason));
             rolls = rolls || !pass[n].sounds || pass[n].note.pitch != lane->pianoNotes[n].pitch || pass[n].note.startBeat != lane->pianoNotes[n].startBeat ||
                     pass[n].note.durationBeats != lane->pianoNotes[n].durationBeats;
         }
@@ -1401,6 +1417,12 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2),
                                   selected ? IM_COL32(250, 210, 90, 245) : noteColor, 2.0f);
                 dl->AddLine(ImVec2(x2 - 3.0f, y1 + 1.0f), ImVec2(x2 - 3.0f, y2 - 1.0f), IM_COL32(255, 255, 255, 180), 1.0f);
+                // Left out of this pass: outlined in the colour of the track that holds it back (or has the floor).
+                if(cycle == playedRepeat && !playedTake && noteIndex < playedSounding.size() && playedSounding[noteIndex] == 0) {
+                    if(playedBlame[noteIndex] != 0) dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), playedBlame[noteIndex], 2.0f, 0, 2.0f);
+                    if(ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(x1, y1), ImVec2(x2, y2)) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                        ImGui::SetTooltip("%s", playedWhy[noteIndex].c_str());
+                }
             }
             const float handleX = x1 + 3.0f;
             for(const auto& strip : expressionStrips) {
@@ -1450,7 +1472,13 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 const ImU32 color = IM_COL32(static_cast<int>(40 + (track.color.r - 40) * shade), static_cast<int>(40 + (track.color.g - 40) * shade),
                                              static_cast<int>(45 + (track.color.b - 45) * shade), sounds ? 235 : 110);
                 if(sounds) dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), color, 2.0f);
-                else dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), color, 2.0f, 0, 1.0f);
+                else {
+                    // (left out: an outline, in the colour of the track that holds it back or has the floor)
+                    const ImU32 blame = n < playedBlame.size() ? playedBlame[n] : 0;
+                    dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), blame != 0 ? blame : color, 2.0f, 0, blame != 0 ? 2.0f : 1.0f);
+                    if(n < playedWhy.size() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(x1, y1), ImVec2(x2, y2)) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                        ImGui::SetTooltip("%s", playedWhy[n].c_str());
+                }
             } else {
                 dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), mutationGroupColor(written.mutationGroup, sounds ? 70 : 25), 2.0f);
                 dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), mutationGroupColor(written.mutationGroup, sounds ? 235 : 110), 2.0f, 0, 1.5f);
@@ -2279,7 +2307,13 @@ void ofxOceanodeTimelinePianoRollEditor::drawPreview(const ofxOceanodeTimelineCl
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     const int cycles = clip.repeatContent ? static_cast<int>(std::ceil(clip.durationBeats / cycleDuration(clip))) : 1;
-    dl->PushClipRect(ImVec2(left + 1.0f, min.y + 3.0f), ImVec2(right - 1.0f, max.y - 3.0f), true);
+    // The space it has: a lane of a clip with several lanes gets a band of the row, which may be a few pixels.
+    // The margins and the notes' thickness shrink with it, so the notes show in a short band too.
+    const float bandHeight = max.y - min.y;
+    const float inset = bandHeight < 18.0f ? 1.0f : 3.0f;
+    const float noteHeight = std::clamp(bandHeight / 5.0f, 2.0f, 5.0f);
+    auto noteY = [&](int pitch) { return max.y - inset - noteHeight - (pitch % 12) / 12.0f * std::max(0.0f, bandHeight - 2.0f * inset - noteHeight); };
+    dl->PushClipRect(ImVec2(left + 1.0f, min.y + inset), ImVec2(right - 1.0f, max.y - inset), true);
     const float drawnLeft = dl->GetClipRectMin().x, drawnRight = dl->GetClipRectMax().x;
     // The notes of the pass the timeline is in, exactly as they play (a
     // generator's draw of this pass, mutations): the ones that sound are
@@ -2301,10 +2335,17 @@ void ofxOceanodeTimelinePianoRollEditor::drawPreview(const ofxOceanodeTimelineCl
             const float nx1 = min.x + beatOffset(sourceToTimelineBeat(clip, note.startBeat, cycle));
             const float nx2 = min.x + beatOffset(sourceToTimelineBeat(clip, note.startBeat + note.durationBeats, cycle));
             if(std::max(nx1, nx2) + 2.0f < drawnLeft || std::min(nx1, nx2) - 2.0f > drawnRight) continue;   // fully clipped
-            const float ny = max.y - 5.0f - (note.pitch % 12) / 12.0f * (max.y - min.y - 10.0f);
-            if(!played.sounds) dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny + 2.0f), previewInk(preview, 38), 1.0f);
-            else if(!played.swells) dl->AddRect(ImVec2(nx1, ny - 3.0f), ImVec2(std::max(nx2, nx1 + 2.0f), ny + 2.0f), previewInk(preview, 150), 1.0f);
-            else dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny + 2.0f), previewInk(preview, 215), 1.0f);
+            const float ny = noteY(note.pitch) + 3.0f;   // (the rectangles below run from ny - 3)
+            if(!played.sounds) {
+                // Why not: in the colour of the track that holds it back (filled) or has the floor (hollow);
+                // its own chance or its phrase: faint.
+                const auto* other = played.by.empty() ? nullptr : preview.timeline.getTrack(preview.sequence, played.by);
+                if(other == nullptr) dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny - 3.0f + noteHeight), previewInk(preview, played.why == 2 ? 24 : 40), 1.0f);
+                else if(played.why == 3) dl->AddRect(ImVec2(nx1, ny - 3.0f), ImVec2(std::max(nx2, nx1 + 2.0f), ny - 3.0f + noteHeight), IM_COL32(other->color.r, other->color.g, other->color.b, 170), 1.0f);
+                else dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny - 3.0f + noteHeight), IM_COL32(other->color.r, other->color.g, other->color.b, 120), 1.0f);
+            }
+            else if(!played.swells) dl->AddRect(ImVec2(nx1, ny - 3.0f), ImVec2(std::max(nx2, nx1 + 2.0f), ny - 3.0f + noteHeight), previewInk(preview, 150), 1.0f);
+            else dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny - 3.0f + noteHeight), previewInk(preview, 215), 1.0f);
         }
     }
     dl->PopClipRect();

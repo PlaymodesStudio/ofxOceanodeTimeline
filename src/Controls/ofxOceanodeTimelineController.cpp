@@ -1373,7 +1373,6 @@ void ofxOceanodeTimelineController::drawBeforeWindows() {
             if(timeline.timelinePlayheadBeat(scopeRef(), shown)) playhead = shown;
         }
         drawPianoRollWindow(timeline, pianoWindowEndBeat, playhead);
-        drawDialogueMatrix(timeline);
         if(pianoWindowOpen) finishHistoryGesture(timeline);
     }
     if(secondary() || container == nullptr) return;
@@ -2558,7 +2557,9 @@ void ofxOceanodeTimelineController::draw() {
             selectedTracks = {clicked};
         }
     }
-    const float channelPanelReserve = channelPanelTrack.empty() ? 0.0f : channelPanelHeight();
+    // (The Dialogue row selected instead of a track: its panel takes that place.)
+    if(!selectedTracks.empty() || !scope(timeline).turns.shown) dialogueSelected = false;
+    const float channelPanelReserve = !channelPanelTrack.empty() ? channelPanelHeight() : dialogueSelected ? dialoguePanelHeight() : 0.0f;
     const ImVec2 timelineAreaMin = ImGui::GetCursorScreenPos();
     const ImVec2 timelineAreaMax(timelineAreaMin.x + availableWidth,
                                 timelineAreaMin.y + ImGui::GetContentRegionAvail().y - scrollbarHeight - channelPanelReserve);
@@ -7370,7 +7371,9 @@ void ofxOceanodeTimelineController::draw() {
                 } else {
                     const size_t bands = std::min<size_t>(3, clip.lanes.size());
                     for(size_t laneIndex = 0; laneIndex < bands; ++laneIndex) {
-                        const float top = min.y + 22.0f;
+                        // (Under the clip's title, unless that leaves the bands too little to draw in: a short row gives
+                        // them its whole height, as a clip with one lane has.)
+                        const float top = (max.y - min.y - 22.0f) / static_cast<float>(std::max<size_t>(1, bands)) < 14.0f ? min.y : min.y + 22.0f;
                         const float bandHeight = (max.y - top) / std::max<size_t>(1, bands);
                         const ImVec2 previewMin(laneMin.x, top + laneIndex * bandHeight);
                         const ImVec2 previewMax(max.x, top + (laneIndex + 1) * bandHeight);
@@ -7389,7 +7392,9 @@ void ofxOceanodeTimelineController::draw() {
                         const size_t bands = std::min<size_t>(3, lanes.size());
                         const size_t laneIndex = static_cast<size_t>(segment.lane - lanes.data());
                         if(laneIndex >= bands) continue;
-                        const float top = min.y + 22.0f;
+                        // (Under the clip's title, unless that leaves the bands too little to draw in: a short row gives
+                        // them its whole height, as a clip with one lane has.)
+                        const float top = (max.y - min.y - 22.0f) / static_cast<float>(std::max<size_t>(1, bands)) < 14.0f ? min.y : min.y + 22.0f;
                         const float bandHeight = (max.y - top) / bands;
                         drawCurveChaseSegment(dl, segment, laneMin.x, top + laneIndex * bandHeight, top + (laneIndex + 1) * bandHeight,
                                               zoneLeft, max.x, chaseInk, beatOffset);
@@ -8537,7 +8542,8 @@ void ofxOceanodeTimelineController::draw() {
             // (It makes, replaces and removes a track's nodes: locked with the tracks.)
             const ReadOnlyInputGuard readOnly(editLocked);
             ImGui::SetCursorScreenPos(ImVec2(viewportMin.x, trackMax.y));
-            drawChannelPanel(timeline, channelPanelReserve);
+            if(!channelPanelTrack.empty()) drawChannelPanel(timeline, channelPanelReserve);
+            else drawDialoguePanel(timeline, channelPanelReserve);
         }
     }
 

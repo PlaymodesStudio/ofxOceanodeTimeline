@@ -317,6 +317,11 @@ int main() {
             drumPart()->pianoNotes = {{1, 0.5, 40, 1.0f, 1}, {2, 0.5, 40, 1.0f, 1}, {5, 0.5, 40, 1.0f, 1}};
             assert(model.setTrackRelation(seq, drum, choir, 0));
             assert(plays(1.25, 40) == 0);
+            {   // (and the pass on show says why the drum's hit is left out: the choir holds it back)
+                owner.transport->seekToBeat(1.25); model.update();
+                const auto shown = model.pianoPassNotes(seq, *model.getTrack(drum), *model.getClip(drum, drumClip), *model.getLane(drum, drumClip, drumLane), 0);
+                assert(shown.size() == 3 && !shown[0].sounds && shown[0].why == 4 && shown[0].by == choir && shown[2].sounds && shown[2].why == 0);
+            }
             model.getTrack(choir)->muted = true;
             assert(plays(1.25, 40) == 40);
             model.getTrack(choir)->muted = false;
@@ -383,7 +388,7 @@ int main() {
             choirPart()->pianoNotes = {{1, 0.5, 60, 1.0f, 1}};
             const auto turnId = model.addTurn(seq, 0, 8);
             auto turn = seq.turns.regions.front();
-            turn.stepBeats = 4; turn.weights = {{drum, 1.0f}, {flute, 1.0f}};
+            turn.stepBeats = 4; turn.weights = {{drum, {1.0f}}, {flute, {1.0f}}};
             assert(model.setTurn(seq, turn));
             auto floor = [&](double beat, int starts = 200) {
                 std::array<int, 4> n{};
@@ -400,19 +405,27 @@ int main() {
                 return n;
             };
             { const auto n = floor(1.25); assert(n[0] == 0 && n[3] == 0 && n[1] > 70 && n[2] > 70); }
+            {   // (the loser's notes say who has the floor)
+                owner.transport->seekToBeat(1.25); model.update();
+                const auto winner = model.turnWinners(seq, seq.turns.regions.front(), 1.25).front();
+                const auto& loser = winner == drum ? flute : drum;
+                const auto shown = winner == drum ? model.pianoPassNotes(seq, *model.getTrack(flute), *model.getClip(flute, fluteClip), *model.getLane(flute, fluteClip, fluteLane), 0)
+                                                  : model.pianoPassNotes(seq, *model.getTrack(drum), *model.getClip(drum, drumClip), *model.getLane(drum, drumClip, drumLane), 0);
+                assert(!loser.empty() && !shown.empty() && !shown[0].sounds && shown[0].why == 3 && shown[0].by == winner);
+            }
             // Weights: 3 to 1.
-            turn.weights = {{drum, 0.75f}, {flute, 0.25f}}; assert(model.setTurn(seq, turn));
+            turn.weights = {{drum, {0.75f}}, {flute, {0.25f}}}; assert(model.setTurn(seq, turn));
             { const auto n = floor(1.25, 400); assert(n[1] > 260 && n[1] < 340); }
             // Two seats: both play. A weight of 0: listed, never wins.
             turn.seats = 2; assert(model.setTurn(seq, turn));
             { const auto n = floor(1.25, 40); assert(n[3] == 40); }
-            turn.seats = 1; turn.weights = {{drum, 1.0f}, {flute, 0.0f}}; assert(model.setTurn(seq, turn));
+            turn.seats = 1; turn.weights = {{drum, {1.0f}}, {flute, {0.0f}}}; assert(model.setTurn(seq, turn));
             { const auto n = floor(1.25, 40); assert(n[1] == 40); }
             // All weights 0: nobody is held back.
-            turn.weights = {{drum, 0.0f}, {flute, 0.0f}}; assert(model.setTurn(seq, turn));
+            turn.weights = {{drum, {0.0f}}, {flute, {0.0f}}}; assert(model.setTurn(seq, turn));
             { owner.transport->seekToBeat(1.25); drumGates = 0.0f; fluteGates = 0.0f; model.update(); model.applyAutomation(); assert(drumGates.get() > 0.5f && fluteGates.get() > 0.5f); }
             // Hold: one draw for the region; without it, a draw per step (the steps at 1 and 5 differ in about half the passes).
-            turn.weights = {{drum, 1.0f}, {flute, 1.0f}}; turn.hold = true; assert(model.setTurn(seq, turn));
+            turn.weights = {{drum, {1.0f}}, {flute, {1.0f}}}; turn.hold = true; assert(model.setTurn(seq, turn));
             int same = 0;
             for(int i = 0; i < 100; ++i) { owner.transport->seekToBeat(1.25); model.update(); same += model.turnWinners(seq, seq.turns.regions.front(), 1.25) == model.turnWinners(seq, seq.turns.regions.front(), 5.25); }
             assert(same == 100);
@@ -420,6 +433,27 @@ int main() {
             same = 0;
             for(int i = 0; i < 200; ++i) { owner.transport->seekToBeat(1.25); model.update(); same += model.turnWinners(seq, seq.turns.regions.front(), 1.25) == model.turnWinners(seq, seq.turns.regions.front(), 5.25); }
             assert(same > 60 && same < 140);
+            // Rows of weights, a value per step, read round and round: the drum alone at even steps, the flute alone at odd ones
+            // (a row of 2 against a row of 1). Steps of 4 beats: the hits at 1 and 5.
+            turn.weights = {{drum, {1.0f, 0.0f}}, {flute, {0.0f, 1.0f}}}; assert(model.setTurn(seq, turn));
+            for(int i = 0; i < 30; ++i) {
+                owner.transport->seekToBeat(1.25); model.update();
+                const auto first = model.turnWinners(seq, seq.turns.regions.front(), 1.25), second = model.turnWinners(seq, seq.turns.regions.front(), 5.25);
+                assert(first.size() == 1 && first[0] == drum && second.size() == 1 && second[0] == flute);
+            }
+            // Hold with rows: drawn again only where the weights change. Steps of 1 beat, a row of 4 equal steps then 4 others:
+            // one draw for beats 0..3, another for 4..7.
+            turn.stepBeats = 1; turn.hold = true;
+            turn.weights = {{drum, {1.0f, 1.0f, 1.0f, 1.0f, 0.5f, 0.5f, 0.5f, 0.5f}}, {flute, {1.0f}}}; assert(model.setTurn(seq, turn));
+            { int within = 0, across = 0;
+              for(int i = 0; i < 200; ++i) {
+                  owner.transport->seekToBeat(1.25); model.update();
+                  const auto& region = seq.turns.regions.front();
+                  within += model.turnWinners(seq, region, 0.5) == model.turnWinners(seq, region, 3.5) && model.turnWinners(seq, region, 4.5) == model.turnWinners(seq, region, 7.5);
+                  across += model.turnWinners(seq, region, 0.5) == model.turnWinners(seq, region, 4.5);
+              }
+              assert(within == 200 && across > 60 && across < 150); }
+            turn.stepBeats = 4; turn.hold = false; turn.weights = {{drum, {1.0f}}, {flute, {1.0f}}}; assert(model.setTurn(seq, turn));
             // A muted candidate is out of the lottery: the other always has the floor.
             model.getTrack(flute)->muted = true;
             { owner.transport->seekToBeat(1.25); model.update(); const auto w = model.turnWinners(seq, seq.turns.regions.front(), 1.25); assert(w.size() == 1 && w[0] == drum); }
@@ -451,6 +485,36 @@ int main() {
             model.fromJson(saved);
             { const auto* r = model.getTrack(drum)->relationWith(flute); assert(r != nullptr && r->mode == 2 && r->after == 5.0); }
             assert(model.setTrackRelation(model.editSequence(), drum, flute, -1));
+            {
+                // ---- All together, as a piece uses them: a melody (the drum here) that shares a floor with the flute,
+                //      does not start a phrase under a chord that swells loud, while the choir's swell waits for the
+                //      melody's phrases. What plays is what the pass on show says, and the melody does play.
+                auto& seq3 = model.editSequence();
+                auto flutePart = [&]() { return model.getLane(flute, fluteClip, fluteLane); };
+                choirPart()->pianoNotes = {{0, 8, 60, 1.0f, 1}};
+                choirPart()->pianoShapeKind = 2; choirPart()->pianoShapeChance = 0.6f; choirPart()->pianoShapeLow = 0.3f;
+                drumPart()->pianoNotes = {{1, 0.5, 40, 1.0f, 1}, {5, 0.5, 40, 1.0f, 1}};
+                flutePart()->pianoNotes = {{1, 0.5, 45, 1.0f, 1}};
+                assert(model.setTrackRelation(seq3, choir, drum, 0) && model.setTrackRelationReads(seq3, choir, drum, 1) && model.setTrackRelationActs(seq3, choir, drum, 2));
+                assert(model.setTrackRelation(seq3, drum, choir, 0) && model.setTrackRelationReads(seq3, drum, choir, 2) && model.setTrackRelationActs(seq3, drum, choir, 1));
+                assert(model.setTrackRelationRange(seq3, drum, choir, 1.0f, 0.88f, 0.92f));
+                const auto id = model.addTurn(seq3, 0, 8);
+                auto turn = seq3.turns.regions.front();
+                turn.stepBeats = 8; turn.weights = {{drum, {1.0f}}, {flute, {1.0f}}};
+                assert(model.setTurn(seq3, turn));
+                int heard = 0, agree = 0;
+                for(int i = 0; i < 300; ++i) {
+                    owner.transport->seekToBeat(1.25); drumGates = 0.0f; model.update(); model.applyAutomation();
+                    const bool on = drumGates.get() > 0.5f;
+                    const auto shown = model.pianoPassNotes(seq3, *model.getTrack(drum), *model.getClip(drum, drumClip), *model.getLane(drum, drumClip, drumLane), 0);
+                    heard += on; agree += !shown.empty() && shown[0].sounds == on;
+                }
+                std::cerr << "COMBINED heard " << heard << " of 300, the pass on show agrees " << agree << "\n";
+                assert(agree == 300 && heard > 30 && heard < 100);   // (the floor half the time, no loud swell 4 times in 10: 0.2)
+                assert(model.removeTurn(seq3, id));
+                assert(model.setTrackRelation(seq3, choir, drum, -1) && model.setTrackRelation(seq3, drum, choir, -1));
+                choirPart()->pianoShapeKind = 0;
+            }
             choirPart()->pianoNotes = {{0, 4, 60, 1.0f, 1}};
         }
         model.removeTrack(flute);
