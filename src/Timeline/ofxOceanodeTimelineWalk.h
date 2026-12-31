@@ -276,6 +276,17 @@ inline std::vector<ofxOceanodeTimelinePianoNote> generate(const Roll& rollIn, do
     }
     close(std::min(now, contentBeats));
     for(auto& note : notes) note.durationBeats = std::max(1.0 / 96.0, std::min(note.durationBeats, contentBeats - note.startBeat));
+    // No note shorter than a saved note can be (1/24 beat: a shorter one
+    // would load longer, and the lane would read as edited by hand). The
+    // stub the content's end cuts off a trill goes; any other is that long.
+    const double shortest = 1.0 / 24.0;
+    while(!notes.empty() && notes.back().durationBeats < shortest - 1e-9) {
+        const double end = notes.back().startBeat + notes.back().durationBeats;
+        notes.pop_back();
+        if(!notes.empty() && notes.back().startBeat + notes.back().durationBeats >= end - shortest)
+            notes.back().durationBeats = end - notes.back().startBeat;
+    }
+    for(auto& note : notes) note.durationBeats = std::max(shortest, note.durationBeats);
     return notes;
 }
 
@@ -287,6 +298,11 @@ inline uint64_t hashInputs(const State& st, const ofxOceanodeTimelinePianoToolCo
     if(st.roll.scaleMode == ScaleHarmony && support::hasHarmony(context.harmony)) h = support::mix(h, support::hashHarmony(context));
     return h;
 }
+// With seed 0 every lane walks on its own: clips side by side with the same
+// settings do not play the same phrase.
+inline uint64_t laneSalt(const ofxOceanodeTimelineLane& lane, uint64_t salt) {
+    return support::mix(salt, std::hash<std::string>{}(lane.id));
+}
 // The lane's notes become the walk.
 inline void render(State& st, ofxOceanodeTimelinePianoToolContext& context) {
     auto& lane = context.lane;
@@ -294,7 +310,7 @@ inline void render(State& st, ofxOceanodeTimelinePianoToolContext& context) {
     const bool follow = st.roll.scaleMode == ScaleHarmony && support::hasHarmony(context.harmony);
     lane.pianoNotes = generate(st.roll, context.contentBeats, !follow ? std::function<support::HarmonyAt(double)>() : [&](double beat) {
         return support::harmonyAt(*context.harmony, context.toTimeline ? context.toTimeline(beat) : beat);
-    }, st.take);
+    }, laneSalt(lane, st.take));
     for(const auto& note : lane.pianoNotes) {
         lane.pianoLowPitch = std::min(lane.pianoLowPitch, note.pitch);
         lane.pianoHighPitch = std::max(lane.pianoHighPitch, note.pitch);
@@ -339,7 +355,7 @@ inline bool repeatNotes(const ofxOceanodeTimelineLane& lane, uint64_t salt, std:
     const bool follow = st.roll.scaleMode == ScaleHarmony && st.harmony.is_array() && !st.harmony.empty();
     out = generate(st.roll, st.content, !follow ? std::function<support::HarmonyAt(double)>() : [&](double beat) {
         return support::snapshotAt(st.harmony, beat);
-    }, salt);
+    }, laneSalt(lane, salt));
     return true;
 }
 // The hooks without the tab.

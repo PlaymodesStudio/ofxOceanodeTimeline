@@ -5624,6 +5624,9 @@ void ofxOceanodeTimelineController::draw() {
                             changed |= ImGui::DragFloatRange2("Level", &low, &high, 0.005f, 0.0f, 1.0f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp);
                             if(ImGui::IsItemHovered()) ImGui::SetTooltip("The other track's level that counts as silence (left) and as full (right).\nA narrow range from 0: any sound of it counts as full.");
                             if(changed) timeline.setTrackRelationRange(relationSequence, trackId, relation.trackId, amount, low, high);
+                            bool clips = relation.reads == 1;
+                            if(ImGui::Checkbox("Whole clips", &clips)) timeline.setTrackRelationReads(relationSequence, trackId, relation.trackId, clips ? 1 : 0);
+                            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Reads whether a clip of the other track is playing there (a whole phrase, its rests included)\ninstead of the level of its notes.");
                             ImGui::PopID();
                         }
                         ImGui::EndMenu();

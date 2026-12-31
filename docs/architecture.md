@@ -283,8 +283,9 @@ Relation): another track's Piano Roll level, where a note starts, scales that no
 into the chance curve's scale at the three places a piano note rolls (`repeatPlayback`'s two, the frame/scheduler walk's one),
 so both paths agree; a lane with one is `voicing.chance`. `pianoLevelAt` reads the source track from the model and the play
 context only: clip and lane chance, the notes of that repeat (`repeatNotes`, the last few kept in
-`PlaybackState::relationNotes`, cleared with the other rolls), each note's own roll, slides. The source is read without its
-own Relation: no chains, no cycles. In the change hash; saved only when set. Test: tests/piano_relation_regression.py.
+`PlaybackState::relationNotes`, cleared with the other rolls), each note's own roll, slides. The source is read with its own Relations too (a track that yields to a third is heard as it plays), `kRelationDepth` deep: past that
+they are left out, which also ends a cycle. A track's Relation can read the source's clips instead of its notes (`reads`: whether
+one plays there). In the change hash; saved only when set. Test: tests/piano_relation_regression.py.
 
 ## Piano level shape
 

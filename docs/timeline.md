@@ -1423,6 +1423,15 @@ repeat of the clip and every time the clip starts (play, seek, each loop
 pass). The written notes never change. While playing, the repeat under the
 playhead shows where its mutated notes actually sound as purple ghosts.
 
+While the timeline plays, the roll shows what this pass plays. A generator
+that draws again in every pass (Random notes or Walk with Seed 0) shows the
+notes of the pass in place of the written take, which dims (it stays what
+you edit, and what shows when stopped). Notes that a chance leaves out of
+the pass (their own PROB, the lane's or clip's chance, the track's Chance
+control, a Relation) are dimmed. A clip that plays its content once shows
+its take of the pass wherever the playhead is, so the notes are there
+before they play.
+
 The lane's **Mutate** tab sets what changes. Each aspect has a **Strength**,
 the chance it changes when a note mutates (0% turns it off):
 
@@ -1655,7 +1664,8 @@ by what that track's level leaves of it where the note starts:
 The other track is read as it plays in that pass: its clip and lane chance,
 its notes' own probability, mutation, random deviation and a generator's
 draws, so two tracks that both play by chance still never collide. It is
-read without a Relation of its own (no chains), whatever its mute and solo
+read with its own Relations too (a track that yields to a third is heard as
+it really plays; four deep at most), whatever its mute and solo
 buttons say. A Relation whose track is gone does nothing. It works on the
 note's own probability and the chance curve, never instead of them; the
 frame and the scheduler roll alike. Saved as `"relation"` on the lane
@@ -1697,7 +1707,10 @@ a note's chance is multiplied, so a track that avoids two others plays only
 where neither sounds. A narrow Level range from 0 makes any sound of the
 other track count as full (never together). Every Piano Roll lane of the
 track takes them unless the lane has a Relation of its own. A pair of
-tracks that would wait for each other is refused. Saved as `"relations"` on
+tracks that would wait for each other is refused. **Whole clips** on a
+Relation reads whether a clip of the other track is playing there (a whole
+phrase, its rests included) instead of the level of its notes: this track
+then rests for as long as that phrase lasts. Saved as `"relations"` on
 the track (absent: none).
 
 ## Wave track filter

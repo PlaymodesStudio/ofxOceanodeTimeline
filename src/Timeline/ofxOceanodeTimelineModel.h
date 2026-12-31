@@ -686,8 +686,8 @@ struct ofxOceanodeTimelineLane {
     // the loudest velocity sounding there (slides included), as that track
     // plays in that pass, read between relationLow (counts as silence) and
     // relationHigh (counts as full); relationAmount is how much of the
-    // chance it can take. The other track is read without a Relation of its
-    // own (no chains). See ofxOceanodeTimelineManager::pianoRelationScale.
+    // chance it can take. The other track is read with its own Relations
+    // too, a few deep. See ofxOceanodeTimelineManager::pianoRelationScale.
     std::string relationTrackId;
     int relationMode = 0;   // 0 Avoid, 1 Follow
     float relationAmount = 1.0f;
@@ -1732,6 +1732,9 @@ struct ofxOceanodeTimelineTrack {
         int mode = 0;   // 0 Avoid, 1 Follow
         float amount = 1.0f;
         float low = 0.0f, high = 1.0f;
+        // What it reads of the other track: 0 its notes' level, 1 whether one
+        // of its clips is playing there (a whole phrase, rests included: 1 or 0).
+        int reads = 0;
     };
     std::vector<Relation> relations;
     const Relation* relationWith(const std::string& trackId) const {

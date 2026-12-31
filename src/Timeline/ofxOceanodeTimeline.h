@@ -150,6 +150,8 @@ public:
     bool setTrackRelation(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int mode);
     bool setTrackRelationRange(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId,
                                float amount, float low, float high);
+    // What that Relation reads: 0 the other track's notes, 1 its clips (whether one plays there).
+    bool setTrackRelationReads(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int reads);
     // The level a Relation reads on a track at a beat of its sequence, as it
     // plays now: the loudest velocity sounding on its Piano Rolls, slides
     // and level shapes included; 0 when nothing sounds.
@@ -1457,6 +1459,14 @@ public:
                           int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& out) const;
     bool pianoRepeatNotes(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                           const std::string& laneId, int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& out) const;
+    // What a piano lane plays in one repeat of the current pass, for the
+    // roll while it plays: its notes (a generator's draw, mutations) and
+    // which of them sound (their chance, the lane's, the clip's, the track's
+    // Chance control, its Relations). False: nothing rolls there, the
+    // written notes play, all of them.
+    bool pianoRepeatPlays(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
+                          const std::string& laneId, int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& notes,
+                          std::vector<uint8_t>& sounding) const;
     bool resizeClipEnd(const std::string& trackId, const std::string& clipId,
                        double durationBeats, ofxOceanodeTimelineEndEdit operation);
     bool resizeClipEnd(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
@@ -2156,6 +2166,9 @@ private:
     // pianoRepeatNotes rolled here, from a sequence as kept here.
     bool pianoRepeatNotesIn(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                             const std::string& laneId, int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& out) const;
+    bool pianoRepeatPlaysIn(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
+                            const std::string& laneId, int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& notes,
+                            std::vector<uint8_t>& sounding) const;
     // Whether a timeline, as kept here, follows the global transport (its
     // position, tempo and meter; its loop is its own): not free, and not
     // placed in another timeline.
@@ -2660,10 +2673,14 @@ private:
     float pianoRelationScale(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence* sequence,
                              const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
                              int64_t repeat, double sourceBeat, float amountScale = 1.0f,
-                             const ofxOceanodeTimelineTrack* owner = nullptr) const;
+                             const ofxOceanodeTimelineTrack* owner = nullptr, int depth = 0) const;
     // The loudest velocity sounding on a track's Piano Rolls at a beat of its sequence.
+    // (depth: how many Relations deep this reading is. The track's own
+    // Relations count too, so a track that yields to a third is read as it
+    // really plays; past kRelationDepth they are left out.)
     float pianoLevelAt(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
-                       const ofxOceanodeTimelineTrack& track, double beat) const;
+                       const ofxOceanodeTimelineTrack& track, double beat, int depth = 0) const;
+    static constexpr int kRelationDepth = 4;
     std::vector<ofxOceanodeTimelinePianoNote> repeatNotes(const ofxOceanodeTimelinePlayContext& context,
                                                           const ofxOceanodeTimelineLane& lane, int64_t repeat,
                                                           double sourceLength,

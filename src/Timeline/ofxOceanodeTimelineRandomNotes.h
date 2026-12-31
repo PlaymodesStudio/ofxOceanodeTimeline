@@ -205,7 +205,7 @@ inline std::vector<ofxOceanodeTimelinePianoNote> generate(const Roll& rollIn, do
     clampRoll(roll);
     if(contentBeats <= 0.0) return notes;
     const uint64_t key = roll.seed != 0 ? dice::seedKey(roll.seed, 0) : dice::mix(salt ^ 0x52A4D0ULL);
-    const double smallest = 1.0 / 96.0;
+    const double smallest = 1.0 / 24.0;   // (as short as a saved note can be: a shorter one would load longer)
     // The keys an event may land on.
     auto keysAt = [&](double beat) {
         std::vector<int> pcs;

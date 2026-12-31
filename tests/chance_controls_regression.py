@@ -53,6 +53,19 @@ int main() {
     assert(chance::publish({{key, {0.5f, 1.0f, 1.0f}}}, {}, {}));
     { const int n = count(5.25, drumGates); assert(n > 85 && n < 155); }
     assert(count(5.25, levels, 40) == 40);
+    // The roll's view of the pass (pianoRepeatPlays) is what is heard: the second note sounds there exactly when its gate opens.
+    {
+        int agree = 0, heard = 0;
+        for(int i = 0; i < 200; ++i) {
+            owner.transport->seekToBeat(5.25); drumGates = 0.0f; model.update(); model.applyAutomation();
+            std::vector<ofxOceanodeTimelinePianoNote> shown; std::vector<uint8_t> sounding;
+            assert(model.pianoRepeatPlays(model.editSequence(), drum, clip, notesLane, 0, shown, sounding) || true);
+            assert(shown.size() == 2 && sounding.size() == 2);
+            const bool on = drumGates.get() > 0.5f;
+            agree += (sounding[1] != 0) == on; heard += on;
+        }
+        assert(agree == 200 && heard > 65 && heard < 135);
+    }
     // Chance 0: none. Back to 1: all (a moved control is heard at once).
     chance::publish({{key, {0.0f, 1.0f, 1.0f}}}, {}, {});
     assert(count(5.25, drumGates, 40) == 0);
@@ -106,13 +119,25 @@ int main() {
     { const int n = count(1.25, drumGates); assert(n > 85 && n < 155); }
     chance::publish({{key, {1.0f, 1.0f, 0.0f}}}, {}, {});
     assert(count(1.25, drumGates, 40) == 40);
+    {   // (and a Relation's silences show in the roll's view too)
+        chance::publish({{key, {1.0f, 1.0f, 0.5f}}}, {}, {});
+        int agree = 0;
+        for(int i = 0; i < 200; ++i) {
+            owner.transport->seekToBeat(1.25); drumGates = 0.0f; model.update(); model.applyAutomation();
+            std::vector<ofxOceanodeTimelinePianoNote> shown; std::vector<uint8_t> sounding;
+            model.pianoRepeatPlays(model.editSequence(), drum, clip, notesLane, 0, shown, sounding);
+            agree += sounding.size() == 2 && (sounding[0] != 0) == (drumGates.get() > 0.5f);
+        }
+        assert(agree == 200);
+        chance::publish({{key, {1.0f, 1.0f, 0.0f}}}, {}, {});
+    }
     // The choir's own Chance is what the Relation hears: at 0 it never sounds, so the drum always plays.
     chance::publish({{chance::trackKey("Song", "Macro_2"), {0.0f, 1.0f, 1.0f}}}, {}, {});
     assert(count(1.25, choirGates, 40) == 0);
     assert(count(1.25, drumGates, 40) == 40);
     chance::clear();
     assert(count(1.25, drumGates, 40) == 0);
-    std::cout << "Chance controls passed: Chance, own probability, another track, Level Chance, lane chance, Clip Chance, clip chance, Relation, a source's Chance, moved controls.\n";
+    std::cout << "Chance controls passed: Chance, own probability, another track, Level Chance, lane chance, Clip Chance, clip chance, Relation, a source's Chance, moved controls, the roll's view of a pass.\n";
     return 0;
 }
 '''

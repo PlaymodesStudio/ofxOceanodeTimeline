@@ -1312,6 +1312,42 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
         }
     }
 
+    // While the shown timeline plays on its own transport (the global one,
+    // or a free timeline's), the roll shows what this pass plays: a
+    // generator's draw of the pass in place of the written take (which
+    // dims, and stays editable), mutated notes where they play (outlines),
+    // and the notes that chance or a Relation leave out, dimmed. In the
+    // repeat under the playhead; a clip that plays its content once shows
+    // its take of this pass wherever the playhead is. A dependent timeline
+    // driven by its host rolls in the host's engine, as a copy of its own:
+    // no preview there.
+    std::vector<ofxOceanodeTimelinePianoNote> playedNotes;
+    std::vector<uint8_t> playedSounding;
+    const double playhead = canvas.beatPosition;
+    auto shownPlaying = [&]() {
+        ofxOceanodeTimelineManager::TimelineRef ref;
+        if(!timeline.refOf(sequence, ref)) return false;
+        const auto transport = timeline.transportFor(ref);
+        return transport != nullptr && transport->getState().isPlaying;
+    };
+    const bool playheadInClip = playhead >= clip->startBeat && playhead < clip->startBeat + clip->durationBeats;
+    int64_t playedRepeat = -1;
+    if((playheadInClip || cycles == 1) && shownPlaying()) {
+        const int64_t repeat = playheadInClip ? cycleIndex(*clip, playhead) : 0;
+        if(timeline.pianoRepeatPlays(sequence, track.id, clip->id, lane->id, repeat, playedNotes, playedSounding)) playedRepeat = repeat;
+    }
+    // Indexed like the written notes: each is the written one as it plays.
+    // Otherwise the take is a generator's own, whole.
+    const bool playedAsWritten = playedRepeat >= 0 && playedNotes.size() == lane->pianoNotes.size();
+    bool playedTake = playedRepeat >= 0 && !playedAsWritten;
+    if(playedAsWritten && ofxOceanodeTimelinePianoToolRerolls(*lane)) {
+        size_t moved = 0;
+        for(size_t n = 0; n < playedNotes.size(); ++n)
+            moved += playedNotes[n].pitch != lane->pianoNotes[n].pitch || playedNotes[n].startBeat != lane->pianoNotes[n].startBeat ||
+                     playedNotes[n].durationBeats != lane->pianoNotes[n].durationBeats;
+        playedTake = moved * 2 > playedNotes.size();
+    }
+
     // While the Mutate tab shows a group, its notes light up (others dim).
     const bool groupFocus = mutationEditLaneId == lane->id && mutationTabFrame >= ImGui::GetFrameCount() - 1;
     dl->PushClipRect(ImVec2(left, rollTop), ImVec2(right, stripsBottom), true);
@@ -1346,7 +1382,9 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                 const ImU32 noteColor = IM_COL32(static_cast<int>(40 + (track.color.r - 40) * shade),
                                                  static_cast<int>(40 + (track.color.g - 40) * shade),
                                                  static_cast<int>(45 + (track.color.b - 45) * shade),
-                                                 cycle == 0 ? 225 : 135);
+                                                 cycle != playedRepeat ? (cycle == 0 ? 225 : 135)
+                                                 : playedTake ? 45
+                                                 : noteIndex < playedSounding.size() && playedSounding[noteIndex] == 0 ? 70 : 225);
                 if(note.slide) {
                     // A slide note: a ramp instead of a block (it plays no note
                     // of its own, the sounding ones glide to it over its length).
@@ -1386,38 +1424,31 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
                             mutationGroupColor(group, lit ? 255 : groupFocus ? 80 : cycle == 0 ? 220 : 120), 2.0f, 0, lit ? 2.5f : 1.5f);
         }
     }
-    // While the shown timeline plays on its own transport (the global one,
-    // or a free timeline's), the repeat under the playhead shows where its
-    // mutated notes actually play (outlines; the written notes stay
-    // editable). A dependent timeline driven by its host rolls in the host's
-    // engine, as a copy of its own: no preview there.
-    std::vector<ofxOceanodeTimelinePianoNote> playedNotes;
-    const double playhead = canvas.beatPosition;
-    auto shownPlaying = [&]() {
-        ofxOceanodeTimelineManager::TimelineRef ref;
-        if(!timeline.refOf(sequence, ref)) return false;
-        const auto transport = timeline.transportFor(ref);
-        return transport != nullptr && transport->getState().isPlaying;
-    };
-    if(playhead >= clip->startBeat && playhead < clip->startBeat + clip->durationBeats && shownPlaying()) {
-        const int64_t repeat = cycleIndex(*clip, playhead);
-        if(timeline.pianoRepeatNotes(sequence, track.id, clip->id, lane->id, repeat, playedNotes)) {
-            // (Another number of notes, a generator's own draw: all of them are this repeat's.)
-            const bool sameNotes = playedNotes.size() == lane->pianoNotes.size();
-            static const ofxOceanodeTimelinePianoNote plain;
-            for(size_t n = 0; n < playedNotes.size(); ++n) {
-                const auto& played = playedNotes[n];
-                const auto& written = sameNotes ? lane->pianoNotes[n] : plain;
-                if(sameNotes && played.pitch == written.pitch && played.startBeat == written.startBeat &&
-                   played.durationBeats == written.durationBeats) continue;
-                const int playedPitch = sounding(played.pitch);
-                if(playedPitch < lowPitch || playedPitch > highPitch) continue;
-                const float x1 = timelineMin.x + beatOffset(sourceToTimelineBeat(*clip, played.startBeat, repeat));
-                const float x2 = timelineMin.x + beatOffset(sourceToTimelineBeat(*clip, played.startBeat + played.durationBeats, repeat));
-                const float y2 = rollBottom - (playedPitch - lowPitch) * pitchHeight;
-                const float y1 = y2 - pitchHeight + noteInset;
-                dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), mutationGroupColor(written.mutationGroup, 70), 2.0f);
-                dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), mutationGroupColor(written.mutationGroup, 235), 2.0f, 0, 1.5f);
+    // The pass's notes as they play (see playedNotes above).
+    if(playedRepeat >= 0) {
+        static const ofxOceanodeTimelinePianoNote plain;
+        for(size_t n = 0; n < playedNotes.size(); ++n) {
+            const auto& played = playedNotes[n];
+            const auto& written = playedAsWritten ? lane->pianoNotes[n] : plain;
+            if(!playedTake && played.pitch == written.pitch && played.startBeat == written.startBeat &&
+               played.durationBeats == written.durationBeats) continue;
+            const int playedPitch = sounding(played.pitch);
+            if(playedPitch < lowPitch || playedPitch > highPitch) continue;
+            const float x1 = timelineMin.x + beatOffset(sourceToTimelineBeat(*clip, played.startBeat, playedRepeat));
+            const float x2 = timelineMin.x + beatOffset(sourceToTimelineBeat(*clip, played.startBeat + played.durationBeats, playedRepeat));
+            const float y2 = rollBottom - (playedPitch - lowPitch) * pitchHeight;
+            const float y1 = y2 - pitchHeight + noteInset;
+            const bool sounds = n >= playedSounding.size() || playedSounding[n] != 0;
+            if(playedTake) {
+                // A generator's draw: the notes of this pass, as the written ones look (left out: an outline).
+                const float shade = 0.3f + 0.7f * ofClamp(played.velocity, 0.0f, 1.0f);
+                const ImU32 color = IM_COL32(static_cast<int>(40 + (track.color.r - 40) * shade), static_cast<int>(40 + (track.color.g - 40) * shade),
+                                             static_cast<int>(45 + (track.color.b - 45) * shade), sounds ? 235 : 110);
+                if(sounds) dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), color, 2.0f);
+                else dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), color, 2.0f, 0, 1.0f);
+            } else {
+                dl->AddRectFilled(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), mutationGroupColor(written.mutationGroup, sounds ? 70 : 25), 2.0f);
+                dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2 - 1.0f, y2), mutationGroupColor(written.mutationGroup, sounds ? 235 : 110), 2.0f, 0, 1.5f);
             }
         }
     }
