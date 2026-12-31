@@ -8,6 +8,16 @@ song, all without looking at the canvas. The patch builds itself. When the
 song is done, all of its nodes are in a macro, where they can be patched as
 usual: linked to graphics, modulated, re-routed.
 
+## Names
+
+- **Channel Tracks** is the feature: a track that owns a whole channel, from
+  its instrument through its effects to its Mixer Pro strip. In a sentence it
+  is written "a channel track", as in the app's menus. Where this plan says
+  "a channel", it means a channel track.
+- **Auto-patching** is what a channel track does to the patch: it creates
+  its nodes, lays them out and cables them to the mixer, and keeps the strip
+  in step with the track afterwards.
+
 ## Principles
 
 1. **Built on top, replaces nothing.** Today's tracks, bindings, macro tracks,
@@ -16,10 +26,10 @@ usual: linked to graphics, modulated, re-routed.
 2. **One patch, two ways in.**
    - Canvas first: today's right-click "Add to Timeline as Instrument...",
      unchanged.
-   - Timeline first: new. "+ Track → Instrument", which creates the nodes and
-     their routing.
+   - Timeline first: new. "+ Track → Instrument", which makes a channel
+     track and auto-patches it: it creates the nodes and their routing.
    - Both end at the same kind of piano-roll track.
-3. **The patch is the only record.** A channel doesn't keep its own list of
+3. **The patch is the only record.** A channel track keeps no list of its
    nodes. It remembers its instrument node and reads the rest from the patch:
    it follows the instrument's audio output downstream to a MixerPro input.
    Every node passed on the way is its effect chain, in that order. Effects
@@ -28,12 +38,13 @@ usual: linked to graphics, modulated, re-routed.
    that isn't a plain line (a split, a merge, a feedback loop) is shown as
    "patched by hand": you can still replace or bypass a single node there,
    but reordering stays on the canvas.
-5. **Everything lives in one Song macro.** Channels create their nodes inside
-   it, laid out automatically, so the rest of the patch is never touched.
+5. **Everything lives in one Song macro.** Auto-patching creates a channel
+   track's nodes inside it, laid out automatically, so the rest of the patch
+   is never touched.
    Opening the macro shows an ordinary patch.
 6. **The timeline doesn't depend on SuperCollider.** The timeline header says
    it includes nothing SC-specific "and never will". Wave audio already
-   follows this rule with a provider interface. Channels follow it too: an
+   follows this rule with a provider interface. Channel tracks follow it too: an
    interface on the timeline/core side, implemented by a bridge in
    ofxOceanodeSuperCollider.
 
@@ -594,8 +605,8 @@ ofxOceanodeSuperCollider; ofxOceanode untouched):**
   adopts a node patched by hand. If its audio already reaches a MixerPro, it
   reads that chain; if it goes nowhere, it offers to route it to the Song
   mixer.
-- **Promote / release:** turns a plain instrument track into a channel, or a
-  channel back into a plain instrument track.
+- **Promote / release:** turns a plain instrument track into a channel track,
+  or a channel track back into a plain instrument track.
 
 **Done when** a song with several tracks can be built, re-ordered,
 duplicated, effected and cleaned up from the timeline alone. A hand edit on

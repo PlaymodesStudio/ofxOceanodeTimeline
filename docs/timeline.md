@@ -245,6 +245,36 @@ from the earliest start to the latest end, each on its own track. The copies
 are selected, so pressing it again keeps repeating the passage. It is one undo
 step.
 
+## Channel Tracks
+
+A **channel track** is an instrument or Wave track that owns its whole
+channel: the instrument, the effects after it and one Mixer Pro strip. You add
+it, draw notes and hear it, without opening the canvas.
+
+**Auto-patching** is how it gets there. Making a channel track builds its part
+of the patch in the same undo step:
+
+- **+ Track → Instrument** asks for an instrument, then makes a macro named
+  after the track with the instrument inside, a Timeline Piano Roll node
+  beside it cabled to the macro's Pitch, Gate and Velocity pins, and a new
+  strip of the Song macro's Mixer Pro that the macro's Out pin plays into.
+  The first channel track makes the Song macro, with its Mixer Pro and
+  Output.
+- An effect added from the Track graph is created and cabled into the chain,
+  and the chain is laid out again.
+- The strip follows the track: its name, colour, mute, solo and place in the
+  mixer.
+
+The result is an ordinary patch. A channel track reads its chain from the
+cables, so an effect patched by hand shows up in the Track graph, and
+auto-patching never rewires over a hand edit.
+
+A track patched by hand can become a channel track: its menu has **Make it a
+channel track**, and an instrument node's canvas menu has **Add to Timeline as
+Channel**. **Make it a plain instrument track** goes back, and the nodes stay.
+
+The design, and what is built so far, are in `daw-channels-plan.md`.
+
 ## Reusable clip files
 
 Right-click a clip and choose **Save clip to disk...** to save an
