@@ -577,7 +577,8 @@ void ofxOceanodeTimelineController::drawTimelineActions(ofxOceanodeTimelineManag
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("New, duplicate, rename, color, playback settings, timebase, sync, delete, load a clip, open in a window, render audio");
     // The render's hooks, set whenever this toolbar is drawn: a render can be
     // started without this menu (Render Audio's window, a debug trigger).
-    if(ofxOceanodeTimelineRender::menuProvider() && timeline.timelineExists(shown)) {
+    // (Without a timeline too: a project of free-running nodes renders for a length the user gives.)
+    if(ofxOceanodeTimelineRender::menuProvider()) {
         auto& host = ofxOceanodeTimelineRender::host();
         std::weak_ptr<ofxOceanodeContainer> root = container;
         host.globalBeat = [root]() {
@@ -755,7 +756,14 @@ void ofxOceanodeTimelineController::drawTimelineActions(ofxOceanodeTimelineManag
             ImGui::SetTooltip("Recall a saved clip with all its lanes and choose new parameter targets.");
         if(ImGui::MenuItem("Open in a new window", nullptr, false, timeline.timelineExists(shown))) timeline.openTimelineWindow(shown);
         // Render Audio... (an audio addon's, when one is there)
-        if(ofxOceanodeTimelineRender::menuProvider() && timeline.timelineExists(shown)) {
+        if(ofxOceanodeTimelineRender::menuProvider() && !timeline.timelineExists(shown)) {
+            // No timeline: the patch as it runs free, for a length set in the render's window.
+            ofxOceanodeTimelineRenderRange range;
+            range.hasTimeline = false;
+            range.bpm = container->getTransportState().bpm;
+            ImGui::Separator();
+            ofxOceanodeTimelineRender::menuProvider()(range);
+        } else if(ofxOceanodeTimelineRender::menuProvider()) {
             ofxOceanodeTimelineRenderRange range;
             range.timelineName = timeline.timelineName(shown);
             if(const auto* play = timeline.playSettings(shown)) {
