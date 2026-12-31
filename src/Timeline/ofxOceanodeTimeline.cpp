@@ -867,8 +867,8 @@ double swingOffset(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelin
 }
 
 bool probabilityPasses(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumStep& step, int slot,
-                       int64_t cycle, uint64_t epoch) {
-    const float probability = ofClamp(step.probability, 0.0f, 1.0f);
+                       int64_t cycle, uint64_t epoch, float scale) {
+    const float probability = ofClamp(step.probability, 0.0f, 1.0f) * scale;
     if(probability <= 0.0f) return false;
     if(probability >= 1.0f) return true;
     // One stable roll per hit and pattern cycle (and clip start, through
@@ -931,7 +931,7 @@ namespace {
 // length) so a pattern's wrap sees what played just before it.
 void patternHits(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumRow& row,
                  int64_t pattern, int64_t repeat, double contentLength, uint64_t epoch,
-                 std::vector<ofxOceanodeTimelineDrumHit>& out) {
+                 std::vector<ofxOceanodeTimelineDrumHit>& out, const HitGate* decides = nullptr) {
     if(lane.behavior == "Mute" || row.steps.empty()) return;
     const double length = ofClamp(row.length, kMinLength, kMaxLength);
     const int64_t perRepeat = patternsPerRepeat(length, contentLength);
@@ -949,8 +949,10 @@ void patternHits(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineD
     for(size_t i = 0; i < row.steps.size(); ++i) {
         const auto& step = row.steps[i];
         if(step.velocity <= 0.0f || step.beat >= length - 1e-9) continue; // hidden past the length
-        if(roll && !probabilityPasses(lane, step, row.slot, cycle, epoch)) continue;
         const double hitStart = base + step.beat + swingOffset(lane, step);
+        // (A track in the chance dialogue decides the hit whole; else its own probability, as ever.)
+        if(decides != nullptr) { if(!(*decides)(row, step, repeat, cycle, hitStart)) continue; }
+        else if(roll && !probabilityPasses(lane, step, row.slot, cycle, epoch)) continue;
         const int ratchet = std::max(1, std::min(step.ratchet, kMaxRatchet));
         const double sub = std::max(1.0 / 96.0, step.length) / ratchet;
         const double open = sub * ofClamp(step.gate, 0.05f, 1.0f);
@@ -979,11 +981,11 @@ void patternHits(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineD
 // long, so a repeated hit is always a fresh rising edge.
 void resolvedHits(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumRow& row,
                   int64_t firstPattern, int64_t lastPattern, int64_t repeat, double contentLength, double gap,
-                  uint64_t epoch, std::vector<ofxOceanodeTimelineDrumHit>& hits) {
+                  uint64_t epoch, std::vector<ofxOceanodeTimelineDrumHit>& hits, const HitGate* decides = nullptr) {
     hits.clear();
     // Two patterns earlier than asked: hits may sit up to a pattern outside
     // their own, and the hit before the first one decides its gap.
-    for(int64_t p = firstPattern - 2; p <= lastPattern + 1; ++p) patternHits(lane, row, p, repeat, contentLength, epoch, hits);
+    for(int64_t p = firstPattern - 2; p <= lastPattern + 1; ++p) patternHits(lane, row, p, repeat, contentLength, epoch, hits, decides);
     std::stable_sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
     for(size_t i = 1; i < hits.size(); ++i) {
         auto& previous = hits[i - 1];
@@ -1002,7 +1004,7 @@ void resolvedHits(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimeline
 bool rowStateAt(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumRow& row,
                 double sourceBeat, int64_t repeat, double contentLength, double gap,
                 uint64_t epoch, float& gate, int& heldPitch, float* heldDuration, float* heldFilter,
-                float* heldStutter) {
+                float* heldStutter, const HitGate* decides) {
     gate = 0.0f;
     heldPitch = kBasePitch;
     if(heldDuration != nullptr) *heldDuration = 1.0f;
@@ -1012,7 +1014,7 @@ bool rowStateAt(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDr
     const double length = ofClamp(row.length, kMinLength, kMaxLength);
     const int64_t p = static_cast<int64_t>(std::floor(sourceBeat / length));
     thread_local std::vector<ofxOceanodeTimelineDrumHit> hits;
-    resolvedHits(lane, row, p, p, repeat, contentLength, gap, epoch, hits);
+    resolvedHits(lane, row, p, p, repeat, contentLength, gap, epoch, hits, decides);
     const ofxOceanodeTimelineDrumHit* current = nullptr;
     for(const auto& hit : hits) {
         if(hit.start > sourceBeat + 1e-9) break;
@@ -1033,7 +1035,7 @@ bool rowStateAt(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDr
     // row's last placed hit (a loop holds what the previous pass ended on).
     for(int64_t q = p - 3; q >= p - 8; --q) {
         hits.clear();
-        patternHits(lane, row, q, repeat, contentLength, epoch, hits);
+        patternHits(lane, row, q, repeat, contentLength, epoch, hits, decides);
         if(!hits.empty()) {
             std::stable_sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
             heldPitch = hits.back().pitch;
@@ -1058,15 +1060,31 @@ bool rowStateAt(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDr
 
 void rowHits(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumRow& row,
              double fromBeat, double toBeat, int64_t repeat, double contentLength, double gap,
-             uint64_t epoch, std::vector<ofxOceanodeTimelineDrumHit>& out) {
+             uint64_t epoch, std::vector<ofxOceanodeTimelineDrumHit>& out, const HitGate* decides) {
     if(toBeat < fromBeat || row.steps.empty()) return;
     const double length = ofClamp(row.length, kMinLength, kMaxLength);
     const int64_t first = static_cast<int64_t>(std::floor(fromBeat / length));
     const int64_t last = std::min<int64_t>(static_cast<int64_t>(std::floor(toBeat / length)), first + 4096);
     std::vector<ofxOceanodeTimelineDrumHit> hits;
-    resolvedHits(lane, row, first, last, repeat, contentLength, gap, epoch, hits);
+    resolvedHits(lane, row, first, last, repeat, contentLength, gap, epoch, hits, decides);
     for(const auto& hit : hits)
         if(hit.start >= fromBeat - 1e-9 && hit.start <= toBeat + 1e-9) out.push_back(hit);
+}
+
+void writtenHits(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumRow& row, int64_t repeat,
+                 double contentLength, std::vector<WrittenHit>& out) {
+    // (As patternHits lays them out: every pattern of the repeat, the hidden and silent ones left out.)
+    if(lane.behavior == "Mute" || row.steps.empty()) return;
+    const double length = ofClamp(row.length, kMinLength, kMaxLength);
+    const int64_t perRepeat = patternsPerRepeat(length, contentLength);
+    for(int64_t pattern = 0; pattern < perRepeat && out.size() < 65536; ++pattern)
+        for(size_t i = 0; i < row.steps.size(); ++i) {
+            const auto& step = row.steps[i];
+            if(step.velocity <= 0.0f || step.beat >= length - 1e-9) continue;
+            const double start = static_cast<double>(pattern) * length + step.beat + swingOffset(lane, step);
+            if(start >= contentLength - 1e-9) continue;
+            out.push_back({static_cast<int>(i), pattern, repeat * perRepeat + pattern, start});
+        }
 }
 } // namespace ofxOceanodeTimelineDrumGrid
 

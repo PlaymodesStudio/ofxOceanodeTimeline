@@ -451,8 +451,19 @@ namespace ofxOceanodeTimelineDrumGrid {
     // by drumSwing x drumSwingBeats. Hits off that grid are not swung.
     double swingOffset(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumStep& step);
     // Deterministic probability roll of one hit in one pattern cycle.
+    // (scale: what else is left of its chance, multiplied into its probability; 1 is the hit's own roll.)
     bool probabilityPasses(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumStep& step, int slot,
-                           int64_t cycle, uint64_t epoch = 0);
+                           int64_t cycle, uint64_t epoch = 0, float scale = 1.0f);
+    // What decides a hit of a track that takes part in the chance dialogue (Relations, Turns, phrases,
+    // Density, the track's Chance): asked once per hit, ratchets and all, in place of probabilityPasses.
+    // repeat: the clip repeat the hit is in; cycle: its pattern cycle; startBeat: where it starts, in that
+    // repeat's source beats. Without one a hit is decided by its own probability, as ever.
+    using HitGate = std::function<bool(const ofxOceanodeTimelineDrumRow& row, const ofxOceanodeTimelineDrumStep& step,
+                                       int64_t repeat, int64_t cycle, double startBeat)>;
+    // The hits a row writes into one clip repeat, before any roll: which step, its pattern cycle and its start.
+    struct WrittenHit { int step = 0; int64_t pattern = 0, cycle = 0; double start = 0.0; };
+    void writtenHits(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumRow& row, int64_t repeat,
+                     double contentLength, std::vector<WrittenHit>& out);
     // The gate and pitch of a row at a source beat of clip repeat `repeat`.
     // contentLength: the clip's source length (patterns restart there).
     // gap: retrigger gap in source beats. heldPitch keeps the last played
@@ -463,12 +474,12 @@ namespace ofxOceanodeTimelineDrumGrid {
     bool rowStateAt(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumRow& row,
                     double sourceBeat, int64_t repeat, double contentLength, double gap,
                     uint64_t epoch, float& gate, int& heldPitch, float* heldDuration = nullptr,
-                    float* heldFilter = nullptr, float* heldStutter = nullptr);
+                    float* heldFilter = nullptr, float* heldStutter = nullptr, const HitGate* decides = nullptr);
     // Every hit of a row starting in [fromBeat, toBeat] of one repeat (for the
     // scheduler's change beats and the editor), open/close resolved as played.
     void rowHits(const ofxOceanodeTimelineLane& lane, const ofxOceanodeTimelineDrumRow& row,
                  double fromBeat, double toBeat, int64_t repeat, double contentLength, double gap,
-                 uint64_t epoch, std::vector<ofxOceanodeTimelineDrumHit>& out);
+                 uint64_t epoch, std::vector<ofxOceanodeTimelineDrumHit>& out, const HitGate* decides = nullptr);
     // The editing grid of a lane: the master grid when it follows it (1/16
     // while the master is None), else its own beatsPerStep. Playback never
     // depends on it.
@@ -2437,10 +2448,52 @@ struct ofxOceanodeTimelineDensity {
         return std::isfinite(value) ? std::max(0.0f, std::min(2.0f, value)) : 1.0f;
     }
 };
+// Silence: the piece holds its breath before a downbeat. The downbeats are at
+// offset + k x every; the window before each is [downbeat - length, downbeat).
+// Each window has one draw per pass (by the seed instead, above 0): when it
+// wins, nothing starts inside it on the tracks that are not immune (no note,
+// no Drum Grid hit, no Wave clip), while what already sounds rings on. Audio
+// is never muted. chance 0: off, and nothing here is consulted.
+struct ofxOceanodeTimelineSilence {
+    float chance = 0.0f;                 // 0..1
+    double every = 16.0, offset = 0.0;   // beats
+    double length = 4.0;                 // beats, above 0 and below `every`
+    std::vector<std::string> immune;     // track ids that keep starting things (a swell into the downbeat)
+    int seed = 0;
+    bool on() const { return chance > 0.0f; }
+    bool defaults() const { return chance == 0.0f && every == 16.0 && offset == 0.0 && length == 4.0 && immune.empty() && seed == 0; }
+    bool isImmune(const std::string& trackId) const { return std::find(immune.begin(), immune.end(), trackId) != immune.end(); }
+    double period() const { return std::max(1.0 / 4.0, std::isfinite(every) ? every : 16.0); }
+    double span() const { return std::max(1.0 / 96.0, std::min(period() - 1.0 / 96.0, std::isfinite(length) ? length : 4.0)); }
+    double downbeat(int64_t window) const { return offset + static_cast<double>(window) * period(); }
+    // The window a beat falls in (the one before the next downbeat after it); false: between windows.
+    bool windowAt(double beat, int64_t& window) const {
+        window = static_cast<int64_t>(std::floor((beat - offset) / period() + 1e-9)) + 1;
+        return beat >= downbeat(window) - span() - 1e-9;
+    }
+    // Whether a window wins its draw in a pass (its epoch).
+    bool wins(int64_t window, uint64_t epoch) const {
+        if(chance <= 0.0f) return false;
+        if(chance >= 1.0f) return true;
+        uint64_t hash = (seed != 0 ? static_cast<uint64_t>(seed) * 0x9e3779b97f4a7c15ULL : epoch) ^
+                        (static_cast<uint64_t>(window) + 0x51EULL) * 0xbf58476d1ce4e5b9ULL ^ 0x51E9CE51E9CEULL;
+        hash ^= hash >> 30; hash *= 0xbf58476d1ce4e5b9ULL;
+        hash ^= hash >> 27; hash *= 0x94d049bb133111ebULL;
+        hash ^= hash >> 31;
+        return static_cast<float>(hash & 0xffffffULL) / 16777216.0f < chance;
+    }
+    // Whether nothing of a track may start at a beat in that pass.
+    bool holds(const std::string& trackId, double beat, uint64_t epoch) const {
+        if(chance <= 0.0f) return false;
+        int64_t window = 0;
+        return windowAt(beat, window) && !isImmune(trackId) && wins(window, epoch);
+    }
+};
 struct ofxOceanodeTimelineTurns {
     bool shown = false;   // the Dialogue row (the regions and who plays), a view kept with the timeline
     std::vector<ofxOceanodeTimelineTurn> regions;
     ofxOceanodeTimelineDensity density;
+    ofxOceanodeTimelineSilence silence;
 };
 
 class ofxOceanodeTimelineSequence {
@@ -2524,7 +2577,8 @@ public:
     void normalizeFolders();
 };
 
-// Whether a timeline's Density touches a track: one with notes, or a Wave track with clips, not immune.
+// Whether a timeline's Density touches a track: one with notes (a Piano Roll's, or a Drum Grid's hits), or a
+// Wave track with clips, not immune.
 inline bool ofxOceanodeTimelineDensityTouches(const ofxOceanodeTimelineDensity& density, const ofxOceanodeTimelineTrack& track) {
     if(density.isImmune(track.id)) return false;
     if(track.isWaveTrack) {
@@ -2534,7 +2588,7 @@ inline bool ofxOceanodeTimelineDensityTouches(const ofxOceanodeTimelineDensity& 
     }
     auto notes = [](const std::vector<ofxOceanodeTimelineClip>& clips) {
         for(const auto& clip : clips)
-            for(const auto& lane : clip.lanes) if(lane.type == ofxOceanodeTimelineLaneType::PianoRoll) return true;
+            for(const auto& lane : clip.lanes) if(ofxOceanodeTimelineLaneUsesNoteRoles(lane.type)) return true;
         return false;
     };
     if(notes(track.clips)) return true;
@@ -2578,9 +2632,10 @@ inline float ofxOceanodeTimelineDensityFor(const ofxOceanodeTimelineSequence& se
     const float local = value * static_cast<float>(count) - static_cast<float>(rank);
     return std::max(0.0f, std::min(1.0f, local));
 }
-// Whether a track's notes are rolled because of Density (they may all be certain otherwise).
+// Whether a track's notes are rolled because of Density or Silence (they may all be certain otherwise).
 inline bool ofxOceanodeTimelineDensityRollsNotes(const ofxOceanodeTimelineSequence* sequence, const ofxOceanodeTimelineTrack& track) {
     if(sequence == nullptr) return false;
+    if(sequence->turns.silence.on() && !sequence->turns.silence.isImmune(track.id)) return true;
     const auto& density = sequence->turns.density;
     return !density.neutral() && density.acts != 1 && ofxOceanodeTimelineDensityTouches(density, track);
 }

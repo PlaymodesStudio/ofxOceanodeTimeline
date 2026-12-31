@@ -173,6 +173,10 @@ public:
     // ---- Density (ofxOceanodeTimelineDensity, kept with the Dialogue): sets the whole of it, within its ranges
     // (the live multiplier stays the router's).
     bool setDensity(ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineDensity& density);
+    // ---- Silence (ofxOceanodeTimelineSilence, kept with the Dialogue): sets the whole of it, within its ranges.
+    // silenceInPass: whether a window (the one before downbeat offset + window x every) happens in the pass on show.
+    bool setSilence(ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineSilence& silence);
+    bool silenceInPass(const ofxOceanodeTimelineSequence& sequence, int64_t window) const;
     // The tracks that have the floor of a region at a beat of the pass on show ("" seats left out: fewer
     // tracks with a weight than seats). Empty: the region holds nobody back there.
     std::vector<std::string> turnWinners(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTurn& turn, double beat) const;
@@ -1515,15 +1519,27 @@ public:
     // and which swell (their level shape). Kept until the pass changes.
     // why, for a note that does not sound: 1 its own chance (its PROB, the lane's curve, the track's Chance), 2 its
     // phrase or clip did not play, 3 a Turn gave the floor to `by`, 4 the track `by` held it back (a Relation),
-    // 5 the timeline's Density held it back (the note, its clip or its phrase: it would have played at density 1).
+    // 5 the timeline's Density held it back (the note, its clip or its phrase: it would have played at density 1),
+    // 6 the Dialogue's Silence: it would start inside a window that happens in this pass.
     struct PianoPassNote { ofxOceanodeTimelinePianoNote note; bool sounds = true, swells = true; int why = 0; std::string by; };
     const std::vector<PianoPassNote>& pianoPassNotes(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track,
                                                       const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane, int64_t repeat) const;
+    // A Drum Grid lane's hits in one repeat of that pass, as written (every pattern of the repeat): which sound
+    // and, for one that does not, why (the codes of PianoPassNote). start: its source beat in that repeat;
+    // row: its row among the rows played in the repeat (a generator's, or the written ones); pattern: which
+    // pass of the row's pattern in the repeat. A hit of a muted
+    // row, or of a track that is not audible, does not sound and has no why. Kept until the pass changes.
+    struct DrumPassHit { int row = 0, slot = 0, step = 0; int64_t pattern = 0; double start = 0.0, length = 0.25; float velocity = 0.0f; bool sounds = true; int why = 0; std::string by; };
+    const std::vector<DrumPassHit>& drumPassHits(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track,
+                                                  const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane, int64_t repeat) const;
+    // Whether more than a hit's own probability decides a Drum Grid track's hits (see drumHitSounds).
+    bool drumTrackInDialogue(const ofxOceanodeTimelineSequence* sequence, const ofxOceanodeTimelineTrack& track) const;
     // Whether a clip plays at all in that pass (its chance; where a phrase is a clip, the track's phrase chance
     // and its Relations on the whole clip).
-    // (byDensity: set when the timeline's Density alone holds it back.)
+    // (byDensity: set when the timeline's Density alone holds it back. bySilence: a Wave clip that would
+    // start inside a Silence window that happens in the pass.)
     bool clipPlaysInPass(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip,
-                         bool* byDensity = nullptr) const;
+                         bool* byDensity = nullptr, bool* bySilence = nullptr) const;
     // The phrases a track cuts for itself (ofxOceanodeTimelineTrack::phraseMax) over a clip in that pass, and whether each plays.
     struct PassPhrase { double start = 0.0, end = 0.0; bool plays = true; };
     std::vector<PassPhrase> trackPhrasesInPass(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track,
@@ -2760,9 +2776,24 @@ private:
     bool pianoClipHeldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
                            const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip, double beat,
                            int depth = 0, const RelationAsk* ask = nullptr) const;
+    // Drum Grid tracks in the chance dialogue. drumTrackInDialogue: whether more than a hit's own probability
+    // decides the track's hits (Relations, Turns, phrases, Density on notes, its Chance control); without any,
+    // the lane plays through its own rolls exactly as before. drumHitSounds: one hit's decision, in place of
+    // ofxOceanodeTimelineDrumGrid::probabilityPasses (reading: asked by pianoLevelAt for another track's
+    // Relation, with its depth and askers; byDensity: Density alone held it back).
+    // (drumPassHits for a given pass, not kept.)
+    void drumHitsIn(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                    const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
+                    int64_t repeat, std::vector<DrumPassHit>& out) const;
+    bool drumHitSounds(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                       const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
+                       const ofxOceanodeTimelineDrumRow& row, const ofxOceanodeTimelineDrumStep& step, int64_t repeat, int64_t cycle,
+                       double startBeat, int depth = 0, const RelationAsk* ask = nullptr, bool reading = false, bool* byDensity = nullptr,
+                       bool* bySilence = nullptr) const;
     // Whether a Wave track's clip is left out of a pass: the one decision playback and the pass on show share.
     bool waveClipHeldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
-                          const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip, bool* byDensity = nullptr) const;
+                          const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip, bool* byDensity = nullptr,
+                          bool* bySilence = nullptr) const;
     // Whether the timeline's Density, below 1, holds back the phrase of a track that cuts its own at a beat
     // (the draw pianoClipHeldBack makes: for the display's "why").
     bool pianoPhraseThinned(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
@@ -2842,7 +2873,10 @@ private:
         std::unordered_map<PlayKey, std::pair<uint64_t, std::vector<std::string>>, PlayKeyHash> turnWinners;
         struct PassNotes { uint64_t stamp = 0; std::vector<PianoPassNote> notes; };
         std::unordered_map<PlayKey, PassNotes, PlayKeyHash> passNotes;
-        void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); clipHeldBack.clear(); relationScales.clear(); relationScalesAsked.clear(); clipHeldBackAsked.clear(); phraseEnds.clear(); passNotes.clear(); turnWinners.clear(); }
+        // drumPassHits, the same way.
+        struct PassHits { uint64_t stamp = 0; std::vector<DrumPassHit> hits; };
+        std::unordered_map<PlayKey, PassHits, PlayKeyHash> passHits;
+        void clearRolls() { passHits.clear(); repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); clipHeldBack.clear(); relationScales.clear(); relationScalesAsked.clear(); clipHeldBackAsked.clear(); phraseEnds.clear(); passNotes.clear(); turnWinners.clear(); }
     };
     mutable PlaybackState playback;
     uint64_t rollRevision = 0;   // counts invalidateEvaluationIndexes (rollStamp)

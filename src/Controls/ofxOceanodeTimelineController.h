@@ -1293,6 +1293,7 @@ private:
     void drawDialogueMatrix(ofxOceanodeTimelineManager& timeline);
     void drawDialogueTurnEditor(ofxOceanodeTimelineManager& timeline);
     void drawDialogueDensity(ofxOceanodeTimelineManager& timeline);
+    void drawDialogueSilence(ofxOceanodeTimelineManager& timeline);
     void drawDialoguePanel(ofxOceanodeTimelineManager& timeline, float height);
     float dialoguePanelHeight() const;
     bool dialogueSelected = false;   // the Dialogue row is what is selected: its panel shows under the tracks

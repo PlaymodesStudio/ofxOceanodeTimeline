@@ -908,7 +908,351 @@ int main() {
             assert(piece.undoTimelineEdit(loaded) && std::abs(loaded.turns.density.amount - 0.6f) < 1e-6f);
         }
     }
-    std::cout << "Piano Relation passed: Avoid, Follow, amount, level range, own probability, slides, a source by chance, clip chance, a missing track, persistence, Density (neutral, nesting, immune, one by one, a curve, the pass on show, clips, phrases, filling, Relax, Wave tracks, the scheduler, saved), the track's Relations (several at once, a chain, whole clips, two that hold one with each other, the whole clip, the swell, held notes, a muted track, phrases, Turns, Answer), the scheduler.\n";
+    {
+        // ---- A Drum Grid track in the chance dialogue: its hits are decided as a Piano Roll's notes are
+        //      (Relations, Turns, phrases, Density), other tracks read them, and the pass on show covers them.
+        ofxOceanodeContainer room;
+        room.transport->setDriverMode(TransportDriverMode::External);
+        ofParameter<float> leadPitches("LeadPitch", 60, 0, 127), leadGates("LeadGate", 0, 0, 1);
+        ofParameter<std::vector<float>> kitGates{"KitGate", {0, 0}, {0}, {1}}, kitPitches{"KitPitch", {60, 60}, {0}, {127}};
+        ofxOceanodeParameter<float> leadPitch, leadGate;
+        ofxOceanodeParameter<std::vector<float>> kitGate, kitPitch;
+        leadPitch.bindParameter(leadPitches); leadGate.bindParameter(leadGates); kitGate.bindParameter(kitGates); kitPitch.bindParameter(kitPitches);
+        room.targets[leadPitch.getEscapedName()] = &leadPitch; room.targets[leadGate.getEscapedName()] = &leadGate;
+        room.targets[kitGate.getEscapedName()] = &kitGate; room.targets[kitPitch.getEscapedName()] = &kitPitch;
+        TestTimeline band(&room);
+        band.setSchedulingEnabled(false);
+        const auto lead = band.createTrack("Lead");
+        std::string leadClip, leadLane, kitClip, kitLane;
+        {
+            const auto pb = band.addBinding(lead, leadPitch), gb = band.addBinding(lead, leadGate);
+            leadClip = band.createNoteGroupClip(lead, band.createNoteGroup(lead, "Notes", pb, gb, ""), "Lead", 0, 8, &leadLane);
+        }
+        const auto kit = band.createTrack("Kit");
+        {
+            const auto pb = band.addBinding(kit, kitPitch), gb = band.addBinding(kit, kitGate);
+            kitClip = band.createNoteGroupClip(kit, band.createNoteGroup(kit, "Kit", pb, gb, ""), "Beat", 0, 8, &kitLane, ofxOceanodeTimelineLaneType::DrumGrid);
+        }
+        auto& tune = band.editSequence();
+        auto grid = [&]() -> ofxOceanodeTimelineLane& { return *band.getLane(kit, kitClip, kitLane); };
+        auto leadPart = [&]() -> ofxOceanodeTimelineLane& { return *band.getLane(lead, leadClip, leadLane); };
+        assert(grid().type == ofxOceanodeTimelineLaneType::DrumGrid);
+        // One row of 8 beats: 16 hits, half a beat each (the gate open for a quarter).
+        auto hitsEvery = [&](float probability, int count = 16, double length = 0.5) {
+            auto& lane = grid();
+            lane.drumRows.resize(1);
+            lane.drumRows[0].length = 8.0; lane.drumRows[0].slot = 0; lane.drumRows[0].steps.clear();
+            lane.probabilityEnabled = true;
+            for(int n = 0; n < count; ++n) {
+                ofxOceanodeTimelineDrumStep step;
+                step.beat = n * 0.5; step.length = length; step.gate = 0.5f; step.velocity = 1.0f; step.probability = probability;
+                lane.drumRows[0].steps.push_back(step);
+            }
+           
+        };
+        auto shownHits = [&]() {
+            std::vector<int> out;
+            for(const auto& hit : band.drumPassHits(tune, *band.getTrack(kit), *band.getClip(kit, kitClip), grid(), 0)) out.push_back(hit.sounds ? 1 : 0);
+            return out;
+        };
+        auto shownLead = [&]() {
+            std::vector<int> out;
+            for(const auto& played : band.pianoPassNotes(tune, *band.getTrack(lead), *band.getClip(lead, leadClip), leadPart(), 0)) out.push_back(played.sounds ? 1 : 0);
+            return out;
+        };
+        auto count = [](const std::vector<int>& sounding) { return static_cast<int>(std::count(sounding.begin(), sounding.end(), 1)); };
+        auto within = [](const std::vector<int>& inner, const std::vector<int>& outer) {
+            for(size_t n = 0; n < inner.size(); ++n) if(inner[n] && !outer[n]) return false;
+            return inner.size() == outer.size();
+        };
+        auto newPass = [&](double beat = 0.0) { room.transport->pause(); room.transport->seekToBeat(beat); band.update(); };
+        // The pass on show for hit `n`, laid out while stopped, then whether its gate opens when played there.
+        auto agrees = [&](int n, bool* heard = nullptr) {
+            room.transport->pause(); room.transport->seekToBeat(n * 0.5 + 0.1); kitGates = std::vector<float>{0, 0}; band.update();
+            const auto shown = shownHits();
+            room.transport->play(); band.update(); band.applyAutomation();
+            const bool on = kitGates.get()[0] > 0.5f;
+            room.transport->pause(); band.update();
+            if(heard != nullptr) *heard = on;
+            return static_cast<size_t>(n) < shown.size() && (shown[static_cast<size_t>(n)] != 0) == on;
+        };
+        auto density = [&](float amount, int acts = 0, std::vector<std::string> immune = {}) {
+            ofxOceanodeTimelineDensity d;
+            d.amount = amount; d.acts = acts; d.immune = immune;
+            assert(band.setDensity(tune, d));
+        };
+        leadPart().pianoNotes = {{0, 4, 60, 1.0f, 1.0f}};
+        // Nothing set: every hit decided by its own probability, the very roll of before (and the pass on show
+        // is that roll, and what plays). A Turns region that lists the kit alone goes through the dialogue and
+        // changes nothing either.
+        {
+            hitsEvery(0.5f);
+            int agree = 0, total = 0;
+            for(int i = 0; i < 60; ++i) {
+                newPass();
+                assert(!band.drumTrackInDialogue(&tune, *band.getTrack(kit)));
+                const auto shown = shownHits();
+                assert(shown.size() == 16);
+                const uint64_t epoch = band.passContext(tune).epoch();
+                for(int n = 0; n < 16; ++n)
+                    assert((shown[n] != 0) == ofxOceanodeTimelineDrumGrid::probabilityPasses(grid(), grid().drumRows[0].steps[n], 0, 0, epoch));
+                total += count(shown);
+                const auto id = band.addTurn(tune, 0, 8);
+                auto turn = *std::find_if(tune.turns.regions.begin(), tune.turns.regions.end(), [&](const auto& t) { return t.id == id; });
+                turn.stepBeats = 8; turn.weights = {{kit, {1.0f}}};
+                assert(band.setTurn(tune, turn) && band.drumTrackInDialogue(&tune, *band.getTrack(kit)));
+                assert(shownHits() == shown);
+                assert(band.removeTurn(tune, id));
+                agree += agrees(i % 16);
+            }
+            assert(agree == 60 && total > 60 * 16 * 0.4 && total < 60 * 16 * 0.6);
+            hitsEvery(1.0f);
+            newPass(); assert(count(shownHits()) == 16);
+        }
+        // The kit avoids the lead's held note (beats 0..4): silent under it, playing after, and it says who.
+        {
+            assert(band.setTrackRelation(tune, kit, lead, 0) && band.setTrackRelationReads(tune, kit, lead, 2));
+            int agree = 0;
+            for(int i = 0; i < 40; ++i) {
+                newPass();
+                const auto shown = shownHits();
+                for(int n = 0; n < 16; ++n) assert(shown[n] == (n < 8 ? 0 : 1));
+                const auto& hits = band.drumPassHits(tune, *band.getTrack(kit), *band.getClip(kit, kitClip), grid(), 0);
+                assert(hits[3].why == 4 && hits[3].by == lead);
+                bool heard = false;
+                agree += agrees(i % 2 == 0 ? 3 : 11, &heard);
+                assert(heard == (i % 2 != 0));
+            }
+            assert(agree == 40);
+            assert(band.setTrackRelation(tune, kit, lead, -1));
+        }
+        // The lead answers the kit: one hit at beat 0 (a beat long). The note at 2 comes after it; the one at 6
+        // has nothing to answer. And the lead avoiding the kit's level is silent on the hit, not after it.
+        {
+            hitsEvery(1.0f, 1, 1.0);
+            leadPart().pianoNotes = {{0.5, 0.25, 60, 1.0f, 1.0f}, {2, 0.5, 60, 1.0f, 1.0f}, {6, 0.5, 60, 1.0f, 1.0f}};
+           
+            assert(band.setTrackRelation(tune, lead, kit, 2));
+            for(int i = 0; i < 20; ++i) {
+                newPass();
+                assert((shownLead() == std::vector<int>{0, 1, 0}));
+                room.transport->seekToBeat(2.25); leadGates = 0.0f; room.transport->play(); band.update(); band.applyAutomation();
+                assert(leadGates.get() > 0.5f);
+                room.transport->seekToBeat(6.25); leadGates = 0.0f; band.update(); band.applyAutomation();
+                assert(leadGates.get() < 0.5f);
+            }
+            assert(band.setTrackRelation(tune, lead, kit, 0));
+            newPass(); assert((shownLead() == std::vector<int>{0, 1, 1}));
+            // (a muted kit is not there)
+            band.getTrack(kit)->muted = true;
+            newPass(); assert((shownLead() == std::vector<int>{1, 1, 1}));
+            band.getTrack(kit)->muted = false;
+            assert(band.setTrackRelation(tune, lead, kit, -1));
+            leadPart().pianoNotes = {{0, 4, 60, 1.0f, 1.0f}};
+            hitsEvery(1.0f);
+        }
+        // Turns: one seat for the kit and the lead. One of them has everything, the other nothing.
+        {
+            const auto id = band.addTurn(tune, 0, 8);
+            auto turn = *std::find_if(tune.turns.regions.begin(), tune.turns.regions.end(), [&](const auto& t) { return t.id == id; });
+            turn.stepBeats = 8; turn.weights = {{kit, {1.0f}}, {lead, {1.0f}}};
+            assert(band.setTurn(tune, turn));
+            int kitHas = 0, agree = 0;
+            for(int i = 0; i < 80; ++i) {
+                newPass();
+                const int hits = count(shownHits()), notes = count(shownLead());
+                assert((hits == 16 && notes == 0) || (hits == 0 && notes == 1));
+                if(hits == 0) { const auto& why = band.drumPassHits(tune, *band.getTrack(kit), *band.getClip(kit, kitClip), grid(), 0); assert(why[5].why == 3 && why[5].by == lead); }
+                kitHas += hits == 16;
+                agree += agrees(5);
+            }
+            assert(agree == 80 && kitHas > 20 && kitHas < 60);
+            assert(band.removeTurn(tune, id));
+        }
+        // Density on hits that are a coin each: nested; 0 leaves none, 2 all; an immune kit is as written; a
+        // certain hit held back says Density; and it is what plays.
+        {
+            hitsEvery(0.5f);
+            int thinned = 0, filled = 0, agree = 0;
+            for(int i = 0; i < 80; ++i) {
+                newPass();
+                density(0.0f); const auto none = shownHits();
+                density(0.4f); const auto low = shownHits();
+                density(0.7f); const auto mid = shownHits();
+                density(1.0f); const auto written = shownHits();
+                density(1.5f); const auto high = shownHits();
+                density(2.0f); const auto all = shownHits();
+                assert(count(none) == 0 && count(all) == 16);
+                assert(within(low, mid) && within(mid, written) && within(written, high));
+                thinned += count(low) < count(written); filled += count(written) < count(high);
+                density(0.0f, 0, {kit}); assert(shownHits() == written);
+                density(0.0f, 2, {kit}); assert(shownHits() == written);
+                density(i % 2 == 0 ? 0.4f : 1.5f);
+                agree += agrees(i % 16);
+            }
+            std::cerr << "DRUM density: 0.4 below 1 in " << thinned << ", 1 below 1.5 in " << filled << " of 80 passes; playback agrees " << agree << "\n";
+            assert(thinned > 60 && filled > 60 && agree == 80);
+            hitsEvery(1.0f);
+            int blamed = 0;
+            for(int i = 0; i < 20; ++i) {
+                newPass(); density(0.5f);
+                for(const auto& hit : band.drumPassHits(tune, *band.getTrack(kit), *band.getClip(kit, kitClip), grid(), 0)) { assert(hit.sounds || hit.why == 5); blamed += !hit.sounds; }
+                // (on clips: the whole clip of the kit is in or out, and says so)
+                density(0.5f, 1);
+                bool byDensity = false;
+                const bool plays = band.clipPlaysInPass(tune, *band.getTrack(kit), *band.getClip(kit, kitClip), &byDensity);
+                assert(count(shownHits()) == (plays ? 16 : 0) && byDensity == !plays);
+            }
+            assert(blamed > 100 && blamed < 220);
+            density(1.0f);
+        }
+        // Phrases of the kit's own (2 beats: 4 hits each) at a chance of a half: whole phrases, about half of them.
+        {
+            band.getTrack(kit)->phraseMin = 2.0; band.getTrack(kit)->phraseMax = 2.0; band.getTrack(kit)->phraseChance = 0.5f;
+           
+            int total = 0, agree = 0;
+            for(int i = 0; i < 80; ++i) {
+                newPass();
+                const auto shown = shownHits();
+                for(int n = 0; n < 16; n += 4) assert(shown[n] == shown[n + 1] && shown[n] == shown[n + 2] && shown[n] == shown[n + 3]);
+                for(const auto& hit : band.drumPassHits(tune, *band.getTrack(kit), *band.getClip(kit, kitClip), grid(), 0)) assert(hit.sounds || hit.why == 2);
+                total += count(shown);
+                agree += agrees(i % 16);
+            }
+            std::cerr << "DRUM phrases: " << total << " hits of " << 80 * 16 << ", playback agrees " << agree << "\n";
+            assert(agree == 80 && total > 80 * 16 * 0.38 && total < 80 * 16 * 0.62);
+            band.getTrack(kit)->phraseMin = 0.0; band.getTrack(kit)->phraseMax = 0.0; band.getTrack(kit)->phraseChance = 1.0f;
+           
+        }
+        // The scheduler decides as the frame does: under the lead's note no hit is sent.
+        {
+            assert(band.setTrackRelation(tune, kit, lead, 0) && band.setTrackRelationReads(tune, kit, lead, 2));
+            std::vector<ofxOceanodeScheduledParameterEvent> queued;
+            ofxOceanodeScheduling::registerParameterTarget(&kitGate, &band, [&](const auto& event) { queued.push_back(event); return true; });
+            band.setSchedulingEnabled(true); band.setSchedulingLookaheadAdaptive(false); band.setSchedulingLookaheadMs(500);
+            room.transport->pause(); band.update();
+            room.transport->seekToBeat(0); room.transport->play(); band.update(); band.update();
+            auto opens = [](const ofxOceanodeScheduledParameterEvent& event) { return ofToFloat(ofSplitString(event.value, ",").front()) > 0.5f; };
+            for(const auto& event : queued) assert(!opens(event));
+            room.transport->pause(); band.update();
+            queued.clear();
+            assert(band.setTrackRelation(tune, kit, lead, -1));
+            room.transport->seekToBeat(0); room.transport->play(); band.update(); band.update();
+            assert(std::any_of(queued.begin(), queued.end(), opens));
+            room.transport->pause(); band.update();
+            ofxOceanodeScheduling::unregisterOwner(&band);
+            band.setSchedulingEnabled(false);
+        }
+        // ---- Silence (ofxOceanodeTimelineSilence): before a downbeat (every 8 beats, for 2: beats 6..8) nothing
+        //      new starts in a window that won its draw, on any track that is not immune; what sounds rings on.
+        {
+            WaveProbe audio;
+            band.addWaveAudioProvider(&audio);
+            const auto wave = band.createWaveTrack("Hits");
+            const auto before = band.createClip(wave, "Long", 5, 2), inside = band.createClip(wave, "Hit", 6.5, 1);
+            hitsEvery(1.0f);
+            // The lead: a note before the window, one begun before it that sounds through it, one that starts inside.
+            leadPart().pianoNotes = {{2, 0.5, 60, 1.0f, 1.0f}, {5, 2.5, 62, 1.0f, 1.0f}, {6.5, 0.5, 64, 1.0f, 1.0f}};
+            auto silence = [&](float chance, std::vector<std::string> immune = {}, int seed = 0, double every = 8.0, double length = 2.0) {
+                ofxOceanodeTimelineSilence q;
+                q.chance = chance; q.every = every; q.length = length; q.immune = immune; q.seed = seed;
+                assert(band.setSilence(tune, q));
+            };
+            auto waveShown = [&](const std::string& clip, bool* bySilence = nullptr) {
+                return band.clipPlaysInPass(tune, *band.getTrack(wave), *band.getClip(wave, clip), nullptr, bySilence);
+            };
+            // Off (a chance of 0, whatever the rest): as without it.
+            for(int i = 0; i < 20; ++i) {
+                newPass();
+                assert(band.setSilence(tune, ofxOceanodeTimelineSilence()));
+                const auto hits = shownHits(); const auto notes = shownLead();
+                silence(0.0f, {kit}, 7, 4.0, 3.0);
+                assert(shownHits() == hits && shownLead() == notes && count(hits) == 16 && count(notes) == 3 && waveShown(inside));
+                assert(!band.drumTrackInDialogue(&tune, *band.getTrack(kit)));
+            }
+            // Certain: no note, hit or Wave clip starts in the window, and each says Silence; what began before
+            // it is still there, and still sounds when played.
+            for(int i = 0; i < 20; ++i) {
+                newPass();
+                silence(1.0f);
+                assert((shownLead() == std::vector<int>{1, 1, 0}));
+                const auto& notes = band.pianoPassNotes(tune, *band.getTrack(lead), *band.getClip(lead, leadClip), leadPart(), 0);
+                assert(notes[2].why == 6);
+                const auto& hits = band.drumPassHits(tune, *band.getTrack(kit), *band.getClip(kit, kitClip), grid(), 0);
+                for(int n = 0; n < 16; ++n) assert(hits[n].sounds == (n < 12) && (n < 12 || hits[n].why == 6));
+                bool bySilence = false;
+                assert(!waveShown(inside, &bySilence) && bySilence && waveShown(before, &bySilence) && !bySilence);
+                assert(band.silenceInPass(tune, 1));
+                // (played inside the window: the long note and the long clip ring on; nothing new opens)
+                room.transport->seekToBeat(6.6); leadGates = 0.0f; kitGates = std::vector<float>{0, 0}; room.transport->play(); band.update(); band.applyAutomation();
+                assert(leadGates.get() > 0.5f && leadPitches.get() == 62.0f && kitGates.get()[0] < 0.5f && audio.active[before] && !audio.active[inside]);
+                room.transport->pause(); band.update();
+                // Density at 2 fills nothing there.
+                density(2.0f, 2);
+                assert((shownLead() == std::vector<int>{1, 1, 0}) && count(shownHits()) == 12 && !waveShown(inside));
+                density(1.0f);
+                // An immune track keeps starting things.
+                silence(1.0f, {lead, wave});
+                assert(count(shownLead()) == 3 && count(shownHits()) == 12 && waveShown(inside));
+                silence(1.0f, {kit});
+                assert(count(shownHits()) == 16 && count(shownLead()) == 2);
+            }
+            // A coin: about half the passes, and the pass on show is what plays (the hit at beat 6.5).
+            {
+                int won = 0, agree = 0;
+                for(int i = 0; i < 160; ++i) {
+                    silence(0.5f);
+                    newPass(6.6);
+                    kitGates = std::vector<float>{0, 0};
+                    const bool happens = band.silenceInPass(tune, 1);
+                    assert(count(shownHits()) == (happens ? 12 : 16) && waveShown(inside) == !happens);
+                    room.transport->play(); band.update(); band.applyAutomation();
+                    agree += (kitGates.get()[0] > 0.5f) == !happens && audio.active[inside] == !happens;
+                    room.transport->pause(); band.update();
+                    won += happens;
+                }
+                std::cerr << "SILENCE: the window happens in " << won << " of 160 passes, playback agrees " << agree << "\n";
+                assert(agree == 160 && won > 55 && won < 105);
+            }
+            // A seed: the same windows in every pass (and not the same answer for every window).
+            {
+                std::vector<int> first;
+                for(int i = 0; i < 20; ++i) {
+                    newPass();
+                    silence(0.5f, {}, 11);
+                    std::vector<int> pattern;
+                    for(int window = 1; window <= 40; ++window) pattern.push_back(band.silenceInPass(tune, window) ? 1 : 0);
+                    if(i == 0) first = pattern;
+                    assert(pattern == first);
+                }
+                assert(count(first) > 8 && count(first) < 32);
+            }
+            // Saved and loaded; off is not written; an edit undoes.
+            assert(band.setSilence(tune, ofxOceanodeTimelineSilence()));
+            assert(band.toJson().dump().find("\"silence\"") == std::string::npos);
+            silence(0.5f, {kit}, 3, 16.0, 4.0);
+            {
+                const auto kept = band.toJson();
+                assert(kept.dump().find("\"silence\"") != std::string::npos);
+                band.removeWaveAudioProvider(&audio);
+                band.fromJson(kept);
+                auto& loaded = band.editSequence();
+                const auto& q = loaded.turns.silence;
+                assert(q.chance == 0.5f && q.every == 16.0 && q.length == 4.0 && q.offset == 0.0 && q.seed == 3 && q.immune == std::vector<std::string>{kit});
+                band.beginTimelineEdit(loaded);
+                auto edited = q; edited.chance = 0.25f;
+                assert(band.setSilence(loaded, edited) && band.endTimelineEdit(loaded) && loaded.turns.silence.chance == 0.25f);
+                assert(band.undoTimelineEdit(loaded) && loaded.turns.silence.chance == 0.5f);
+                assert(band.setSilence(loaded, ofxOceanodeTimelineSilence()));
+            }
+        }
+        // The Dialogue's measure counts the kit.
+        {
+            const auto stats = band.dialogueStatistics(band.editSequence(), 4);
+            assert(std::find(stats.trackIds.begin(), stats.trackIds.end(), kit) != stats.trackIds.end());
+        }
+    }
+    std::cout << "Piano Relation passed: Avoid, Follow, amount, level range, own probability, slides, a source by chance, clip chance, a missing track, persistence, Density (neutral, nesting, immune, one by one, a curve, the pass on show, clips, phrases, filling, Relax, Wave tracks, the scheduler, saved), Drum Grid tracks (as before without settings, Avoid, Answer, Turns, Density, phrases, the scheduler), Silence (off, certain, immune, a coin, a seed, not filled, saved), the track's Relations (several at once, a chain, whole clips, two that hold one with each other, the whole clip, the swell, held notes, a muted track, phrases, Turns, Answer), the scheduler.\n";
     return 0;
 }
 '''

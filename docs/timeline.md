@@ -1854,14 +1854,38 @@ Amount too, so a knob, a cable or an LFO can move it while it plays.
 - **Tracks**: tick a track to make it **immune** (Density never touches it:
   a pad that should always be there).
 
-Density touches the tracks that have notes and the Wave tracks (their
-clips, with Acts on Clips or Both). Drum Grid steps, FX tracks, macro tracks
-and tracks of automation alone are left as written. A note or a clip it holds back
-says so: the piano roll's tooltip reads "Held back by Density". Amount 1
+Density touches the tracks that have notes (a Piano Roll's notes, a Drum
+Grid's hits) and the Wave tracks (their clips, with Acts on Clips or Both).
+FX tracks, macro tracks and tracks of automation alone are left as written.
+A note, a hit or a clip it holds back says so: the piano roll's and the Drum
+Grid's tooltips read "Held back by Density". Amount 1
 without a curve is the same piece as before, note for note.
 
-A track's chances are in one place: the **Chance** tab of its piano roll
-(also **Chance** in the track's menu). It has three parts.
+### Silence
+
+The piece holds its breath before a downbeat, without muting anything. Its
+settings are under Density in the Dialogue panel.
+
+**Chance** is the chance that a silence happens. **Before every** sets the
+downbeats it leads into (one every that many beats, counted from **Offset**),
+and **For** how long before each downbeat it lasts: the silence ends exactly
+on the downbeat. Each of those windows has one draw per pass (the same in
+every pass with a **Seed** above 0). In a window that wins, nothing new
+starts on any track: no note, no Drum Grid hit, no Wave clip. What already
+sounds rings on (a long note, a reverb tail, a sample that started before),
+and the downbeat arrives into that space.
+
+Tick a track under **Tracks that keep playing through it** to leave it out
+(a cymbal swell that leads into the downbeat). Density above 1 does not fill
+a silence. The windows show in the band at the top of the Dialogue row:
+filled where one happens in this pass, a faint outline where it does not. A
+note, hit or clip it holds back reads "Silence (the Dialogue's) in this
+pass". With Chance at 0 the piece plays exactly as before.
+
+A track's chances are in one place: the **Chance** tab of its piano roll or
+Drum Grid (also **Chance** in the track's menu). It has three parts. On a
+Drum Grid track the middle part is called **Hits**, and a Relation holds
+back **each hit** or **the whole phrase**.
 
 **Phrases**: what plays or rests as a whole. A phrase is a clip, or the
 track cuts the timeline into phrases of **its own length**, whatever its
@@ -1903,6 +1927,11 @@ range. What each reading leaves is multiplied.
 A **Wave track** takes part as well: its Relations decide each of its clips
 as a whole, and other tracks read it as present while one of its clips plays
 (see Wave track filter, below).
+
+So does a **Drum Grid track**: its Relations, the Turns that list it, its
+phrases and their chance, Density and its Chance knobs decide each hit where
+it starts, as they decide a note (see Drum Grid, below). Read by another
+track, its level is the velocity of the loudest hit sounding there.
 
 Two tracks may hold Relations with each other (a melody that does not start
 under a chord, chords that do not swell under the melody). Each then hears
@@ -1971,6 +2000,20 @@ Wave Track node that plays the track.
   instead of discarding the track that holds it.
 
 ## Drum Grid
+
+**A Drum Grid track in the chance dialogue.** Each hit has its own
+probability, as always. A Drum Grid track can also have everything a Piano
+Roll track has in its **Chance** tab: phrases and their chance, the Chance
+knobs, and the other tracks it avoids, follows or answers; Turns regions can
+list it, and Density and Silence act on its hits. A hit is decided once,
+where it starts, ratchets and all; hits of one chance group still share
+their own roll. Another track that reads a Drum Grid track hears each hit
+for the span it occupies in the grid (its length), at its velocity; "Whole
+phrases" reads whether one of its clips or phrases plays. The grid and the
+clip in the track row draw the hits that will not play in this pass faint,
+outlined in the colour of the track that holds them back, and a hit's
+tooltip says why. A Drum Grid track with none of this set plays exactly as
+before.
 
 A **Drum Grid** lane (`ofxOceanodeTimelineLaneType::DrumGrid`, saved as
 `"laneType": "DrumGrid"`) is a step sequencer for a drum kit instrument: one

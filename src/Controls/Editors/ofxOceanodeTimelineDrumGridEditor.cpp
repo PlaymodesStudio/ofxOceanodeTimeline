@@ -1074,6 +1074,31 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
     auto hitStartBeat = [&](const Row& row, const Step& step, int64_t pattern) {
         return pattern * row.length + step.beat + DrumGrid::swingOffset(lane, step);
     };
+    // The pass on show: whether a hit (row, step, pattern of a clip repeat) plays in this pass and, when it
+    // does not, why and by which track (the piano roll's codes). Laid out per repeat as it is first asked for.
+    struct PassState { bool sounds = true; int why = 0; std::string by; };
+    std::map<int, std::unordered_map<uint64_t, PassState>> passByCycle;
+    auto passOf = [&](int cycle, int r, size_t step, int64_t pattern) -> const PassState* {
+        auto found = passByCycle.find(cycle);
+        if(found == passByCycle.end()) {
+            found = passByCycle.emplace(cycle, std::unordered_map<uint64_t, PassState>()).first;
+            for(const auto& hit : context.timeline.drumPassHits(context.sequence, track, clip, lane, cycle))
+                found->second[(static_cast<uint64_t>(hit.row) << 44) ^ (static_cast<uint64_t>(hit.pattern) << 20) ^ static_cast<uint64_t>(hit.step)] =
+                    PassState{hit.sounds, hit.why, hit.by};
+        }
+        const auto state = found->second.find((static_cast<uint64_t>(r) << 44) ^ (static_cast<uint64_t>(pattern) << 20) ^ static_cast<uint64_t>(step));
+        return state == found->second.end() ? nullptr : &state->second;
+    };
+    auto passReason = [&](const PassState& state) -> std::string {
+        if(state.sounds || state.why == 0) return std::string();
+        const auto* other = state.by.empty() ? nullptr : context.timeline.getTrack(context.sequence, state.by);
+        return state.why == 3 ? (other != nullptr ? other->name + " has the floor (Turns)" : std::string("Another track has the floor (Turns)"))
+             : state.why == 4 ? (other != nullptr ? "Held back by " + other->name : std::string("Held back by another track"))
+             : state.why == 2 ? std::string("Its phrase does not play in this pass")
+             : state.why == 5 ? std::string("Held back by Density (the Dialogue's) in this pass")
+             : state.why == 6 ? std::string("Silence (the Dialogue's) in this pass")
+             : std::string("Left out by its own chance in this pass");
+    };
 
     // ---- drawing ------------------------------------------------------------
     dl->PushClipRect(ImVec2(headerLeft, canvas.min.y), ImVec2(canvas.max.x, canvas.max.y), true);
@@ -1323,6 +1348,10 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                     int alpha = firstPass ? 240 : 85;
                     if(!audible) alpha /= 3;
                     alpha = static_cast<int>(alpha * (0.35f + 0.65f * probability));
+                    // A hit that does not play in this pass is dimmed (stopped too: Play keeps the pass).
+                    const PassState* pass = passOf(cycle, r, i, p);
+                    const bool leftOut = pass != nullptr && !pass->sounds && pass->why != 0;
+                    if(leftOut) alpha = alpha * 3 / 10;
                     const float fillTop = y2 - std::max(0.2f, step.velocity) * (y2 - y1);
                     if(waveRow) {
                         // The hit's span stays as a faint block; its sound is drawn over it,
@@ -1344,7 +1373,11 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                         const ofColor c = hitColor(r, step);
                         dl->AddRectFilled(ImVec2(x1 + 1.0f, fillTop), ImVec2(x2, y2), IM_COL32(c.r, c.g, c.b, alpha), 1.5f);
                     }
-                    const bool sounding = cycle == playCycle && playBeat >= s1 && playBeat < s2;
+                    // (Why not: outlined in the colour of the track that holds it back or has the floor.)
+                    if(leftOut && !pass->by.empty())
+                        if(const auto* other = context.timeline.getTrack(context.sequence, pass->by))
+                            dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2, y2), IM_COL32(other->color.r, other->color.g, other->color.b, 170), 1.5f);
+                    const bool sounding = cycle == playCycle && playBeat >= s1 && playBeat < s2 && !leftOut;
                     if(sounding && audible) dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2, y2), IM_COL32(255, 255, 255, 200), 1.5f, 0, 1.5f);
                     if(!onGrid(step.beat, grid))
                         dl->AddRect(ImVec2(x1 + 1.0f, y1), ImVec2(x2, y2), IM_COL32(255, 200, 90, firstPass ? 230 : 110), 1.5f, 0, 1.0f);
@@ -1887,15 +1920,24 @@ void ofxOceanodeTimelineDrumGridEditor::drawCanvas(ofxOceanodeTimelineLaneEditor
                         const auto* names = variantsOf(r);
                         char pitchText[24];
                         std::snprintf(pitchText, sizeof(pitchText), "pitch %+d", step.pitch);
+                        // (and, in the repeat and pattern under the mouse, why it does not play in this pass)
+                        std::string reason;
+                        {
+                            const double hoveredBeat = view.pixelsToBeat(mouse.x - canvas.timelineOrigin.x);
+                            const int hoveredCycle = static_cast<int>(cycleIndex(clip, hoveredBeat));
+                            const int64_t hoveredPattern = static_cast<int64_t>(std::floor((sourceBeat - DrumGrid::swingOffset(lane, step)) / row.length + 1e-9));
+                            if(const PassState* state = passOf(hoveredCycle, r, static_cast<size_t>(index), std::max<int64_t>(0, hoveredPattern)))
+                                if(const std::string text = passReason(*state); !text.empty()) reason = "\n" + text;
+                        }
                         ImGui::SetTooltip("%s%s at beat %.4g%s\nvel %.0f  %s  prob %.0f%%  ratchet x%d  gate %.0f%%  duration x%.2f  filter %s  stutter %s\n"
-                                          "Click: remove. Drag: move / velocity%s. Right-click: edit%s",
+                                          "Click: remove. Drag: move / velocity%s. Right-click: edit%s%s",
                                           row.name.c_str(), names != nullptr ? (": " + variantLabel(*names, step.pitch)).c_str() : "",
                                           step.beat, onGrid(step.beat, grid) ? "" : " (off the grid)",
                                           step.velocity * 100.0f, names != nullptr ? "" : pitchText, step.probability * 100.0f, step.ratchet,
                                           step.gate * 100.0f, step.duration, filterText(step.filter).c_str(),
                                           stutterText(step.stutter).c_str(),
                                           names != nullptr ? ". Alt-drag up / down: sound" : "",
-                                          hasSound(r) ? "\nDouble-click: hit editor. Cmd-drag its end: stretch" : "");
+                                          hasSound(r) ? "\nDouble-click: hit editor. Cmd-drag its end: stretch" : "", reason.c_str());
                     }
                 }
             }
@@ -2305,19 +2347,29 @@ void ofxOceanodeTimelineDrumGridEditor::drawPreview(const ofxOceanodeTimelineCli
     int drawn = 0;
     dl->PushClipRect(ImVec2(preview.left + 1.0f, min.y + 2.0f), ImVec2(preview.right - 1.0f, max.y - 2.0f), true);
     for(int cycle = std::max(0, preview.firstVisibleCycle); cycle < clipCycles && cycle <= preview.lastVisibleCycle; ++cycle) {
+        // The hits that do not play in this pass (the pass on show) are faint.
+        std::unordered_set<uint64_t> leftOut;
+        auto passKey = [](int row, int64_t pattern, size_t step) {
+            return (static_cast<uint64_t>(row) << 44) ^ (static_cast<uint64_t>(pattern) << 20) ^ static_cast<uint64_t>(step);
+        };
+        for(const auto& hit : preview.timeline.drumPassHits(preview.sequence, track, clip, *lane, cycle))
+            if(!hit.sounds && hit.why != 0) leftOut.insert(passKey(hit.row, hit.pattern, static_cast<size_t>(hit.step)));
         for(int r = 0; r < rows; ++r) {
             const auto& row = lane->drumRows[static_cast<size_t>(r)];
             const float y = min.y + 3.0f + (r + 0.5f) * rowStep;
             const ImU32 color = DrumGrid::rowAudible(*lane, row) ? previewInk(preview, 210)
                                                                    : IM_COL32(track.color.r, track.color.g, track.color.b, 90);
             const double length = std::max(DrumGrid::kMinLength, row.length);
-            for(double base = 0.0; base < content && drawn < 20000; base += length) {
-                for(const auto& step : row.steps) {
+            int64_t pattern = 0;
+            for(double base = 0.0; base < content && drawn < 20000; base += length, ++pattern) {
+                for(size_t index = 0; index < row.steps.size(); ++index) {
+                    const auto& step = row.steps[index];
                     const double beat = base + step.beat + DrumGrid::swingOffset(*lane, step);
                     if(beat < 0.0 || beat >= content) continue;
                     const float x = min.x + preview.view.beatToPixels(sourceToTimelineBeat(clip, beat, cycle));
                     if(x < preview.left || x > preview.right) continue;
-                    dl->AddCircleFilled(ImVec2(x + radius, y), radius, color);
+                    dl->AddCircleFilled(ImVec2(x + radius, y), radius,
+                                        !leftOut.empty() && leftOut.count(passKey(r, pattern, index)) > 0 ? previewInk(preview, 45) : color);
                     ++drawn;
                 }
             }

@@ -5586,9 +5586,10 @@ void ofxOceanodeTimelineController::draw() {
             // Its Relations: the tracks all its Piano Roll clips avoid or follow.
             {
                 auto& relationSequence = scope(timeline);
+                // (Piano Rolls, Drum Grids, and a Wave track's clips)
                 auto hasNotes = [](const ofxOceanodeTimelineTrack& t) {
-                    return !t.noteGroups.empty() || std::any_of(t.clips.begin(), t.clips.end(), [](const auto& c) {
-                        return std::any_of(c.lanes.begin(), c.lanes.end(), [](const auto& l) { return l.type == ofxOceanodeTimelineLaneType::PianoRoll; });
+                    return !t.noteGroups.empty() || (t.isWaveTrack && !t.clips.empty()) || std::any_of(t.clips.begin(), t.clips.end(), [](const auto& c) {
+                        return std::any_of(c.lanes.begin(), c.lanes.end(), [](const auto& l) { return ofxOceanodeTimelineLaneUsesNoteRoles(l.type); });
                     });
                 };
                 if(hasNotes(track)) {
@@ -8604,10 +8605,15 @@ void ofxOceanodeTimelineController::drawTrackChance(ofxOceanodeTimelineManager& 
     const auto* shown = timeline.getTrack(relationSequence, trackId);
     if(shown == nullptr) return;
     auto hasNotes = [](const ofxOceanodeTimelineTrack& t) {
-        return !t.noteGroups.empty() || std::any_of(t.clips.begin(), t.clips.end(), [](const auto& c) {
-            return std::any_of(c.lanes.begin(), c.lanes.end(), [](const auto& l) { return l.type == ofxOceanodeTimelineLaneType::PianoRoll; });
+        return !t.noteGroups.empty() || (t.isWaveTrack && !t.clips.empty()) || std::any_of(t.clips.begin(), t.clips.end(), [](const auto& c) {
+            return std::any_of(c.lanes.begin(), c.lanes.end(), [](const auto& l) { return ofxOceanodeTimelineLaneUsesNoteRoles(l.type); });
         });
     };
+    // (A Drum Grid track has hits where a Piano Roll has notes; a Wave track's clips are decided whole.)
+    const bool drums = std::any_of(shown->clips.begin(), shown->clips.end(), [](const auto& c) {
+        return std::any_of(c.lanes.begin(), c.lanes.end(), [](const auto& l) { return l.type == ofxOceanodeTimelineLaneType::DrumGrid; });
+    });
+    const bool wave = shown->isWaveTrack;
     ImGui::PushID("trackChance");
     // ---- Phrases
     ImGui::SeparatorText("Phrases");
@@ -8639,11 +8645,12 @@ void ofxOceanodeTimelineController::drawTrackChance(ofxOceanodeTimelineManager& 
         if(changed) timeline.setTrackPhrases(relationSequence, trackId, shortest, longest, chance, seed);
     }
     // ---- The knobs on the track's Macro pad
-    ImGui::SeparatorText("Notes");
+    ImGui::SeparatorText(drums ? "Hits" : "Notes");
     {
         struct Knob { const char* name; const char* label; const char* help; };
-        static const Knob knobs[] = {
-            {controls::kChance, "Note chance", "The chance of every note of the track (the Chance knob on its Macro pad)."},
+        const Knob knobs[] = {
+            {controls::kChance, drums ? "Hit chance" : "Note chance", drums ? "The chance of every hit of the track (the Chance knob on its Macro pad)."
+                                                                           : "The chance of every note of the track (the Chance knob on its Macro pad)."},
             {controls::kLevelChance, "Swell chance", "The chance a note's level shape moves it, and of the track's other lanes (Level Chance)."},
             {controls::kClipChance, "Clip chance", "Scales the chance of each clip; with phrases of the track's own, of each phrase (Clip Chance)."},
             {controls::kRelation, "Other tracks", "How much the other tracks below can take (the Relation knob): 0 frees the track from them."}};
@@ -8713,8 +8720,16 @@ void ofxOceanodeTimelineController::drawTrackChance(ofxOceanodeTimelineManager& 
                                                          "Whole phrases: whether a phrase of it is playing there, its rests included (a phrase is a clip, or what its own Chance tab says).\n"
                                                          "Held notes: the velocity of the note held there, for as long as it lasts\n(a note whose swell stays down does not count).");
             ImGui::SetNextItemWidth(160.0f);
-            if(ImGui::Combo("Holds back", &acts, "Each note\0The whole phrase\0The swell\0")) timeline.setTrackRelationActs(relationSequence, trackId, relation.trackId, acts, which);
-            if(ImGui::IsItemHovered()) ImGui::SetTooltip("What of this track it decides.\nEach note: the note's chance, where it starts.\n"
+            if(wave) ImGui::TextDisabled("Holds back: each clip, as a whole");
+            else if(drums) {
+                // (a Drum Grid has no swell: a Relation on it decides each hit)
+                int hitActs = acts == 1 ? 1 : 0;
+                if(ImGui::Combo("Holds back", &hitActs, "Each hit\0The whole phrase\0")) timeline.setTrackRelationActs(relationSequence, trackId, relation.trackId, hitActs, which);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("What of this track it decides.\nEach hit: the hit's chance, where it starts.\n"
+                                                             "The whole phrase: read once where the phrase starts; it plays or does not.");
+            }
+            else if(ImGui::Combo("Holds back", &acts, "Each note\0The whole phrase\0The swell\0")) timeline.setTrackRelationActs(relationSequence, trackId, relation.trackId, acts, which);
+            if(!wave && !drums && ImGui::IsItemHovered()) ImGui::SetTooltip("What of this track it decides.\nEach note: the note's chance, where it starts.\n"
                                                          "The whole phrase: read once where the phrase starts; it plays or does not.\n"
                                                          "The swell: the chance of the lane's level shape; the notes sound, at their low level.\n"
                                                          "Two tracks may hold Relations with each other: each hears what the other started earlier,\nand of two that start together the higher track goes first.");

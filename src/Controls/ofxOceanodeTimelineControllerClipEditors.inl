@@ -1472,9 +1472,11 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
 
             ImGui::EndTabItem();
         }
-        if(lane->type == ofxOceanodeTimelineLaneType::PianoRoll) {
+        if(ofxOceanodeTimelineLaneUsesNoteRoles(lane->type)) {
             const bool chanceTab = ImGui::BeginTabItem("Chance");
-            if(ImGui::IsItemHovered()) ImGui::SetTooltip("How often this track plays: its phrases, its notes' chance, and the other tracks it waits for or follows.");
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip(lane->type == ofxOceanodeTimelineLaneType::DrumGrid
+                ? "How often this track plays: its phrases, its hits' chance, and the other tracks it waits for or follows."
+                : "How often this track plays: its phrases, its notes' chance, and the other tracks it waits for or follows.");
             if(chanceTab) {
                 const std::string chanceTrackId = track.id;
                 drawTrackChance(timeline, scope(timeline), chanceTrackId);

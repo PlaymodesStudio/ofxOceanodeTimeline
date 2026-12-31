@@ -331,6 +331,22 @@ clears the rolls and `syncPlayer` hands the value to the played copy; copies of 
 next rebuild). Undo restores `turns` (regions and density) with the rest of the sequence. Saved under "turns" as "density", only
 when it is not the default. UI: `drawDialogueDensity` and the band of `drawDialogueRow`.
 
+Drum Grid tracks in the dialogue: `drumTrackInDialogue` (Relations, phrases, a Turn that lists it, Density or Silence on notes,
+its Chance control); false and the lane plays through `ofxOceanodeTimelineDrumGrid::probabilityPasses` untouched. True and
+`rowStateAt` / `rowHits` get a `HitGate` (asked once per hit in `patternHits`, before the ratchets) that calls `drumHitSounds`:
+the hit's own roll scaled by the Chance control and `pianoRelationScale` (Turns, phrase gate, Relations; acts 2 counts as acts 0
+on a Drum Grid lane), then Density with a draw of the hit's own (shared by a chance group). Both playback sites pass it (the
+frame walk and the scheduler's change beats; the rows are copied first, since a decision may read another grid).
+`pianoLevelAt` reads a Drum Grid lane as the loudest velocity of the hits whose span covers the beat, with the tie rule.
+`drumPassHits` (kept in `PlaybackState::passHits`) is the pass on show for a lane's repeat, with `why`/`by`; `drumHitsIn` the
+same for another pass (`dialogueStatistics`). `ofxOceanodeTimelineDensityTouches` counts Drum Grid lanes.
+
+Silence: `ofxOceanodeTimelineTurns::silence` (`ofxOceanodeTimelineSilence`: chance, every, offset, length, immune, seed).
+`holds(trackId, beat, epoch)`: the beat is in a window, the track is not immune and the window wins its draw (by the epoch, or
+the seed). Checked first in `pianoNoteSounds`, `drumHitSounds` and `waveClipHeldBack`, so nothing fills it; why 6,
+`clipPlaysInPass`'s `bySilence`, `silenceInPass` for the row's blocks. `setSilence` invalidates like `setDensity`; in the change
+hash; saved under "turns" as "silence" unless default.
+
 Wave tracks in the dialogue: `waveClipHeldBack(context, sequence, track, clip)` is the one decision for a Wave clip, read where
 it starts: `ofxOceanodeTimelineClipSilenced` (its chance, Density), `turnsHoldBack`, then `pianoClipHeldBack` (a Wave track's
 Relations all count as acts 1: `gatesPhrases`, `pianoRelationScale`). The frame's report to the audio backend (`reportWaveClips`

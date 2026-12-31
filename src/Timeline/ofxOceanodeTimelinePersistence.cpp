@@ -1111,7 +1111,7 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
         }
         json["harmony"] = std::move(harmony);
     }
-    if(sequence.turns.shown || !sequence.turns.regions.empty() || !sequence.turns.density.defaults()) {
+    if(sequence.turns.shown || !sequence.turns.regions.empty() || !sequence.turns.density.defaults() || !sequence.turns.silence.defaults()) {
         ofJson regions = ofJson::array();
         for(const auto& turn : sequence.turns.regions) {
             ofJson weights = ofJson::array();
@@ -1124,6 +1124,10 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
                                {"seats", turn.seats}, {"hold", turn.hold}, {"seed", turn.seed}, {"weights", weights}});
         }
         json["turns"] = {{"shown", sequence.turns.shown}, {"regions", regions}};
+        // The Dialogue's Silence, where it is not the default (off).
+        if(const auto& silence = sequence.turns.silence; !silence.defaults())
+            json["turns"]["silence"] = {{"chance", silence.chance}, {"every", silence.every}, {"offset", silence.offset},
+                                        {"length", silence.length}, {"immune", silence.immune}, {"seed", silence.seed}};
         // The Dialogue's Density, where it is not the default (1, no curve, both, evenly).
         if(const auto& density = sequence.turns.density; !density.defaults()) {
             ofJson points = ofJson::array();
@@ -1337,6 +1341,21 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                     }
                 if(!turn.id.empty()) sequence.turns.regions.push_back(std::move(turn));
             }
+        // Its Silence (a missing key is the default: off).
+        if(t.contains("silence") && t["silence"].is_object()) {
+            const auto& q = t["silence"];
+            auto& silence = sequence.turns.silence;
+            if(q.contains("chance") && q["chance"].is_number()) silence.chance = ofClamp(q["chance"].get<float>(), 0.0f, 1.0f);
+            if(q.contains("every") && q["every"].is_number()) silence.every = std::clamp(q["every"].get<double>(), 0.25, 4096.0);
+            if(q.contains("offset") && q["offset"].is_number()) silence.offset = std::clamp(q["offset"].get<double>(), -4096.0, 4096.0);
+            if(q.contains("length") && q["length"].is_number()) silence.length = q["length"].get<double>();
+            silence.length = std::clamp(silence.length, 1.0 / 96.0, silence.every - 1.0 / 96.0);
+            if(q.contains("seed") && q["seed"].is_number()) silence.seed = std::clamp(q["seed"].get<int>(), 0, 99999);
+            if(q.contains("immune") && q["immune"].is_array())
+                for(const auto& id : q["immune"])
+                    if(id.is_string() && std::find(silence.immune.begin(), silence.immune.end(), id.get<std::string>()) == silence.immune.end())
+                        silence.immune.push_back(id.get<std::string>());
+        }
         // Its Density (a missing key is the default).
         if(t.contains("density") && t["density"].is_object()) {
             const auto& d = t["density"];

@@ -21,9 +21,11 @@
 //
 
 namespace {
+// (The tracks of the dialogue: Piano Rolls, Drum Grids, and Wave tracks with clips.)
 bool dialogueTrackHasNotes(const ofxOceanodeTimelineTrack& track) {
+    if(track.isWaveTrack) return !track.clips.empty();
     return std::any_of(track.clips.begin(), track.clips.end(), [](const auto& clip) {
-        return std::any_of(clip.lanes.begin(), clip.lanes.end(), [](const auto& lane) { return lane.type == ofxOceanodeTimelineLaneType::PianoRoll; });
+        return std::any_of(clip.lanes.begin(), clip.lanes.end(), [](const auto& lane) { return ofxOceanodeTimelineLaneUsesNoteRoles(lane.type); });
     });
 }
 ImU32 dialogueTrackColor(const ofxOceanodeTimelineTrack& track, int alpha) {
@@ -105,6 +107,24 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
         auto valueOf = [&](float y) { return ofClamp((bandBottom - y) / densityHeight * 2.0f, 0.0f, 2.0f); };
         dl->AddRectFilled(ImVec2(visibleLeft, densityTop), ImVec2(visibleRight, bandBottom), IM_COL32(32, 34, 40, 255));
         dl->AddLine(ImVec2(visibleLeft, yOf(1.0f)), ImVec2(visibleRight, yOf(1.0f)), IM_COL32(255, 255, 255, 38));
+        const bool bandHoveredForSilence = ImGui::IsWindowHovered() && mouse.x >= zoneLeft && mouse.x <= max.x && mouse.y >= densityTop && mouse.y <= bandBottom;
+        const char* silenceTip = nullptr;
+        // Silence windows, behind the curve: filled where one happens in the pass on show, a faint outline where not.
+        if(const auto& silence = sequence.turns.silence; silence.on()) {
+            int64_t window = 0;
+            silence.windowAt(beatOf(visibleLeft), window);
+            for(int drawn = 0; drawn < 2048; ++drawn, ++window) {
+                const float wx1 = xOf(silence.downbeat(window) - silence.span()), wx2 = xOf(silence.downbeat(window));
+                if(wx1 > visibleRight) break;
+                if(wx2 < visibleLeft || silence.downbeat(window) <= 0.0) continue;
+                const bool happens = timeline.silenceInPass(sequence, window);
+                if(happens) dl->AddRectFilled(ImVec2(wx1, densityTop + 1.0f), ImVec2(wx2, bandBottom - 1.0f), IM_COL32(120, 170, 230, 120), 2.0f);
+                dl->AddRect(ImVec2(wx1, densityTop + 1.0f), ImVec2(wx2, bandBottom - 1.0f), IM_COL32(120, 170, 230, happens ? 230 : 70), 2.0f);
+                if(bandHoveredForSilence && mouse.x >= wx1 && mouse.x <= wx2)
+                    silenceTip = happens ? "Silence: nothing new starts here in this pass (what already sounds rings on)."
+                                         : "A Silence window that does not happen in this pass.";
+            }
+        }
         const ImU32 ink = IM_COL32(235, 200, 110, 255), faint = IM_COL32(235, 200, 110, 110);
         const float scaleBy = density.amount * density.live;
         // What plays (the curve times Amount and the Density router), then the curve as drawn where they differ.
@@ -166,7 +186,8 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
                 edited.points.emplace_back(snapped(beatOf(mouse.x)), settled(valueOf(mouse.y)));
                 timeline.beginTimelineEdit(sequence);
                 timeline.setDensity(sequence, edited);
-            } else if(density.points.empty())
+            } else if(silenceTip != nullptr) ImGui::SetTooltip("%s", silenceTip);
+            else if(density.points.empty())
                 ImGui::SetTooltip("The Density curve: double-click to add a point.\n1 (the line) plays the piece as written, lower thins it, higher fills it.");
         }
     }
@@ -238,7 +259,23 @@ void ofxOceanodeTimelineController::drawDialogueRow(ofxOceanodeTimelineManager& 
             const float cx1 = xOf(clip.startBeat), cx2 = xOf(clip.startBeat + clip.durationBeats);
             if(cx2 < visibleLeft || cx1 > visibleRight || clip.muted) continue;
             const int repeats = clip.repeatContent ? std::max(1, static_cast<int>(std::ceil(clip.durationBeats / std::max(1e-6, ofxOceanodeTimelineClipTime::cycleDuration(clip))))) : 1;
+            // (a Wave clip: the whole of it, where it plays in this pass)
+            if(track.isWaveTrack) {
+                if(timeline.clipPlaysInPass(sequence, track, clip))
+                    dl->AddRectFilled(ImVec2(std::max(cx1, visibleLeft), y1), ImVec2(std::min(cx2, visibleRight), y2), dialogueTrackColor(track, 235));
+                continue;
+            }
             for(const auto& lane : clip.lanes) {
+                // (a Drum Grid: each hit that plays, for the span it occupies)
+                if(lane.type == ofxOceanodeTimelineLaneType::DrumGrid)
+                    for(int repeat = 0; repeat < std::min(repeats, 256); ++repeat)
+                        for(const auto& hit : timeline.drumPassHits(sequence, track, clip, lane, repeat)) {
+                            if(!hit.sounds) continue;
+                            const float nx1 = std::max(cx1, xOf(ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, hit.start, repeat)));
+                            const float nx2 = std::min(cx2, xOf(ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, hit.start + hit.length, repeat)));
+                            if(nx2 < visibleLeft || nx1 > visibleRight || nx1 >= cx2) continue;
+                            dl->AddRectFilled(ImVec2(nx1, y1), ImVec2(std::max(nx2, nx1 + 1.5f), y2), dialogueTrackColor(track, 235));
+                        }
                 if(lane.type != ofxOceanodeTimelineLaneType::PianoRoll) continue;
                 for(int repeat = 0; repeat < std::min(repeats, 256); ++repeat)
                     for(const auto& played : timeline.pianoPassNotes(sequence, track, clip, lane, repeat)) {
@@ -440,8 +477,54 @@ void ofxOceanodeTimelineController::drawDialogueDensity(ofxOceanodeTimelineManag
     if(changed) { timeline.beginTimelineEdit(sequence); timeline.setDensity(sequence, density); }
 }
 
+// The Dialogue's Silence (in the Dialogue panel, under Density): the chance that nothing new starts for a while
+// before a downbeat, and the tracks that keep starting things.
+void ofxOceanodeTimelineController::drawDialogueSilence(ofxOceanodeTimelineManager& timeline) {
+    auto& sequence = scope(timeline);
+    auto silence = sequence.turns.silence;
+    bool changed = false;
+    const float scale = ImGui::GetFontSize() / 13.0f;
+    const float width = 150.0f * scale;
+    ImGui::PushID("dialogueSilence");
+    ImGui::SeparatorText("Silence");
+    ImGui::SetNextItemWidth(width);
+    changed |= ImGui::SliderFloat("Chance", &silence.chance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("The chance that the piece holds its breath before a downbeat: nothing new starts, what already sounds rings on");
+    float every = static_cast<float>(silence.every), length = static_cast<float>(silence.length), offset = static_cast<float>(silence.offset);
+    ImGui::SetNextItemWidth(width);
+    if(ImGui::DragFloat("Before every (beats)", &every, 0.25f, 1.0f, 1024.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) { silence.every = std::max(1.0, std::round(every * 4.0) / 4.0); changed = true; }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("The downbeats it leads into: one every this many beats.");
+    ImGui::SetNextItemWidth(width);
+    if(ImGui::DragFloat("For (beats)", &length, 0.25f, 0.25f, 1024.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) { silence.length = std::max(0.25, std::round(length * 4.0) / 4.0); changed = true; }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("How long before the downbeat nothing new starts. It ends exactly on the downbeat.");
+    ImGui::SetNextItemWidth(width);
+    if(ImGui::DragFloat("Offset (beats)", &offset, 0.25f, -1024.0f, 1024.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) { silence.offset = std::round(offset * 4.0) / 4.0; changed = true; }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Where the downbeats sit: 0 counts them from the start of the timeline.");
+    ImGui::SetNextItemWidth(width);
+    changed |= ImGui::InputInt("Seed", &silence.seed);
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("0: drawn again in every pass. Above 0: the same silences every time.");
+    ImGui::TextDisabled("Tracks that keep playing through it:");
+    for(const auto& track : sequence.tracks) {
+        if(!dialogueTrackHasNotes(track)) continue;
+        ImGui::PushID(track.id.c_str());
+        bool immune = silence.isImmune(track.id);
+        if(ImGui::Checkbox("##silenceImmune", &immune)) {
+            changed = true;
+            if(immune) silence.immune.push_back(track.id);
+            else silence.immune.erase(std::remove(silence.immune.begin(), silence.immune.end(), track.id), silence.immune.end());
+        }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Immune: this track still starts notes during a Silence (a swell that leads into the downbeat).");
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImVec4(track.color.r / 255.0f, track.color.g / 255.0f, track.color.b / 255.0f, 1.0f), "%s", track.name.c_str());
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+    if(changed) { timeline.beginTimelineEdit(sequence); timeline.setSilence(sequence, silence); }
+}
+
 // The Dialogue panel, under the tracks while the Dialogue row is selected (where a track shows its graph): the
-// timeline's Density on the left, the selected Turns region's settings, the matrix on the right.
+// timeline's Density and Silence on the left, the selected Turns region's settings, the matrix on the right.
 float ofxOceanodeTimelineController::dialoguePanelHeight() const {
     const float scale = ImGui::GetFontSize() / 13.0f;
     const float bar = ImGui::GetFrameHeight() + 4.0f * scale;
@@ -463,6 +546,7 @@ void ofxOceanodeTimelineController::drawDialoguePanel(ofxOceanodeTimelineManager
         ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + 4.0f));
         ImGui::BeginChild("##dialogueDensity", ImVec2(std::min(width * 0.24f, 320.0f * scale), 0.0f), true, ImGuiWindowFlags_HorizontalScrollbar);
         drawDialogueDensity(timeline);
+        drawDialogueSilence(timeline);
         ImGui::EndChild();
         ImGui::SameLine();
         const float left = std::min(width * 0.34f, 480.0f * scale);
