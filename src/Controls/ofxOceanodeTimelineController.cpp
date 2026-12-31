@@ -5599,7 +5599,7 @@ void ofxOceanodeTimelineController::draw() {
                         const auto relations = track.relations;
                         std::vector<std::pair<std::string, std::string>> others;
                         for(const auto& other : relationSequence.tracks)
-                            if(other.id != trackId && hasNotes(other) && other.relationWith(trackId) == nullptr) others.emplace_back(other.id, other.name);
+                            if(other.id != trackId && hasNotes(other)) others.emplace_back(other.id, other.name);
                         for(int mode = 0; mode < 2; ++mode)
                             if(ImGui::BeginMenu(mode == 0 ? "Avoid" : "Follow")) {
                                 if(others.empty()) ImGui::TextDisabled("No other track with notes");
@@ -5624,9 +5624,18 @@ void ofxOceanodeTimelineController::draw() {
                             changed |= ImGui::DragFloatRange2("Level", &low, &high, 0.005f, 0.0f, 1.0f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp);
                             if(ImGui::IsItemHovered()) ImGui::SetTooltip("The other track's level that counts as silence (left) and as full (right).\nA narrow range from 0: any sound of it counts as full.");
                             if(changed) timeline.setTrackRelationRange(relationSequence, trackId, relation.trackId, amount, low, high);
-                            bool clips = relation.reads == 1;
-                            if(ImGui::Checkbox("Whole clips", &clips)) timeline.setTrackRelationReads(relationSequence, trackId, relation.trackId, clips ? 1 : 0);
-                            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Reads whether a clip of the other track is playing there (a whole phrase, its rests included)\ninstead of the level of its notes.");
+                            int reads = relation.reads, acts = relation.acts;
+                            ImGui::SetNextItemWidth(160.0f);
+                            if(ImGui::Combo("Reads", &reads, "Level\0Whole clips\0Held notes\0")) timeline.setTrackRelationReads(relationSequence, trackId, relation.trackId, reads);
+                            if(ImGui::IsItemHovered()) ImGui::SetTooltip("What counts of the other track.\nLevel: the level of its notes, as their level shape moves it.\n"
+                                                                         "Whole clips: whether a clip of it is playing there (a whole phrase, its rests included).\n"
+                                                                         "Held notes: the velocity of the note held there, for as long as it lasts\n(a note whose swell stays down does not count).");
+                            ImGui::SetNextItemWidth(160.0f);
+                            if(ImGui::Combo("Holds back", &acts, "Each note\0The whole clip\0The swell\0")) timeline.setTrackRelationActs(relationSequence, trackId, relation.trackId, acts);
+                            if(ImGui::IsItemHovered()) ImGui::SetTooltip("What of this track it decides.\nEach note: the note's chance, where it starts.\n"
+                                                                         "The whole clip: read once where the clip starts; the phrase plays or does not.\n"
+                                                                         "The swell: the chance of the lane's level shape; the notes sound, at their low level.\n"
+                                                                         "Two tracks may hold Relations with each other: each hears what the other started earlier,\nand of two that start together the higher track goes first.");
                             ImGui::PopID();
                         }
                         ImGui::EndMenu();

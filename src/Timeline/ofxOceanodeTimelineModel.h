@@ -1732,9 +1732,17 @@ struct ofxOceanodeTimelineTrack {
         int mode = 0;   // 0 Avoid, 1 Follow
         float amount = 1.0f;
         float low = 0.0f, high = 1.0f;
-        // What it reads of the other track: 0 its notes' level, 1 whether one
-        // of its clips is playing there (a whole phrase, rests included: 1 or 0).
+        // What it reads of the other track: 0 its notes' level (as their
+        // level shape moves it), 1 whether one of its clips is playing there
+        // (a whole phrase, rests included: 1 or 0), 2 the velocity of the note
+        // held there, whatever its level shape does meanwhile (a note whose
+        // swell stays down is not there).
         int reads = 0;
+        // What it holds back: 0 each note (its chance), 1 the whole clip
+        // (read once, where the clip starts: the phrase plays or does not),
+        // 2 the swell (the chance of the lane's level shape: the note sounds,
+        // at its low level).
+        int acts = 0;
     };
     std::vector<Relation> relations;
     const Relation* relationWith(const std::string& trackId) const {

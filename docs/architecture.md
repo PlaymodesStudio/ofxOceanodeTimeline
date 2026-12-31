@@ -283,9 +283,16 @@ Relation): another track's Piano Roll level, where a note starts, scales that no
 into the chance curve's scale at the three places a piano note rolls (`repeatPlayback`'s two, the frame/scheduler walk's one),
 so both paths agree; a lane with one is `voicing.chance`. `pianoLevelAt` reads the source track from the model and the play
 context only: clip and lane chance, the notes of that repeat (`repeatNotes`, the last few kept in
-`PlaybackState::relationNotes`, cleared with the other rolls), each note's own roll, slides. The source is read with its own Relations too (a track that yields to a third is heard as it plays), `kRelationDepth` deep: past that
-they are left out, which also ends a cycle. A track's Relation can read the source's clips instead of its notes (`reads`: whether
-one plays there). In the change hash; saved only when set. Test: tests/piano_relation_regression.py.
+`PlaybackState::relationNotes`, cleared with the other rolls), each note's own roll, slides. The source is read with its own Relations too (a track that yields to a third is heard as it plays), `kRelationDepth` deep.
+A track's Relation has `reads` (0 the source's shaped level, 1 whether one of its clips plays there, 2 the velocity of the note
+held there if its swell rolls) and `acts` (0 each note's chance, 1 the whole clip: `pianoClipHeldBack`, one reading at the clip's
+start and one roll, kept per clip and epoch in `PlaybackState::clipHeldBack`, and folded into every acts-0 call so all note
+rolls see it; 2 the level shape's chance, multiplied into `pianoShapeFactor`'s chance at the playback site and in `pianoLevelAt`).
+Two tracks may hold Relations with each other: a reading only sees what the other started at or before the beat read, so it goes
+back in time and ends. A tie (the track read is up the chain of askers, `RelationAsk`, at that same beat) is settled by track
+order: the higher track counts by its own chance alone, the lower one is not there yet; an answer that met a tie is not kept
+(`relationTies`). `pianoLevelAt` copies a repeat's own notes before reading on (reading on may move the kept ones).
+In the change hash; saved only when set. Test: tests/piano_relation_regression.py.
 
 ## Piano level shape
 

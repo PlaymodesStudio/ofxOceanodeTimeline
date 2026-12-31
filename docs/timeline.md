@@ -1706,12 +1706,32 @@ of them. Each has its own Amount and Level range there. What each leaves of
 a note's chance is multiplied, so a track that avoids two others plays only
 where neither sounds. A narrow Level range from 0 makes any sound of the
 other track count as full (never together). Every Piano Roll lane of the
-track takes them unless the lane has a Relation of its own. A pair of
-tracks that would wait for each other is refused. **Whole clips** on a
-Relation reads whether a clip of the other track is playing there (a whole
-phrase, its rests included) instead of the level of its notes: this track
-then rests for as long as that phrase lasts. Saved as `"relations"` on
-the track (absent: none).
+track takes them unless the lane has a Relation of its own. Saved as
+`"relations"` on the track (absent: none).
+
+**Reads** sets what counts of the other track:
+
+- **Level**: the level of its notes, as their level shape moves it.
+- **Whole clips**: whether a clip of it is playing there (a whole phrase,
+  its rests included). This track then rests for as long as that phrase
+  lasts.
+- **Held notes**: the velocity of the note held there, for as long as it
+  lasts, whatever its level shape does meanwhile. A note whose swell stays
+  down does not count. With a Level range near the top it singles out the
+  loud notes of the other track.
+
+**Holds back** sets what of this track the Relation decides:
+
+- **Each note**: the note's chance, read where the note starts.
+- **The whole clip**: read once, where the clip starts. The phrase plays or
+  does not; with an Amount below 1 that is one roll for the clip.
+- **The swell**: the chance of the lane's level shape. The notes sound, at
+  their low level.
+
+Two tracks may hold Relations with each other (a melody that does not start
+under a chord, chords that do not swell under the melody). Each then hears
+what the other started earlier. Where both start on the same beat, the track
+higher in the list goes first and the lower one waits.
 
 ## Wave track filter
 

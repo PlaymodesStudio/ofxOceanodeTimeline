@@ -152,6 +152,8 @@ public:
                                float amount, float low, float high);
     // What that Relation reads: 0 the other track's notes, 1 its clips (whether one plays there).
     bool setTrackRelationReads(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int reads);
+    // What a Relation holds back: 0 each note, 1 the whole clip, 2 the swell.
+    bool setTrackRelationActs(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int acts);
     // The level a Relation reads on a track at a beat of its sequence, as it
     // plays now: the loudest velocity sounding on its Piano Rolls, slides
     // and level shapes included; 0 when nothing sounds.
@@ -2670,17 +2672,37 @@ private:
     // leaves of the chance of a note starting at `sourceBeat` of `repeat` of
     // its clip: 1 without one. A pure function of the sequence and the play
     // context, so the frame path and the scheduler roll alike.
+    // acts: which of the track's Relations (ofxOceanodeTimelineTrack::Relation::acts):
+    // 0 those on each note, with what the clip's own (1) leave of the whole
+    // clip; 1 those on the whole clip, read where it starts; 2 those on the
+    // swell. ask: the Relations being worked out that led here (see RelationAsk).
+    struct RelationAsk;
     float pianoRelationScale(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence* sequence,
                              const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane,
                              int64_t repeat, double sourceBeat, float amountScale = 1.0f,
-                             const ofxOceanodeTimelineTrack* owner = nullptr, int depth = 0) const;
+                             const ofxOceanodeTimelineTrack* owner = nullptr, int depth = 0, int acts = 0,
+                             const RelationAsk* ask = nullptr) const;
+    // Whether a track's Relations on the whole clip (acts 1) keep this clip
+    // from playing in this pass: one reading where it starts, one roll.
+    bool pianoClipHeldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                           const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip,
+                           int depth = 0, const RelationAsk* ask = nullptr) const;
     // The loudest velocity sounding on a track's Piano Rolls at a beat of its sequence.
     // (depth: how many Relations deep this reading is. The track's own
     // Relations count too, so a track that yields to a third is read as it
-    // really plays; past kRelationDepth they are left out.)
+    // really plays; past kRelationDepth they are left out. held: the notes'
+    // velocity while they are held, not their level shape's level.)
     float pianoLevelAt(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
-                       const ofxOceanodeTimelineTrack& track, double beat, int depth = 0) const;
-    static constexpr int kRelationDepth = 4;
+                       const ofxOceanodeTimelineTrack& track, double beat, int depth = 0, bool held = false,
+                       const RelationAsk* ask = nullptr) const;
+    // Two tracks may hold Relations with each other (a melody that does not
+    // start under a chord, chords that do not swell under the melody). Each
+    // then hears what the other started EARLIER, so a reading only ever goes
+    // back in time. Where both start on the same beat, the track higher in
+    // the list is decided first: it is read by its own chance alone, and the
+    // lower one reads it. RelationAsk: who is asking, at which beat.
+    struct RelationAsk { const ofxOceanodeTimelineTrack* track = nullptr; double beat = 0.0; const RelationAsk* parent = nullptr; };
+    static constexpr int kRelationDepth = 32;
     std::vector<ofxOceanodeTimelinePianoNote> repeatNotes(const ofxOceanodeTimelinePlayContext& context,
                                                           const ofxOceanodeTimelineLane& lane, int64_t repeat,
                                                           double sourceLength,
@@ -2712,7 +2734,13 @@ private:
         // The chance controls' serial these rolls were made under
         // (ofxOceanodeTimelineChanceControls::serial): another, and they go.
         uint64_t chanceSerial = 0;
-        void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); }
+        // Whether a clip's own Relations hold it back (pianoClipHeldBack),
+        // by clip, for one epoch. relationTies: counts the same-beat ties
+        // settled by track order (an answer that met one is not kept: it
+        // depends on who asked).
+        std::unordered_map<PlayKey, std::pair<uint64_t, bool>, PlayKeyHash> clipHeldBack;
+        uint64_t relationTies = 0;
+        void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); clipHeldBack.clear(); }
     };
     mutable PlaybackState playback;
     // The pass the frame plays (set from the transport each update).

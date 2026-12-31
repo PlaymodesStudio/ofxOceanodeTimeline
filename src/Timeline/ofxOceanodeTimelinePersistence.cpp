@@ -614,7 +614,8 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
         {
             ofJson json = {{"track", relation.trackId}, {"mode", relation.mode == 1 ? "Follow" : "Avoid"},
                            {"amount", relation.amount}, {"low", relation.low}, {"high", relation.high}};
-            if(relation.reads == 1) json["reads"] = "Clips";
+            if(relation.reads != 0) json["reads"] = relation.reads == 1 ? "Clips" : "Held";
+            if(relation.acts != 0) json["acts"] = relation.acts == 1 ? "Clip" : "Swell";
             trackJson["relations"].push_back(std::move(json));
         }
     }
@@ -1457,7 +1458,9 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 relation.amount = ofClamp(json.value("amount", 1.0f), 0.0f, 1.0f);
                 relation.low = ofClamp(json.value("low", 0.0f), 0.0f, 1.0f);
                 relation.high = ofClamp(json.value("high", 1.0f), 0.0f, 1.0f);
-                relation.reads = json.value("reads", std::string("Notes")) == "Clips" ? 1 : 0;
+                const std::string reads = json.value("reads", std::string("Notes")), acts = json.value("acts", std::string("Notes"));
+                relation.reads = reads == "Clips" ? 1 : reads == "Held" ? 2 : 0;
+                relation.acts = acts == "Clip" ? 1 : acts == "Swell" ? 2 : 0;
                 if(!relation.trackId.empty() && track.relationWith(relation.trackId) == nullptr) track.relations.push_back(relation);
             };
             if(trackJson.contains("relations") && trackJson["relations"].is_array()) for(const auto& json : trackJson["relations"]) readRelation(json);
