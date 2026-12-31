@@ -1,3 +1,4 @@
+#include "Timeline/ofxOceanodeTimelineChanceControls.h"
 #include "ofxOceanodeTimelineController.h"
 #include "../Assistant/ofxOceanodeTimelineAssistantSelection.h"
 #include "Editors/ofxOceanodeTimelineEditorUi.h"
@@ -1372,6 +1373,7 @@ void ofxOceanodeTimelineController::drawBeforeWindows() {
             if(timeline.timelinePlayheadBeat(scopeRef(), shown)) playhead = shown;
         }
         drawPianoRollWindow(timeline, pianoWindowEndBeat, playhead);
+        drawDialogueMatrix(timeline);
         if(pianoWindowOpen) finishHistoryGesture(timeline);
     }
     if(secondary() || container == nullptr) return;
@@ -2770,6 +2772,8 @@ void ofxOceanodeTimelineController::draw() {
     if(scope(timeline).harmony.shown)
         drawHarmonyRow(timeline, editorView(timeline, transportState.bpm, endBeat), contentWidth, transportState.beatPosition,
                        transportState.isPlaying);
+    if(scope(timeline).turns.shown)
+        drawDialogueRow(timeline, editorView(timeline, transportState.bpm, endBeat), contentWidth, transportState.beatPosition);
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     // Reset once per frame, before any track's handleClip can set it --
@@ -5587,65 +5591,19 @@ void ofxOceanodeTimelineController::draw() {
                 };
                 if(hasNotes(track)) {
                     const std::string trackId = track.id;
-                    std::string label = "Relation";
+                    std::string label = "Chance";
                     if(!track.relations.empty()) {
                         label += ":";
                         for(const auto& relation : track.relations)
                             if(const auto* other = timeline.getTrack(relationSequence, relation.trackId))
-                                label += std::string(relation.mode == 1 ? " follows " : " avoids ") + other->name + (&relation == &track.relations.back() ? "" : ",");
+                                label += std::string(relation.mode == 1 ? " follows " : relation.mode == 2 ? " answers " : " avoids ") + other->name + (&relation == &track.relations.back() ? "" : ",");
                     }
                     if(ImGui::BeginMenu((label + "###trackRelation").c_str())) {
-                        // (Copies: a click edits the list being walked.)
-                        const auto relations = track.relations;
-                        std::vector<std::pair<std::string, std::string>> others;
-                        for(const auto& other : relationSequence.tracks)
-                            if(other.id != trackId && hasNotes(other)) others.emplace_back(other.id, other.name);
-                        for(int mode = 0; mode < 2; ++mode)
-                            if(ImGui::BeginMenu(mode == 0 ? "Avoid" : "Follow")) {
-                                if(others.empty()) ImGui::TextDisabled("No other track with notes");
-                                for(const auto& [id, name] : others) {
-                                    const auto found = std::find_if(relations.begin(), relations.end(), [&](const auto& r) { return r.trackId == id; });
-                                    const bool on = found != relations.end() && found->mode == mode;
-                                    // A tick per track: any number of them; a click on a ticked one takes it away.
-                                    if(ImGui::MenuItem((name + "##relation" + id).c_str(), nullptr, on)) timeline.setTrackRelation(relationSequence, trackId, id, on ? -1 : mode);
-                                }
-                                ImGui::EndMenu();
-                            }
-                        for(const auto& relation : relations) {
-                            const auto* other = timeline.getTrack(relationSequence, relation.trackId);
-                            if(other == nullptr) continue;
-                            ImGui::PushID(relation.trackId.c_str());
-                            ImGui::Separator();
-                            ImGui::TextDisabled("%s %s", relation.mode == 1 ? "Follows" : "Avoids", other->name.c_str());
-                            float amount = relation.amount, low = relation.low, high = relation.high;
-                            ImGui::SetNextItemWidth(160.0f);
-                            bool changed = ImGui::SliderFloat("Amount", &amount, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                            ImGui::SetNextItemWidth(160.0f);
-                            changed |= ImGui::DragFloatRange2("Level", &low, &high, 0.005f, 0.0f, 1.0f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                            if(ImGui::IsItemHovered()) ImGui::SetTooltip("The other track's level that counts as silence (left) and as full (right).\nA narrow range from 0: any sound of it counts as full.");
-                            if(changed) timeline.setTrackRelationRange(relationSequence, trackId, relation.trackId, amount, low, high);
-                            int reads = relation.reads, acts = relation.acts;
-                            ImGui::SetNextItemWidth(160.0f);
-                            if(ImGui::Combo("Reads", &reads, "Level\0Whole clips\0Held notes\0")) timeline.setTrackRelationReads(relationSequence, trackId, relation.trackId, reads);
-                            if(ImGui::IsItemHovered()) ImGui::SetTooltip("What counts of the other track.\nLevel: the level of its notes, as their level shape moves it.\n"
-                                                                         "Whole clips: whether a clip of it is playing there (a whole phrase, its rests included).\n"
-                                                                         "Held notes: the velocity of the note held there, for as long as it lasts\n(a note whose swell stays down does not count).");
-                            ImGui::SetNextItemWidth(160.0f);
-                            if(ImGui::Combo("Holds back", &acts, "Each note\0The whole clip\0The swell\0")) timeline.setTrackRelationActs(relationSequence, trackId, relation.trackId, acts);
-                            if(ImGui::IsItemHovered()) ImGui::SetTooltip("What of this track it decides.\nEach note: the note's chance, where it starts.\n"
-                                                                         "The whole clip: read once where the clip starts; the phrase plays or does not.\n"
-                                                                         "The swell: the chance of the lane's level shape; the notes sound, at their low level.\n"
-                                                                         "Two tracks may hold Relations with each other: each hears what the other started earlier,\nand of two that start together the higher track goes first.");
-                            ImGui::PopID();
-                        }
+                        drawTrackChance(timeline, relationSequence, trackId);
                         ImGui::EndMenu();
                     } else if(ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("Other tracks that decide how often this one's notes play, for every clip of it:\n"
-                                          "Avoid: the louder the other sounds, the less these play. Follow: the quieter, the less.\n"
-                                          "Tick any number of tracks: what each leaves of the chance is multiplied\n"
-                                          "(avoiding two tracks, it plays only where neither sounds).\n"
-                                          "A clip's lane can still have a Relation of its own (its Lane tab). The track's Relation\n"
-                                          "knob on its Macro pad turns them all up and down.");
+                        ImGui::SetTooltip("How often this track plays, all in one place (the roll's Chance tab shows the same):\n"
+                                          "its phrases and their chance, its notes' chance, and the other tracks it waits for or follows.");
                     }
                 }
             }
@@ -6090,8 +6048,9 @@ void ofxOceanodeTimelineController::draw() {
                 // Square, no outline; a selected clip is shown by a brighter fill.
                 const bool clipSelected = selectedClips.count({track.id, clip.id}) > 0;
                 auto lift = [&](unsigned char c) { return static_cast<int>(c + (255 - c) * (clipSelected ? 0.45f : 0.0f)); };
-                // A clip its chance roll left out of this pass reads as half muted.
-                const bool rolledOut = transportPlaying && !shownOwnsTransport(timeline) && timeline.isClipChanceSilenced(clip);
+                // A clip that does not play in this pass (its chance, its phrase's, another track holding it back)
+                // reads as half muted: stopped too, since Play keeps the pass.
+                const bool rolledOut = !timeline.clipPlaysInPass(scope(timeline), track, clip);
                 const ImU32 fill = IM_COL32(lift(track.color.r), lift(track.color.g), lift(track.color.b),
                                             clip.muted ? 45 : rolledOut ? 70 : (clipSelected ? 176 : (lane == nullptr ? 56 : 139)));
                 dl->AddRectFilled(ImVec2(left + 1, min.y + 3), ImVec2(right - 1, max.y - 3), fill);
@@ -8628,3 +8587,138 @@ void ofxOceanodeTimelineController::draw() {
 
 // The dialogs that make and name clips.
 #include "ofxOceanodeTimelineControllerClipDialogs.inl"
+#include "ofxOceanodeTimelineControllerDialogue.inl"
+
+// A track's chances in one place (the track menu's Chance, and the roll's
+// Chance tab): its phrases, its notes, and the other tracks it reads.
+void ofxOceanodeTimelineController::drawTrackChance(ofxOceanodeTimelineManager& timeline, ofxOceanodeTimelineSequence& relationSequence,
+                                                    const std::string& trackId) {
+    namespace controls = ofxOceanodeTimelineChanceControls;
+    const auto* shown = timeline.getTrack(relationSequence, trackId);
+    if(shown == nullptr) return;
+    auto hasNotes = [](const ofxOceanodeTimelineTrack& t) {
+        return !t.noteGroups.empty() || std::any_of(t.clips.begin(), t.clips.end(), [](const auto& c) {
+            return std::any_of(c.lanes.begin(), c.lanes.end(), [](const auto& l) { return l.type == ofxOceanodeTimelineLaneType::PianoRoll; });
+        });
+    };
+    ImGui::PushID("trackChance");
+    // ---- Phrases
+    ImGui::SeparatorText("Phrases");
+    {
+        double shortest = shown->phraseMin, longest = shown->phraseMax;
+        float chance = shown->phraseChance;
+        int seed = shown->phraseSeed;
+        bool changed = false;
+        int own = longest > 0.0 ? 1 : 0;
+        ImGui::SetNextItemWidth(160.0f);
+        if(ImGui::Combo("A phrase is", &own, "A clip\0Its own length\0")) {
+            changed = true;
+            if(own == 0) { shortest = 0.0; longest = 0.0; } else { shortest = 4.0; longest = 8.0; }
+        }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("What plays or rests as a whole.\nA clip: each clip of the track is a phrase.\n"
+                                                     "Its own length: the timeline is cut into phrases of the track's own, whatever its clips are.");
+        if(own == 1) {
+            float lo = static_cast<float>(shortest), hi = static_cast<float>(longest);
+            ImGui::SetNextItemWidth(160.0f);
+            if(ImGui::DragFloatRange2("Length", &lo, &hi, 0.1f, 1.0f, 256.0f, "%.0f beats", "%.0f beats", ImGuiSliderFlags_AlwaysClamp)) { shortest = lo; longest = std::max(lo, hi); changed = true; }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Each phrase's length, drawn between these (the same on both sides: every phrase that long).");
+            ImGui::SetNextItemWidth(160.0f);
+            if(ImGui::InputInt("Seed", &seed)) changed = true;
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("0: the lengths are drawn again in every pass. Above 0: the same cut every time.");
+        }
+        ImGui::SetNextItemWidth(160.0f);
+        changed |= ImGui::SliderFloat("Phrase chance", &chance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("The chance a phrase plays at all in a pass (its notes).");
+        if(changed) timeline.setTrackPhrases(relationSequence, trackId, shortest, longest, chance, seed);
+    }
+    // ---- The knobs on the track's Macro pad
+    ImGui::SeparatorText("Notes");
+    {
+        struct Knob { const char* name; const char* label; const char* help; };
+        static const Knob knobs[] = {
+            {controls::kChance, "Note chance", "The chance of every note of the track (the Chance knob on its Macro pad)."},
+            {controls::kLevelChance, "Swell chance", "The chance a note's level shape moves it, and of the track's other lanes (Level Chance)."},
+            {controls::kClipChance, "Clip chance", "Scales the chance of each clip; with phrases of the track's own, of each phrase (Clip Chance)."},
+            {controls::kRelation, "Other tracks", "How much the other tracks below can take (the Relation knob): 0 frees the track from them."}};
+        bool any = false;
+        for(const auto& knob : knobs) {
+            float value = 1.0f;
+            if(!timeline.trackChanceControl(relationSequence, trackId, knob.name, value)) continue;
+            any = true;
+            ImGui::SetNextItemWidth(160.0f);
+            if(ImGui::SliderFloat(knob.label, &value, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) timeline.setTrackChanceControl(relationSequence, trackId, knob.name, value);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", knob.help);
+        }
+        if(!any) {
+            ImGui::TextDisabled("No chance knobs on this track's Macro pad");
+            ofxOceanodeTimelineManager::TimelineRef ref;
+            if(shown->isChannelTrack() && timeline.refOf(relationSequence, ref) && ImGui::SmallButton("Add them")) timeline.requestChanceControls(ref, trackId);
+        }
+    }
+    // ---- The other tracks it reads
+    ImGui::SeparatorText("Other tracks");
+    {
+        const auto& track = *shown;
+                        // (Copies: a click edits the list being walked.)
+        const auto relations = track.relations;
+        std::vector<std::pair<std::string, std::string>> others;
+        for(const auto& other : relationSequence.tracks)
+            if(other.id != trackId && hasNotes(other)) others.emplace_back(other.id, other.name);
+        for(int mode = 0; mode < 3; ++mode)
+            if(ImGui::BeginMenu(mode == 0 ? "Avoid" : mode == 1 ? "Follow" : "Answer")) {
+                if(others.empty()) ImGui::TextDisabled("No other track with notes");
+                for(const auto& [id, name] : others) {
+                    const auto found = std::find_if(relations.begin(), relations.end(), [&](const auto& r) { return r.trackId == id; });
+                    const bool on = found != relations.end() && found->mode == mode;
+                    // A tick per track: any number of them; a click on a ticked one takes it away.
+                    if(ImGui::MenuItem((name + "##relation" + id).c_str(), nullptr, on)) timeline.setTrackRelation(relationSequence, trackId, id, on ? -1 : mode);
+                }
+                ImGui::EndMenu();
+            }
+        for(size_t relationIndex = 0; relationIndex < relations.size(); ++relationIndex) {
+            const auto& relation = relations[relationIndex];
+            const auto* other = timeline.getTrack(relationSequence, relation.trackId);
+            if(other == nullptr) continue;
+            // (which reading of that track this is)
+            int which = 0, readings = 0;
+            for(size_t n = 0; n < relations.size(); ++n)
+                if(relations[n].trackId == relation.trackId) { if(n < relationIndex) ++which; ++readings; }
+            ImGui::PushID(static_cast<int>(relationIndex));
+            ImGui::Separator();
+            ImGui::TextDisabled("%s %s", relation.mode == 1 ? "Follows" : relation.mode == 2 ? "Answers" : "Avoids", other->name.c_str());
+            if(relation.mode == 2) {
+                float after = static_cast<float>(relation.after);
+                ImGui::SetNextItemWidth(160.0f);
+                if(ImGui::DragFloat("After (beats)", &after, 0.05f, 0.05f, 64.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) timeline.setTrackRelationAfter(relationSequence, trackId, relation.trackId, after, which);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("An answer: this track plays where the other has just stopped.\nIt sounded this long before, and does not now.");
+            }
+            float amount = relation.amount, low = relation.low, high = relation.high;
+            ImGui::SetNextItemWidth(160.0f);
+            bool changed = ImGui::SliderFloat("Amount", &amount, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetNextItemWidth(160.0f);
+            changed |= ImGui::DragFloatRange2("Level", &low, &high, 0.005f, 0.0f, 1.0f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("The other track's level that counts as silence (left) and as full (right).\nA narrow range from 0: any sound of it counts as full.");
+            if(changed) timeline.setTrackRelationRange(relationSequence, trackId, relation.trackId, amount, low, high, which);
+            int reads = relation.reads, acts = relation.acts;
+            ImGui::SetNextItemWidth(160.0f);
+            if(ImGui::Combo("Reads", &reads, "Level\0Whole phrases\0Held notes\0")) timeline.setTrackRelationReads(relationSequence, trackId, relation.trackId, reads, which);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("What counts of the other track.\nLevel: the level of its notes, as their level shape moves it.\n"
+                                                         "Whole phrases: whether a phrase of it is playing there, its rests included (a phrase is a clip, or what its own Chance tab says).\n"
+                                                         "Held notes: the velocity of the note held there, for as long as it lasts\n(a note whose swell stays down does not count).");
+            ImGui::SetNextItemWidth(160.0f);
+            if(ImGui::Combo("Holds back", &acts, "Each note\0The whole phrase\0The swell\0")) timeline.setTrackRelationActs(relationSequence, trackId, relation.trackId, acts, which);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("What of this track it decides.\nEach note: the note's chance, where it starts.\n"
+                                                         "The whole phrase: read once where the phrase starts; it plays or does not.\n"
+                                                         "The swell: the chance of the lane's level shape; the notes sound, at their low level.\n"
+                                                         "Two tracks may hold Relations with each other: each hears what the other started earlier,\nand of two that start together the higher track goes first.");
+            // A track may be read more than once (its level and its held notes, say): what each
+            // reading leaves is multiplied.
+            bool removed = false;
+            if(which == readings - 1 && readings < 3 && ImGui::SmallButton("Read it another way too")) timeline.addTrackRelationReading(relationSequence, trackId, relation.trackId);
+            if(readings > 1) { ImGui::SameLine(); removed = ImGui::SmallButton("Remove this reading"); }
+            if(removed) { timeline.removeTrackRelationReading(relationSequence, trackId, relation.trackId, which); ImGui::PopID(); break; }
+            ImGui::PopID();
+        }
+    }
+    ImGui::PopID();
+}

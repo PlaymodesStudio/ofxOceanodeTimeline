@@ -50,6 +50,11 @@ struct Roll {
     std::string scaleName = "major";
     int root = 0;
     int voices = 1;
+    // voicesMin: above 0, each event draws how many notes it plays, from
+    // this to Voices (0: always Voices). lines: 1 = every voice is a line of
+    // its own, with its own lengths, rests and keys (voices that come and
+    // go one by one), instead of chords that start together.
+    int voicesMin = 0, lines = 0;
     float lengthMin = 0.25f, lengthMax = 2.0f;   // beats
     float divideMin = 1.0f, divideMax = 1.0f;
     float grid = 0.0f;                            // beats; 0: free
@@ -74,6 +79,8 @@ inline void clampRoll(Roll& roll) {
     roll.scaleMode = std::clamp(roll.scaleMode, 0, 2);
     roll.root = ((roll.root % 12) + 12) % 12;
     roll.voices = std::clamp(roll.voices, 1, 32);
+    roll.voicesMin = std::clamp(roll.voicesMin, 0, roll.voices);
+    roll.lines = roll.lines != 0 ? 1 : 0;
     auto finite = [](float& v, float fallback) { if(!std::isfinite(v)) v = fallback; };
     finite(roll.lengthMin, 0.25f); finite(roll.lengthMax, 2.0f); finite(roll.divideMin, 1.0f); finite(roll.divideMax, 1.0f); finite(roll.grid, 0.0f);
     roll.lengthMin = std::clamp(roll.lengthMin, 1.0f / 32.0f, 64.0f);
@@ -97,7 +104,7 @@ inline void clampRoll(Roll& roll) {
 }
 
 #define OFX_TIMELINE_RANDOM_FLOATS(X) X(lengthMin) X(lengthMax) X(divideMin) X(divideMax) X(grid) X(gate) X(restChance) X(minVel) X(maxVel)
-#define OFX_TIMELINE_RANDOM_INTS(X) X(minPitch) X(maxPitch) X(scaleMode) X(root) X(voices) X(seed)
+#define OFX_TIMELINE_RANDOM_INTS(X) X(minPitch) X(maxPitch) X(scaleMode) X(root) X(voices) X(voicesMin) X(lines) X(seed)
 
 inline ofJson settingsToJson(const Roll& roll) {
     ofJson json = ofJson::object();
@@ -190,7 +197,7 @@ inline void forget(ofxOceanodeTimelineLane& lane) {
 // ---- The draws as notes ----
 
 // Which number of an event a draw is (the stream of ofxOceanodeDeterministicRandom::uniform).
-enum Stream : uint64_t { StreamLength = 0, StreamDivide, StreamRest, StreamVelocity,
+enum Stream : uint64_t { StreamLength = 0, StreamDivide, StreamRest, StreamVelocity, StreamVoices,
                          StreamPitch = 100 /* + voice */, StreamHandle = 1000 /* + handle, in id order */ };
 
 // `harmonyAt`: the scale at a beat of the content (unset, or not found
@@ -204,65 +211,75 @@ inline std::vector<ofxOceanodeTimelinePianoNote> generate(const Roll& rollIn, do
     Roll roll = rollIn;
     clampRoll(roll);
     if(contentBeats <= 0.0) return notes;
-    const uint64_t key = roll.seed != 0 ? dice::seedKey(roll.seed, 0) : dice::mix(salt ^ 0x52A4D0ULL);
-    const double smallest = 1.0 / 24.0;   // (as short as a saved note can be: a shorter one would load longer)
-    // The keys an event may land on.
-    auto keysAt = [&](double beat) {
-        std::vector<int> pcs;
-        if(roll.scaleMode != ScaleChromatic) {
-            support::HarmonyAt at;
-            if(roll.scaleMode == ScaleHarmony && harmonyAt) at = harmonyAt(beat);
-            if(at.found && !at.scale.empty()) { for(int s : at.scale) pcs.push_back(((at.root + s) % 12 + 12) % 12); }
-            else if(const auto* named = theory::findScale(roll.scaleName); named != nullptr) for(int s : named->steps) pcs.push_back((roll.root + s) % 12);
-        }
-        std::vector<int> keys;
-        for(int p = roll.minPitch; p <= roll.maxPitch; ++p)
-            if(pcs.empty() || std::find(pcs.begin(), pcs.end(), p % 12) != pcs.end()) keys.push_back(p);
-        if(keys.empty()) for(int p = roll.minPitch; p <= roll.maxPitch; ++p) keys.push_back(p);
-        return keys;
-    };
-    // Where each event ends. The content's end cuts the last one: when what
-    // is left of it is shorter than any length it could draw, the event
-    // before runs to the end instead (no stub of a note at every clip end).
-    std::vector<double> ends;
-    {
-        const double shortest = std::max(smallest, roll.grid > 0.0f ? static_cast<double>(roll.grid) : static_cast<double>(roll.lengthMin) / roll.divideMax);
-        double at = 0.0;
-        for(int64_t event = 0; event < 20000 && at < contentBeats - 1e-9; ++event) {
-            auto between = [&](double lo, double hi, uint64_t stream) { return lo + (hi - lo) * static_cast<double>(dice::uniform(key, event, stream)); };
-            double length = between(roll.lengthMin, roll.lengthMax, StreamLength) / std::max(1.0, between(roll.divideMin, roll.divideMax, StreamDivide));
-            if(roll.grid > 0.0f) length = std::max(1.0, std::round(length / roll.grid)) * roll.grid;
-            length = std::max(length, smallest);
-            const double until = std::min(at + length, contentBeats);
-            if(until >= contentBeats - 1e-9 && until - at < shortest - 1e-9 && !ends.empty()) { ends.back() = contentBeats; break; }
-            ends.push_back(until > at + 1e-9 ? until : at + smallest);
-            at = ends.back();
-        }
-    }
-    double now = 0.0;
-    for(int64_t event = 0; event < static_cast<int64_t>(ends.size()) && now < contentBeats - 1e-9 && notes.size() < 4096; ++event) {
-        auto draw = [&](uint64_t stream) { return static_cast<double>(dice::uniform(key, event, stream)); };
-        auto between = [&](double lo, double hi, uint64_t stream) { return lo + (hi - lo) * draw(stream); };
-        const double until = ends[static_cast<size_t>(event)];
-        const double sounding = std::max(smallest, (until - now) * roll.gate);
-        if(draw(StreamRest) >= roll.restChance) {
-            const auto keys = keysAt(now);
-            const float velocity = static_cast<float>(between(roll.minVel, roll.maxVel, StreamVelocity));
-            std::map<std::string, float> expression;
-            uint64_t handle = 0;
-            for(const auto& [id, range] : roll.handles) expression[id] = static_cast<float>(between(range.lo, range.hi, StreamHandle + handle++));
-            ofxOceanodeTimelinePianoNote note;
-            note.startBeat = now;
-            note.durationBeats = sounding;
-            note.velocity = velocity;
-            note.expression = expression;
-            for(int voice = 0; voice < roll.voices && notes.size() < 4096; ++voice) {
-                note.pitch = keys[std::min(keys.size() - 1, static_cast<size_t>(draw(StreamPitch + static_cast<uint64_t>(voice)) * static_cast<double>(keys.size())))];
-                notes.push_back(note);
+    const uint64_t rollKey = roll.seed != 0 ? dice::seedKey(roll.seed, 0) : dice::mix(salt ^ 0x52A4D0ULL);
+    // One stream of events: all the voices as chords (lineOf -1), or one voice's own line.
+    auto stream = [&](uint64_t key, int lineOf) {
+        const double smallest = 1.0 / 24.0;   // (as short as a saved note can be: a shorter one would load longer)
+        // The keys an event may land on.
+        auto keysAt = [&](double beat) {
+            std::vector<int> pcs;
+            if(roll.scaleMode != ScaleChromatic) {
+                support::HarmonyAt at;
+                if(roll.scaleMode == ScaleHarmony && harmonyAt) at = harmonyAt(beat);
+                if(at.found && !at.scale.empty()) { for(int s : at.scale) pcs.push_back(((at.root + s) % 12 + 12) % 12); }
+                else if(const auto* named = theory::findScale(roll.scaleName); named != nullptr) for(int s : named->steps) pcs.push_back((roll.root + s) % 12);
+            }
+            std::vector<int> keys;
+            for(int p = roll.minPitch; p <= roll.maxPitch; ++p)
+                if(pcs.empty() || std::find(pcs.begin(), pcs.end(), p % 12) != pcs.end()) keys.push_back(p);
+            if(keys.empty()) for(int p = roll.minPitch; p <= roll.maxPitch; ++p) keys.push_back(p);
+            return keys;
+        };
+        // Where each event ends. The content's end cuts the last one: when what
+        // is left of it is shorter than any length it could draw, the event
+        // before runs to the end instead (no stub of a note at every clip end).
+        std::vector<double> ends;
+        {
+            const double shortest = std::max(smallest, roll.grid > 0.0f ? static_cast<double>(roll.grid) : static_cast<double>(roll.lengthMin) / roll.divideMax);
+            double at = 0.0;
+            for(int64_t event = 0; event < 20000 && at < contentBeats - 1e-9; ++event) {
+                auto between = [&](double lo, double hi, uint64_t stream) { return lo + (hi - lo) * static_cast<double>(dice::uniform(key, event, stream)); };
+                double length = between(roll.lengthMin, roll.lengthMax, StreamLength) / std::max(1.0, between(roll.divideMin, roll.divideMax, StreamDivide));
+                if(roll.grid > 0.0f) length = std::max(1.0, std::round(length / roll.grid)) * roll.grid;
+                length = std::max(length, smallest);
+                const double until = std::min(at + length, contentBeats);
+                if(until >= contentBeats - 1e-9 && until - at < shortest - 1e-9 && !ends.empty()) { ends.back() = contentBeats; break; }
+                ends.push_back(until > at + 1e-9 ? until : at + smallest);
+                at = ends.back();
             }
         }
-        now = until;
-    }
+        double now = 0.0;
+        for(int64_t event = 0; event < static_cast<int64_t>(ends.size()) && now < contentBeats - 1e-9 && notes.size() < 4096; ++event) {
+            auto draw = [&](uint64_t stream) { return static_cast<double>(dice::uniform(key, event, stream)); };
+            auto between = [&](double lo, double hi, uint64_t stream) { return lo + (hi - lo) * draw(stream); };
+            const double until = ends[static_cast<size_t>(event)];
+            const double sounding = std::max(smallest, (until - now) * roll.gate);
+            if(draw(StreamRest) >= roll.restChance) {
+                const auto keys = keysAt(now);
+                const float velocity = static_cast<float>(between(roll.minVel, roll.maxVel, StreamVelocity));
+                std::map<std::string, float> expression;
+                uint64_t handle = 0;
+                for(const auto& [id, range] : roll.handles) expression[id] = static_cast<float>(between(range.lo, range.hi, StreamHandle + handle++));
+                ofxOceanodeTimelinePianoNote note;
+                note.startBeat = now;
+                note.durationBeats = sounding;
+                note.velocity = velocity;
+                note.expression = expression;
+                const int sounding_ = lineOf >= 0 ? 1 : roll.voicesMin > 0
+                    ? roll.voicesMin + std::min(roll.voices - roll.voicesMin, static_cast<int>(draw(StreamVoices) * static_cast<double>(roll.voices - roll.voicesMin + 1)))
+                    : roll.voices;
+                for(int voice = 0; voice < sounding_ && notes.size() < 4096; ++voice) {
+                    note.pitch = keys[std::min(keys.size() - 1, static_cast<size_t>(draw(StreamPitch + static_cast<uint64_t>(voice)) * static_cast<double>(keys.size())))];
+                    notes.push_back(note);
+                }
+            }
+            now = until;
+        }
+    };
+    if(roll.lines != 0 && roll.voices > 1) {
+        for(int line = 0; line < roll.voices; ++line) stream(dice::mix(rollKey ^ (static_cast<uint64_t>(line + 1) * 0x9e3779b97f4a7c15ULL)), line);
+        std::stable_sort(notes.begin(), notes.end(), [](const auto& a, const auto& b) { return a.startBeat < b.startBeat; });
+    } else stream(rollKey, -1);
     return notes;
 }
 

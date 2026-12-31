@@ -46,6 +46,41 @@ void ofxOceanodeTimelineManager::requestChanceControls(const TimelineRef& ref, c
     pendingMacroControlEdits.push_back(std::move(edit));
 }
 
+static const std::string* chanceControlPath(const std::string& name, const std::string& chance, const std::string& level,
+                                            const std::string& relation, const std::string& clip) {
+    namespace controls = ofxOceanodeTimelineChanceControls;
+    return name == controls::kChance ? &chance : name == controls::kLevelChance ? &level : name == controls::kRelation ? &relation
+         : name == controls::kClipChance ? &clip : nullptr;
+}
+
+bool ofxOceanodeTimelineManager::trackChanceControl(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                    const char* name, float& value) const {
+    const auto& owner = primary != nullptr ? *primary : *this;
+    for(const auto& paths : owner.chanceControlPaths) {
+        if(paths.sequence != &sequence || paths.trackId != trackId) continue;
+        const auto* path = chanceControlPath(name, paths.chance, paths.level, paths.relation, paths.clip);
+        auto* parameter = path == nullptr || path->empty() ? nullptr : owner.findParameterCached(*path);
+        if(parameter == nullptr || parameter->valueType() != typeid(float).name()) return false;
+        value = ofxOceanodeTimelineChanceControls::unit(parameter->cast<float>().getParameter().get());
+        return true;
+    }
+    return false;
+}
+
+bool ofxOceanodeTimelineManager::setTrackChanceControl(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                       const char* name, float value) {
+    auto& owner = primary != nullptr ? *primary : *this;
+    for(const auto& paths : owner.chanceControlPaths) {
+        if(paths.sequence != &sequence || paths.trackId != trackId) continue;
+        const auto* path = chanceControlPath(name, paths.chance, paths.level, paths.relation, paths.clip);
+        auto* parameter = path == nullptr || path->empty() ? nullptr : owner.findParameterCached(*path);
+        if(parameter == nullptr || parameter->valueType() != typeid(float).name()) return false;
+        parameter->cast<float>().getParameter() = ofClamp(value, 0.0f, 1.0f);
+        return true;
+    }
+    return false;
+}
+
 void ofxOceanodeTimelineManager::serviceChanceControls() {
     namespace chance = ofxOceanodeTimelineChanceControls;
     if(container == nullptr || primary != nullptr) return;   // (the primary publishes; its engines read)
@@ -104,7 +139,8 @@ void ofxOceanodeTimelineManager::serviceChanceControls() {
         if(track == nullptr) continue;
         auto add = [&](const std::vector<ofxOceanodeTimelineClip>& clips) {
             for(const auto& clip : clips) {
-                if(values.clip < 1.0f) clipChances[clip.id] = values.clip;
+                // (Where the track cuts phrases of its own, the knob scales the phrase's chance instead: pianoClipHeldBack.)
+                if(values.clip < 1.0f && !track->ownPhrases()) clipChances[clip.id] = values.clip;
                 if(values.level >= 1.0f) continue;
                 for(const auto& lane : clip.lanes) {
                     if(lane.type == ofxOceanodeTimelineLaneType::PianoRoll) noteLanes[lane.id] = values.level;

@@ -116,6 +116,14 @@ inline void draw(ofxOceanodeTimelinePianoToolContext& context) {
         }
     }
     sliderI("Voices", "##randomVoices", roll.voices, 1, 32, "How many notes an event plays at once, each on a key of its own");
+    if(roll.voices > 1) {
+        if(roll.lines == 0) sliderI("Fewest", "##randomVoicesMin", roll.voicesMin, 0, roll.voices,
+                                    "Above 0, each event draws how many notes it plays, from this to Voices: chords of different sizes.\n0: always Voices");
+        row("Each on its own");
+        bool lines = roll.lines != 0;
+        if(ImGui::Checkbox("##randomLines", &lines)) { roll.lines = lines ? 1 : 0; changed = true; }
+        tip("Every voice is a line of its own, with its own lengths, rests and keys:\nvoices that come and go one by one, instead of chords that start together");
+    }
 
     ImGui::SeparatorText("Rhythm");
     range("Length", "##randomLength", roll.lengthMin, roll.lengthMax, 1.0f / 32.0f, 64.0f, 0.02f, "%.3f",

@@ -148,12 +148,37 @@ public:
     // that one away. Any number of them, one per other track. Not itself,
     // and not a track that already takes a Relation from it.
     bool setTrackRelation(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int mode);
+    // (which: a track may read the same other track more than once, for
+    // instance its level and its held notes; 0 is the first such reading.
+    // addTrackRelationReading adds one, a copy of the first that reads
+    // something else; removeTrackRelationReading takes one away;
+    // setTrackRelation with mode -1 takes them all.)
     bool setTrackRelationRange(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId,
-                               float amount, float low, float high);
+                               float amount, float low, float high, int which = 0);
+    bool addTrackRelationReading(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId);
+    bool removeTrackRelationReading(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int which);
     // What that Relation reads: 0 the other track's notes, 1 its clips (whether one plays there).
-    bool setTrackRelationReads(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int reads);
+    bool setTrackRelationReads(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int reads, int which = 0);
     // What a Relation holds back: 0 each note, 1 the whole clip, 2 the swell.
-    bool setTrackRelationActs(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int acts);
+    // The track's phrases (ofxOceanodeTimelineTrack::phraseMin...): lengths in beats (max 0: a phrase is a clip),
+    // the chance a phrase plays, the seed of the lengths (0: drawn again in every pass).
+    bool setTrackPhrases(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, double minBeats, double maxBeats, float chance, int seed);
+    // How long before the note an Answer looks for the other track (beats).
+    bool setTrackRelationAfter(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, double beats, int which = 0);
+    // ---- Turns (ofxOceanodeTimelineTurn). addTurn returns the region's id.
+    std::string addTurn(ofxOceanodeTimelineSequence& sequence, double startBeat, double durationBeats);
+    bool removeTurn(ofxOceanodeTimelineSequence& sequence, const std::string& turnId);
+    // (weights: as given; a track not in it is not part of the region)
+    bool setTurn(ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTurn& turn);
+    // The tracks that have the floor of a region at a beat of the pass on show ("" seats left out: fewer
+    // tracks with a weight than seats). Empty: the region holds nobody back there.
+    std::vector<std::string> turnWinners(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTurn& turn, double beat) const;
+    // Whether Turns keep a track from starting a note at a beat (a region that lists it gave the floor to others).
+    bool turnsHoldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                       const ofxOceanodeTimelineTrack& track, double beat) const;
+    std::vector<std::string> turnWinnersIn(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                                           const ofxOceanodeTimelineTurn& turn, double beat) const;
+    bool setTrackRelationActs(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& sourceId, int acts, int which = 0);
     // The level a Relation reads on a track at a beat of its sequence, as it
     // plays now: the loudest velocity sounding on its Piano Rolls, slides
     // and level shapes included; 0 when nothing sounds.
@@ -1114,6 +1139,11 @@ public:
     void requestChanceControls(const TimelineRef& ref, const std::string& trackId);
     // Whether a macro control (by its name) is one the timeline reads.
     static bool isChanceControlName(const std::string& name);
+    // A channel track's chance control (a knob on its Macro pad, by its name:
+    // ofxOceanodeTimelineChanceControls::kChance...), read and set from the
+    // Chance tab. False: the track has no such knob.
+    bool trackChanceControl(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const char* name, float& value) const;
+    bool setTrackChanceControl(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const char* name, float value);
     // The track's macro saved to the Macro library as `name` (in
     // Macros/AUDIO), with Oceanode's own macro saving: its routers become
     // the saved macro's pins, and the track's macro then uses that library
@@ -1469,6 +1499,34 @@ public:
     bool pianoRepeatPlays(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                           const std::string& laneId, int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& notes,
                           std::vector<uint8_t>& sounding) const;
+    // ---- The pass on show. Every roll of a pass is fixed by the pass (the
+    // transport's generation and loop count), and starting a stopped
+    // transport keeps both: so what the pass plays can be laid out before it
+    // plays, and a stopped timeline shows exactly what Play will play. It
+    // changes when the loop wraps, on a seek or Stop, when a chance control
+    // moves and when the timeline is edited (a track muted, a clip removed).
+    // passContext: the pass of a timeline as kept here.
+    ofxOceanodeTimelinePlayContext passContext(const ofxOceanodeTimelineSequence& sequence) const;
+    // A piano lane's notes in one repeat of that pass, as they play (a
+    // generator's draw, mutations): which sound (chance, phrases, Relations)
+    // and which swell (their level shape). Kept until the pass changes.
+    struct PianoPassNote { ofxOceanodeTimelinePianoNote note; bool sounds = true, swells = true; };
+    const std::vector<PianoPassNote>& pianoPassNotes(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track,
+                                                      const ofxOceanodeTimelineClip& clip, const ofxOceanodeTimelineLane& lane, int64_t repeat) const;
+    // Whether a clip plays at all in that pass (its chance; where a phrase is a clip, the track's phrase chance
+    // and its Relations on the whole clip).
+    bool clipPlaysInPass(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip) const;
+    // The phrases a track cuts for itself (ofxOceanodeTimelineTrack::phraseMax) over a clip in that pass, and whether each plays.
+    struct PassPhrase { double start = 0.0, end = 0.0; bool plays = true; };
+    std::vector<PassPhrase> trackPhrasesInPass(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& track,
+                                               const ofxOceanodeTimelineClip& clip) const;
+    // The network measured: over `passes` passes to come, how much of the time each track with notes sounds, and for
+    // every pair how often they sound together compared with what chance alone would give (1: independent, 0: never
+    // together, above 1: they go together). together is n x n, row-major. Costly: asked for when it is shown.
+    struct DialogueStatistics { std::vector<std::string> trackIds; std::vector<float> share, together; int passes = 0; };
+    DialogueStatistics dialogueStatistics(const ofxOceanodeTimelineSequence& sequence, int passes) const;
+    // Moves whenever a pass could play differently: an edit, a chance control.
+    uint64_t rollStamp() const;
     bool resizeClipEnd(const std::string& trackId, const std::string& clipId,
                        double durationBeats, ofxOceanodeTimelineEndEdit operation);
     bool resizeClipEnd(ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
@@ -2167,10 +2225,12 @@ private:
     ofxOceanodeTimelineManager* syncedEnginePlaying(const ofxOceanodeTimelineSequence& sequence);
     // pianoRepeatNotes rolled here, from a sequence as kept here.
     bool pianoRepeatNotesIn(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
-                            const std::string& laneId, int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& out) const;
+                            const std::string& laneId, int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& out,
+                            const ofxOceanodeTimelinePlayContext* context = nullptr) const;
     bool pianoRepeatPlaysIn(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const std::string& clipId,
                             const std::string& laneId, int64_t repeat, std::vector<ofxOceanodeTimelinePianoNote>& notes,
-                            std::vector<uint8_t>& sounding) const;
+                            std::vector<uint8_t>& sounding, const ofxOceanodeTimelinePlayContext* context = nullptr,
+                            std::vector<uint8_t>* swells = nullptr) const;
     // Whether a timeline, as kept here, follows the global transport (its
     // position, tempo and meter; its loop is its own): not free, and not
     // placed in another timeline.
@@ -2685,8 +2745,14 @@ private:
     // Whether a track's Relations on the whole clip (acts 1) keep this clip
     // from playing in this pass: one reading where it starts, one roll.
     bool pianoClipHeldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
-                           const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip,
+                           const ofxOceanodeTimelineTrack& track, const ofxOceanodeTimelineClip& clip, double beat,
                            int depth = 0, const RelationAsk* ask = nullptr) const;
+    // The phrase of a track that holds a beat (ofxOceanodeTimelineTrack::
+    // phraseMax): the clip there, or the track's own cut of the timeline in
+    // this pass. index: which phrase of the pass (own phrases).
+    struct PianoPhrase { double start = 0.0, end = 0.0; int64_t index = 0; };
+    PianoPhrase pianoPhraseAt(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineTrack& track,
+                              const ofxOceanodeTimelineClip& clip, double beat) const;
     // The loudest velocity sounding on a track's Piano Rolls at a beat of its sequence.
     // (depth: how many Relations deep this reading is. The track's own
     // Relations count too, so a track that yields to a third is read as it
@@ -2740,9 +2806,22 @@ private:
         // depends on who asked).
         std::unordered_map<PlayKey, std::pair<uint64_t, bool>, PlayKeyHash> clipHeldBack;
         uint64_t relationTies = 0;
-        void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); clipHeldBack.clear(); }
+        // What a track's Relations of one kind leave at one beat of one clip
+        // (pianoRelationScale), for one epoch: a chord's notes ask the same
+        // thing, and a reading back in time asks it again at every step.
+        std::unordered_map<uint64_t, float> relationScales;
+        uint64_t relationScalesEpoch = 0;
+        // A track's own phrases in one pass: where each ends (pianoPhraseAt).
+        std::unordered_map<PlayKey, std::pair<uint64_t, std::vector<double>>, PlayKeyHash> phraseEnds;
+        // pianoPassNotes, by lane and repeat, with the pass and chance controls they were laid out for.
+        // turnWinnersIn, by region and step, with the epoch they were drawn for.
+        std::unordered_map<PlayKey, std::pair<uint64_t, std::vector<std::string>>, PlayKeyHash> turnWinners;
+        struct PassNotes { uint64_t stamp = 0; std::vector<PianoPassNote> notes; };
+        std::unordered_map<PlayKey, PassNotes, PlayKeyHash> passNotes;
+        void clearRolls() { repeatVoicing.clear(); pianoDrift.clear(); relationNotes.clear(); clipHeldBack.clear(); relationScales.clear(); phraseEnds.clear(); passNotes.clear(); turnWinners.clear(); }
     };
     mutable PlaybackState playback;
+    uint64_t rollRevision = 0;   // counts invalidateEvaluationIndexes (rollStamp)
     // The pass the frame plays (set from the transport each update).
     ofxOceanodeTimelinePlayContext playContext;
     // Sets each track's driven solo from its Toggle lanes bound to it at this

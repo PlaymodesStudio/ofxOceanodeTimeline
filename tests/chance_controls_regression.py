@@ -66,6 +66,21 @@ int main() {
         }
         assert(agree == 200 && heard > 65 && heard < 135);
     }
+    // The pass on show: laid out while stopped, it is what Play then plays (starting the transport keeps the pass).
+    {
+        int agree = 0, heard = 0;
+        std::set<int> outcomes;
+        for(int i = 0; i < 200; ++i) {
+            owner.transport->pause(); owner.transport->seekToBeat(5.25); drumGates = 0.0f; model.update();
+            const auto shown = model.pianoPassNotes(model.editSequence(), *model.getTrack(drum), *model.getClip(drum, clip), *model.getLane(drum, clip, notesLane), 0);
+            assert(shown.size() == 2);
+            const bool clipShown = model.clipPlaysInPass(model.editSequence(), *model.getTrack(drum), *model.getClip(drum, clip));
+            owner.transport->play(); model.update(); model.applyAutomation();
+            const bool on = drumGates.get() > 0.5f;
+            agree += shown[1].sounds == on && clipShown; heard += on;
+        }
+        assert(agree == 200 && heard > 65 && heard < 135);
+    }
     // Chance 0: none. Back to 1: all (a moved control is heard at once).
     chance::publish({{key, {0.0f, 1.0f, 1.0f}}}, {}, {});
     assert(count(5.25, drumGates, 40) == 0);

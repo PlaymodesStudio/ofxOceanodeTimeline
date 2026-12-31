@@ -1453,14 +1453,25 @@ repeat of the clip and every time the clip starts (play, seek, each loop
 pass). The written notes never change. While playing, the repeat under the
 playhead shows where its mutated notes actually sound as purple ghosts.
 
-While the timeline plays, the roll shows what this pass plays. A generator
-that draws again in every pass (Random notes or Walk with Seed 0) shows the
-notes of the pass in place of the written take, which dims (it stays what
-you edit, and what shows when stopped). Notes that a chance leaves out of
-the pass (their own PROB, the lane's or clip's chance, the track's Chance
-control, a Relation) are dimmed. A clip that plays its content once shows
-its take of the pass wherever the playhead is, so the notes are there
-before they play.
+### The pass on show
+
+Everything a pass rolls (a generator's notes, each chance, what other tracks
+take) is fixed by the pass, and pressing Play keeps the pass a stopped
+timeline is in. So the timeline shows exactly what will play, stopped or
+playing:
+
+- A clip on the timeline draws the notes of the pass: bright if they sound,
+  faint if a chance, a phrase or another track leaves them out, hollow if
+  their swell stays down. A clip (or a phrase of the track's own) that does
+  not play at all is darkened.
+- The roll shows the same: a generator that draws again in every pass
+  (Random notes or Walk with Seed 0) shows the notes of the pass in place of
+  the written take, which dims and stays what you edit.
+
+The pass is laid out again when the loop wraps, on a seek or Stop, when a
+chance control moves, and when the timeline is edited. A track that is
+muted (or silenced by another's solo) is not there for the tracks that read
+it: muting it frees them, and the display shows that at once.
 
 The lane's **Mutate** tab sets what changes. Each aspect has a **Strength**,
 the chance it changes when a note mutates (0% turns it off):
@@ -1565,7 +1576,11 @@ replaces the notes (one undo step); the controls change them live;
 
 - **Keys**: Lowest and Highest, and **Scale**: every key, the Harmony
   track's scale under each event, or a named scale from Root. **Voices**:
-  how many notes an event plays at once, each on a key of its own.
+  how many notes an event plays at once, each on a key of its own. **Fewest**
+  above 0 makes each event draw its number of notes, from Fewest to Voices
+  (chords of different sizes). **Each on its own** makes every voice a line
+  of its own, with its own lengths, rests and keys: voices that come and go
+  one by one instead of chords that start together.
 - **Rhythm**: an event lasts **Length** divided by **Divide**, each drawn in
   its range. Divide 1 to 1 gives plain lengths; Length 1..8 with Divide 1..8
   is what a clock gives whose division and multiplier are both drawn each
@@ -1739,12 +1754,63 @@ other track count as full (never together). Every Piano Roll lane of the
 track takes them unless the lane has a Relation of its own. Saved as
 `"relations"` on the track (absent: none).
 
+### The Dialogue row, Turns and the matrix
+
+**Dialogue** in the ☰ menu shows a row under the Harmony track with two
+things in it.
+
+**Turns** regions (**+ Turns** adds one at the playhead; drag it to move it,
+its right edge to change its length, right-click to set it up). A region
+lists tracks, each with a weight. At every **Step** the weights are a
+lottery: the tracks that win its **Seats** have the floor, and the other
+tracks it lists start no note. A track the region does not list is left
+alone; when every weight is 0 nobody is held back. **Hold** makes one draw
+for the whole region; a **Seed** above 0 gives the same turns in every pass.
+Regions may overlap in time, for groups that draw independently. The region
+shows who has the floor at each step of the pass, before it plays. A track
+that is muted is out of the lottery, and a track that lost the floor is not
+there for the tracks that read it.
+
+Under them, **who plays**: a thin row per track with notes, filled where the
+track sounds in this pass. It is the sum of everything: turns, phrases,
+chances and what the tracks take from each other.
+
+**Matrix** opens the network as a grid, tracks by tracks. A cell says how
+the row's track treats the column's: click to go through none, avoids,
+follows, answers; right-click for the row track's chances in full. Each
+cell is shaded by how often the two really sound together over a number of
+passes to come (dark: never together; bright: they go together), and beside
+each track is the share of the time it sounds.
+
+**Answers** is the third kind of Relation: the track plays where the other
+has just stopped (it sounded **After** beats before, and does not now).
+
+A timeline without Turns regions, phrases of its own or Relations plays as
+it always did: nothing here changes an older preset.
+
+A track's chances are in one place: the **Chance** tab of its piano roll
+(also **Chance** in the track's menu). It has three parts.
+
+**Phrases**: what plays or rests as a whole. A phrase is a clip, or the
+track cuts the timeline into phrases of **its own length**, whatever its
+clips are: each phrase lasts between the two **Length** values in whole
+beats (the same value twice for a fixed length), drawn again in every pass,
+or the same every time with a **Seed** above 0. **Phrase chance** is the
+chance a phrase plays at all.
+
+**Notes**: the track's chance knobs (the ones on its Macro pad): note
+chance, swell chance, clip chance and how much the other tracks can take.
+
+**Other tracks**: the tracks it avoids or follows, as below.
+
 **Reads** sets what counts of the other track:
 
 - **Level**: the level of its notes, as their level shape moves it.
-- **Whole clips**: whether a clip of it is playing there (a whole phrase,
-  its rests included). This track then rests for as long as that phrase
-  lasts.
+- **Whole phrases**: whether a phrase of it is playing there, its rests
+  included (a clip, or a phrase of its own length). This track then rests for as long as that phrase
+  lasts. A phrase that the other track's own Relations keep from starting,
+  or silence where it starts, does not count: a part that is itself waiting
+  does not make a third one wait.
 - **Held notes**: the velocity of the note held there, for as long as it
   lasts, whatever its level shape does meanwhile. A note whose swell stays
   down does not count. With a Level range near the top it singles out the
@@ -1753,10 +1819,14 @@ track takes them unless the lane has a Relation of its own. Saved as
 **Holds back** sets what of this track the Relation decides:
 
 - **Each note**: the note's chance, read where the note starts.
-- **The whole clip**: read once, where the clip starts. The phrase plays or
-  does not; with an Amount below 1 that is one roll for the clip.
+- **The whole phrase**: read once, where the phrase starts. It plays or
+  does not; with an Amount below 1 that is one roll for the phrase.
 - **The swell**: the chance of the lane's level shape. The notes sound, at
   their low level.
+
+A track may read the same other track more than once (**Read it another
+way too**): its level and its held notes, say, each with its own Amount and
+range. What each reading leaves is multiplied.
 
 Two tracks may hold Relations with each other (a melody that does not start
 under a chord, chords that do not swell under the melody). Each then hears

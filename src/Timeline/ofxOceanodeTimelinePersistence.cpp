@@ -608,14 +608,17 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
     if(track.trackHeight > 0.0f) trackJson["trackHeight"] = track.trackHeight;
     trackJson["muted"] = track.muted;
     // (Only when set: a track without Relations saves as before.)
+    if(track.phraseMax > 0.0 || track.phraseChance < 1.0f || track.phraseSeed != 0)
+        trackJson["phrases"] = {{"min", track.phraseMin}, {"max", track.phraseMax}, {"chance", track.phraseChance}, {"seed", track.phraseSeed}};
     if(!track.relations.empty()) {
         trackJson["relations"] = ofJson::array();
         for(const auto& relation : track.relations)
         {
-            ofJson json = {{"track", relation.trackId}, {"mode", relation.mode == 1 ? "Follow" : "Avoid"},
+            ofJson json = {{"track", relation.trackId}, {"mode", relation.mode == 1 ? "Follow" : relation.mode == 2 ? "Answer" : "Avoid"},
                            {"amount", relation.amount}, {"low", relation.low}, {"high", relation.high}};
             if(relation.reads != 0) json["reads"] = relation.reads == 1 ? "Clips" : "Held";
             if(relation.acts != 0) json["acts"] = relation.acts == 1 ? "Clip" : "Swell";
+            if(relation.mode == 2) json["after"] = relation.after;
             trackJson["relations"].push_back(std::move(json));
         }
     }
@@ -1105,6 +1108,16 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
         }
         json["harmony"] = std::move(harmony);
     }
+    if(sequence.turns.shown || !sequence.turns.regions.empty()) {
+        ofJson regions = ofJson::array();
+        for(const auto& turn : sequence.turns.regions) {
+            ofJson weights = ofJson::array();
+            for(const auto& entry : turn.weights) weights.push_back({entry.first, entry.second});
+            regions.push_back({{"id", turn.id}, {"startBeat", turn.startBeat}, {"durationBeats", turn.durationBeats}, {"stepBeats", turn.stepBeats},
+                               {"seats", turn.seats}, {"hold", turn.hold}, {"seed", turn.seed}, {"weights", weights}});
+        }
+        json["turns"] = {{"shown", sequence.turns.shown}, {"regions", regions}};
+    }
     return json;
 }
 namespace {
@@ -1280,6 +1293,28 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
     sequence.pattern = 0;
     sequence.play = {};
     sequence.harmony = {};
+    sequence.turns = {};
+    if(json.is_object() && json.contains("turns") && json["turns"].is_object()) {
+        const auto& t = json["turns"];
+        sequence.turns.shown = t.value("shown", false);
+        if(t.contains("regions") && t["regions"].is_array())
+            for(const auto& r : t["regions"]) {
+                if(!r.is_object()) continue;
+                ofxOceanodeTimelineTurn turn;
+                turn.id = r.value("id", std::string());
+                turn.startBeat = std::max(0.0, r.value("startBeat", 0.0));
+                turn.durationBeats = std::max(0.25, r.value("durationBeats", 16.0));
+                turn.stepBeats = std::clamp(r.value("stepBeats", 4.0), 0.25, 4096.0);
+                turn.seats = std::clamp(r.value("seats", 1), 1, 64);
+                turn.hold = r.value("hold", false);
+                turn.seed = std::clamp(r.value("seed", 0), 0, 99999);
+                if(r.contains("weights") && r["weights"].is_array())
+                    for(const auto& w : r["weights"])
+                        if(w.is_array() && w.size() >= 2 && w[0].is_string() && w[1].is_number())
+                            turn.weights.emplace_back(w[0].get<std::string>(), ofClamp(w[1].get<float>(), 0.0f, 1.0f));
+                if(!turn.id.empty()) sequence.turns.regions.push_back(std::move(turn));
+            }
+    }
     if(json.is_object() && json.contains("harmony") && json["harmony"].is_object()) {
         const auto& h = json["harmony"];
         auto& harmony = sequence.harmony;
@@ -1454,15 +1489,25 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 if(!json.is_object()) return;
                 ofxOceanodeTimelineTrack::Relation relation;
                 relation.trackId = json.value("track", std::string());
-                relation.mode = json.value("mode", std::string("Avoid")) == "Follow" ? 1 : 0;
+                { const std::string mode = json.value("mode", std::string("Avoid")); relation.mode = mode == "Follow" ? 1 : mode == "Answer" ? 2 : 0; }
+                relation.after = std::clamp(json.value("after", 2.0), 1.0 / 24.0, 256.0);
                 relation.amount = ofClamp(json.value("amount", 1.0f), 0.0f, 1.0f);
                 relation.low = ofClamp(json.value("low", 0.0f), 0.0f, 1.0f);
                 relation.high = ofClamp(json.value("high", 1.0f), 0.0f, 1.0f);
                 const std::string reads = json.value("reads", std::string("Notes")), acts = json.value("acts", std::string("Notes"));
                 relation.reads = reads == "Clips" ? 1 : reads == "Held" ? 2 : 0;
                 relation.acts = acts == "Clip" ? 1 : acts == "Swell" ? 2 : 0;
-                if(!relation.trackId.empty() && track.relationWith(relation.trackId) == nullptr) track.relations.push_back(relation);
+                // (A track may read another more than once: up to three readings of it.)
+                if(!relation.trackId.empty() && std::count_if(track.relations.begin(), track.relations.end(),
+                                                               [&](const auto& other) { return other.trackId == relation.trackId; }) < 3) track.relations.push_back(relation);
             };
+            if(trackJson.contains("phrases") && trackJson["phrases"].is_object()) {
+                const auto& phrases = trackJson["phrases"];
+                track.phraseMax = std::clamp(std::floor(phrases.value("max", 0.0) + 0.5), 0.0, 4096.0);
+                track.phraseMin = track.phraseMax <= 0.0 ? 0.0 : std::clamp(std::floor(phrases.value("min", 1.0) + 0.5), 1.0, track.phraseMax);
+                track.phraseChance = ofClamp(phrases.value("chance", 1.0f), 0.0f, 1.0f);
+                track.phraseSeed = std::clamp(phrases.value("seed", 0), 0, 99999);
+            }
             if(trackJson.contains("relations") && trackJson["relations"].is_array()) for(const auto& json : trackJson["relations"]) readRelation(json);
             else if(trackJson.contains("relation")) readRelation(trackJson["relation"]);
         }

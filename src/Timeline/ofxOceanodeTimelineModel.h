@@ -1729,7 +1729,10 @@ struct ofxOceanodeTimelineTrack {
     // track's menu; empty: none.
     struct Relation {
         std::string trackId;
-        int mode = 0;   // 0 Avoid, 1 Follow
+        // 0 Avoid, 1 Follow, 2 Answer: plays where the other track has just
+        // stopped (it sounded `after` beats before, and does not now).
+        int mode = 0;
+        double after = 2.0;
         float amount = 1.0f;
         float low = 0.0f, high = 1.0f;
         // What it reads of the other track: 0 its notes' level (as their
@@ -1745,6 +1748,24 @@ struct ofxOceanodeTimelineTrack {
         int acts = 0;
     };
     std::vector<Relation> relations;
+    // The track's phrases: what "the whole phrase" is for its chances.
+    // phraseMax 0: a phrase is a clip. Above 0: the timeline is cut, from
+    // its start, into phrases of phraseMin..phraseMax beats (whole beats;
+    // each drawn in that range, again in every pass unless phraseSeed is
+    // above 0), whatever the clips are. phraseChance: the chance a phrase
+    // plays at all (its notes; the track's Clip Chance control scales it
+    // where phrases have a length of their own). A Relation on "the whole
+    // clip" is read where the phrase starts, and another track reading this
+    // one's "whole clips" reads its phrases.
+    double phraseMin = 0.0, phraseMax = 0.0;
+    float phraseChance = 1.0f;
+    int phraseSeed = 0;
+    bool ownPhrases() const { return phraseMax > 0.0; }
+    bool gatesPhrases() const {
+        if(ownPhrases() || phraseChance < 1.0f) return true;
+        for(const auto& relation : relations) if(relation.acts == 1) return true;
+        return false;
+    }
     const Relation* relationWith(const std::string& trackId) const {
         for(const auto& relation : relations) if(relation.trackId == trackId) return &relation;
         return nullptr;
@@ -2324,9 +2345,34 @@ struct ofxOceanodeTimelineHarmony {
                                 variation.defaults() && seed == 0; }
 };
 
+// Turns: who has the floor. A region lists tracks, each with a weight; at
+// every step of the region the weights are a lottery, and the tracks that
+// win its seats play while the other listed ones start no note (a track the
+// region does not list is left alone; all weights 0: nobody is held back).
+// Hold: one draw for the whole region instead of one per step. Seed above 0:
+// the same draws in every pass. Regions may overlap (independent groups).
+struct ofxOceanodeTimelineTurn {
+    std::string id;
+    double startBeat = 0.0, durationBeats = 16.0;
+    double stepBeats = 4.0;
+    int seats = 1;
+    bool hold = false;
+    int seed = 0;
+    std::vector<std::pair<std::string, float>> weights;   // track id, weight 0..1
+    float weightOf(const std::string& trackId) const {
+        for(const auto& entry : weights) if(entry.first == trackId) return entry.second;
+        return -1.0f;   // not listed
+    }
+};
+struct ofxOceanodeTimelineTurns {
+    bool shown = false;   // the Dialogue row (the regions and who plays), a view kept with the timeline
+    std::vector<ofxOceanodeTimelineTurn> regions;
+};
+
 class ofxOceanodeTimelineSequence {
 public:
     ofxOceanodeTimelineHarmony harmony;
+    ofxOceanodeTimelineTurns turns;
     std::vector<ofxOceanodeTimelineTrack> tracks;
     std::vector<ofxOceanodeTimelineClipGroup> clipGroups;
     // The container its binding paths are relative to (not saved; nullptr:

@@ -1472,6 +1472,15 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
 
             ImGui::EndTabItem();
         }
+        if(lane->type == ofxOceanodeTimelineLaneType::PianoRoll) {
+            const bool chanceTab = ImGui::BeginTabItem("Chance");
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("How often this track plays: its phrases, its notes' chance, and the other tracks it waits for or follows.");
+            if(chanceTab) {
+                const std::string chanceTrackId = track.id;
+                drawTrackChance(timeline, scope(timeline), chanceTrackId);
+                ImGui::EndTabItem();
+            }
+        }
         if(laneEditor.hasMutation()) {
             const bool mutateTab = ImGui::BeginTabItem("Mutate");
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("Mutation rules: how notes with a MUT value change from repeat to repeat.");

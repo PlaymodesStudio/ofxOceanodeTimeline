@@ -890,6 +890,8 @@ private:
     // lane's inline editor only shows it: one place edits a lane at a time.
     void openPianoRollWindow(const std::string& trackId, const std::string& clipId, const std::string& laneId);
     void drawPianoRollWindow(ofxOceanodeTimelineManager& timeline, double endBeat, double beatPosition);
+    // A track's chances in one place: its phrases, its notes' chance knobs, the other tracks it reads.
+    void drawTrackChance(ofxOceanodeTimelineManager& timeline, ofxOceanodeTimelineSequence& sequence, const std::string& trackId);
     // The piano roll window is drawn from drawBeforeWindows, outside the
     // timeline's own window: docked as a tab beside it, it would otherwise
     // vanish each frame its tab hid the timeline (and the timeline, shown
@@ -1276,6 +1278,16 @@ private:
     // first instrument track. Empty: none.
     std::string harmonyHearTarget(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineSequence& sequence) const;
     std::string harmonyPressTrack;
+    // The Dialogue row (Turns regions and who plays) and the Dialogue matrix: ofxOceanodeTimelineControllerDialogue.inl.
+    void drawDialogueRow(ofxOceanodeTimelineManager& timeline, const ofxOceanodeTimelineEditorView& view, float contentWidth, double playheadBeat);
+    void drawDialogueMatrix(ofxOceanodeTimelineManager& timeline);
+    std::string dialogueTurnToEdit, dialogueTurnEdited, dialogueDragTurn, dialogueDetailsTrack;
+    bool dialogueDragResizes = false, dialogueMatrixOpen = false;
+    double dialogueDragOffset = 0.0;
+    ofxOceanodeTimelineManager::DialogueStatistics dialogueStats;
+    uint64_t dialogueStatsStamp = 0;
+    float dialogueStatsDue = 0.0f;
+    int dialogueStatsPasses = 16;
     bool harmonyRowClicked = false;   // this frame's left click landed on the Harmony track (the track selection stays)
     ofxOceanodeTimelineHarmonyGenerateSettings harmonyGenerate;
     // The Track graph of a mixer track (a return, a group, the master): its strip's controls.

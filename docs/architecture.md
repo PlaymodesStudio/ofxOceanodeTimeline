@@ -292,7 +292,22 @@ Two tracks may hold Relations with each other: a reading only sees what the othe
 back in time and ends. A tie (the track read is up the chain of askers, `RelationAsk`, at that same beat) is settled by track
 order: the higher track counts by its own chance alone, the lower one is not there yet; an answer that met a tie is not kept
 (`relationTies`). `pianoLevelAt` copies a repeat's own notes before reading on (reading on may move the kept ones).
-In the change hash; saved only when set. Test: tests/piano_relation_regression.py.
+A track may read another more than once (up to three readings; setters take `which`). A track that is not audible
+(`isTrackAudible`) reads as silent. Phrases: `ofxOceanodeTimelineTrack::phraseMin/Max/Chance/Seed`; `pianoPhraseAt` gives the
+phrase at a beat (the clip, or the track's own cut of the pass, kept in `PlaybackState::phraseEnds`); `pianoClipHeldBack` is the
+phrase gate (phrase chance, then acts-1 Relations read at the phrase's start) and is folded into every acts-0 call.
+`pianoRelationScale` results are kept per epoch (`relationScales`): always when asked from the top, and nested ones unless a tie
+was met. The pass on show: `passContext` (a stopped transport's generation and loop count are the ones Play keeps),
+`pianoPassNotes` (a lane's notes of a repeat with `sounds`/`swells`, kept in `PlaybackState::passNotes`), `clipPlaysInPass`,
+`trackPhrasesInPass`; the clip previews and the roll draw from these. `refreshPianoTools` runs every 6th frame (asking each
+generator lane whether it is stale read its settings whole, most of a frame's cost with many such lanes).
+Relation mode 2 (Answer) reads the source `after` beats before and now. Turns: `ofxOceanodeTimelineSequence::turns` (regions
+of weighted tracks); `turnWinnersIn` draws a region's step (weighted, without replacement, among the audible listed tracks; kept
+in `PlaybackState::turnWinners`), `turnsHoldBack` makes every acts-0 `pianoRelationScale` 0 for a listed track without the floor,
+so playback, readers and the pass on show all see it. `dialogueStatistics` measures shares and pairwise co-occurrence over passes
+to come (it clears the remembered rolls after); `rollStamp` moves with edits and chance controls. UI:
+ofxOceanodeTimelineControllerDialogue.inl (the Dialogue row and the matrix window).
+In the change hash; saved only when set. Tests: tests/piano_relation_regression.py, tests/chance_controls_regression.py.
 
 ## Piano level shape
 

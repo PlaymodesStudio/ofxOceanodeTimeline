@@ -81,8 +81,11 @@ void ofxOceanodeTimelineManager::serviceChannelRequests() {
             reharmonize(*sequence, true);
             if(!open) foldTimelineEdit(*sequence);
         }
-    // (Then the tools: an arp from the harmony follows chords moved by it.)
-    for(auto& [ref, sequence] : allTimelineSequences()) refreshPianoTools(*sequence);
+    // (Then the tools: an arp from the harmony follows chords moved by it. Asking every generator lane whether
+    // its notes are stale reads its settings whole: a few times a second is as good as every frame, and with
+    // many generator lanes it was most of what a frame cost.)
+    if(ofGetFrameNum() % 6 == 0)
+        for(auto& [ref, sequence] : allTimelineSequences()) refreshPianoTools(*sequence);
     serviceMacroControlEdits();
     if(!pendingAdoptions.empty()) {
         auto adoptions = std::move(pendingAdoptions);

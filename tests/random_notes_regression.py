@@ -110,6 +110,33 @@ int main(int, char**) {
         evs = events(rnd::generate(roll, 64.0, {}, 3));
         check(std::abs(evs.back().start + evs.back().notes.front().durationBeats - 64.0) < 1e-6 && evs.back().notes.front().durationBeats >= 0.25 - 1e-9, "The last event ends with the content");
     }
+    // ---- Chords of different sizes; voices each on a line of their own.
+    {
+        rnd::Roll roll;
+        roll.minPitch = 36; roll.maxPitch = 96; roll.lengthMin = 1.0f; roll.lengthMax = 1.0f; roll.voices = 8; roll.voicesMin = 3; roll.seed = 5;
+        const auto evs = events(rnd::generate(roll, 400.0, {}, 1));
+        std::set<size_t> sizes;
+        for(const auto& e : evs) sizes.insert(e.notes.size());
+        check(*sizes.begin() >= 3 && *sizes.rbegin() <= 8 && sizes.size() >= 5, "Each event draws its number of notes between Fewest and Voices (" + std::to_string(sizes.size()) + " sizes)");
+        roll.voicesMin = 0;
+        for(const auto& e : events(rnd::generate(roll, 40.0, {}, 1))) check(e.notes.size() == 8, "Fewest 0: always Voices");
+        roll.voices = 4; roll.lines = 1; roll.lengthMin = 0.5f; roll.lengthMax = 3.0f;
+        const auto notes = rnd::generate(roll, 200.0, {}, 1);
+        std::set<long long> starts;
+        double sounding = 0.0;
+        bool sorted = true;
+        for(size_t n = 0; n < notes.size(); ++n) {
+            starts.insert(std::llround(notes[n].startBeat * 960.0)); sounding += notes[n].durationBeats;
+            sorted &= n == 0 || notes[n].startBeat >= notes[n - 1].startBeat - 1e-9;
+        }
+        check(starts.size() > notes.size() * 3 / 4, "Lines: the voices start on their own (" + std::to_string(starts.size()) + " starts of " + std::to_string(notes.size()) + " notes)");
+        check(std::abs(sounding - 4 * 200.0) < 1.0, "Each line fills the content");
+        check(sorted, "In order of start");
+        check(print(notes) == print(rnd::generate(roll, 200.0, {}, 77)), "Lines: a seed gives the same draws");
+        ofJson json = rnd::settingsToJson(roll);
+        rnd::Roll back; rnd::settingsFromJson(json, back);
+        check(back.lines == 1 && back.voicesMin == 0 && back.voices == 4, "Saved and read");
+    }
     // ---- Grid, rests, a named scale.
     {
         rnd::Roll roll;

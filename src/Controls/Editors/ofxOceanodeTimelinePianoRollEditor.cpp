@@ -1324,17 +1324,22 @@ void ofxOceanodeTimelinePianoRollEditor::drawCanvas(ofxOceanodeTimelineLaneEdito
     std::vector<ofxOceanodeTimelinePianoNote> playedNotes;
     std::vector<uint8_t> playedSounding;
     const double playhead = canvas.beatPosition;
-    auto shownPlaying = [&]() {
-        ofxOceanodeTimelineManager::TimelineRef ref;
-        if(!timeline.refOf(sequence, ref)) return false;
-        const auto transport = timeline.transportFor(ref);
-        return transport != nullptr && transport->getState().isPlaying;
-    };
     const bool playheadInClip = playhead >= clip->startBeat && playhead < clip->startBeat + clip->durationBeats;
     int64_t playedRepeat = -1;
-    if((playheadInClip || cycles == 1) && shownPlaying()) {
+    // (Stopped too: starting the transport keeps the pass, so this is what Play will play.)
+    if(playheadInClip || cycles == 1) {
         const int64_t repeat = playheadInClip ? cycleIndex(*clip, playhead) : 0;
-        if(timeline.pianoRepeatPlays(sequence, track.id, clip->id, lane->id, repeat, playedNotes, playedSounding)) playedRepeat = repeat;
+        // (the pass as laid out and kept: nothing is rolled again here each frame)
+        const auto& pass = timeline.pianoPassNotes(sequence, track, *clip, *lane, repeat);
+        bool rolls = pass.size() != lane->pianoNotes.size();
+        playedNotes.reserve(pass.size()); playedSounding.reserve(pass.size());
+        for(size_t n = 0; n < pass.size(); ++n) {
+            playedNotes.push_back(pass[n].note);
+            playedSounding.push_back(pass[n].sounds ? 1 : 0);
+            rolls = rolls || !pass[n].sounds || pass[n].note.pitch != lane->pianoNotes[n].pitch || pass[n].note.startBeat != lane->pianoNotes[n].startBeat ||
+                    pass[n].note.durationBeats != lane->pianoNotes[n].durationBeats;
+        }
+        if(rolls) playedRepeat = repeat;
     }
     // Indexed like the written notes: each is the written one as it plays.
     // Otherwise the take is a generator's own, whole.
@@ -2276,13 +2281,30 @@ void ofxOceanodeTimelinePianoRollEditor::drawPreview(const ofxOceanodeTimelineCl
     const int cycles = clip.repeatContent ? static_cast<int>(std::ceil(clip.durationBeats / cycleDuration(clip))) : 1;
     dl->PushClipRect(ImVec2(left + 1.0f, min.y + 3.0f), ImVec2(right - 1.0f, max.y - 3.0f), true);
     const float drawnLeft = dl->GetClipRectMin().x, drawnRight = dl->GetClipRectMax().x;
+    // The notes of the pass the timeline is in, exactly as they play (a
+    // generator's draw of this pass, mutations): the ones that sound are
+    // bright, the ones that a chance, a phrase or another track leaves out
+    // are faint, and a note whose swell stays down is hollow. Laid out again
+    // when the pass changes (the loop wraps, a seek, a chance control, an edit).
+    // A phrase of the track's own that does not play is darkened.
+    for(const auto& phrase : preview.timeline.trackPhrasesInPass(preview.sequence, preview.track, clip)) {
+        const float px1 = min.x + beatOffset(std::max(phrase.start, clip.startBeat));
+        const float px2 = min.x + beatOffset(std::min(phrase.end, clip.startBeat + clip.durationBeats));
+        if(px2 < drawnLeft || px1 > drawnRight) continue;
+        if(!phrase.plays) dl->AddRectFilled(ImVec2(px1, min.y + 3.0f), ImVec2(px2, max.y - 3.0f), IM_COL32(0, 0, 0, 120));
+        if(phrase.start > clip.startBeat + 1e-6) dl->AddLine(ImVec2(px1, min.y + 3.0f), ImVec2(px1, max.y - 3.0f), previewInk(preview, 70), 1.0f);
+    }
     for(int cycle = firstVisibleCycle; cycle < cycles && cycle <= lastVisibleCycle; ++cycle) {
-        for(const auto& note : lane->pianoNotes) {
+        for(const auto& played : preview.timeline.pianoPassNotes(preview.sequence, preview.track, clip, *lane, cycle)) {
+            const auto& note = played.note;
+            if(note.slide) continue;
             const float nx1 = min.x + beatOffset(sourceToTimelineBeat(clip, note.startBeat, cycle));
             const float nx2 = min.x + beatOffset(sourceToTimelineBeat(clip, note.startBeat + note.durationBeats, cycle));
             if(std::max(nx1, nx2) + 2.0f < drawnLeft || std::min(nx1, nx2) - 2.0f > drawnRight) continue;   // fully clipped
             const float ny = max.y - 5.0f - (note.pitch % 12) / 12.0f * (max.y - min.y - 10.0f);
-            dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny + 2.0f), previewInk(preview, 180), 1.0f);
+            if(!played.sounds) dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny + 2.0f), previewInk(preview, 38), 1.0f);
+            else if(!played.swells) dl->AddRect(ImVec2(nx1, ny - 3.0f), ImVec2(std::max(nx2, nx1 + 2.0f), ny + 2.0f), previewInk(preview, 150), 1.0f);
+            else dl->AddRectFilled(ImVec2(nx1, ny - 3.0f), ImVec2(nx2, ny + 2.0f), previewInk(preview, 215), 1.0f);
         }
     }
     dl->PopClipRect();

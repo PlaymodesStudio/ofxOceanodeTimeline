@@ -834,6 +834,15 @@ void ofxOceanodeTimelineController::drawAddTrackMenu(ofxOceanodeTimelineManager&
         if(ImGui::IsItemHovered())
             ImGui::SetTooltip("The song's keys and chords, under the tempo lane: type or pick chords, and let\n"
                               "Global Pitch nodes follow them. One per timeline (click again to hide it).");
+        auto& turns = scope(timeline).turns;
+        if(ImGui::MenuItem("Dialogue", nullptr, turns.shown)) {
+            timeline.beginTimelineEdit(scope(timeline));
+            turns.shown = !turns.shown;
+        }
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("Who plays when: Turns regions (the tracks in one draw lots for the floor) and a row per track\n"
+                              "showing where it sounds in this pass. Its Matrix button opens the grid of which track\n"
+                              "avoids, follows or answers which. One per timeline (click again to hide it).");
     }
     if(ofxOceanodeTimelineAudioGraph::provider() != nullptr) {
         // The Song mixer's other strips, as tracks.
