@@ -514,7 +514,10 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         const float x0 = xOf(from), x1 = xOf(to);
         dl->AddRectFilled(ImVec2(x0, keyTop), ImVec2(x1 - 1.0f, keyTop + keyHeight), IM_COL32(70, 60, 45, 255), 2.0f);
         harmonybox::Key k; k.tonic = heard.keys[i].tonic; k.mode = heard.keys[i].mode;
-        dl->AddText(ImVec2(x0 + 4.0f, keyTop + 1.0f), IM_COL32(235, 210, 160, 255), theory::keyName(k).c_str());
+        // A key with a notes scale of its own is named by it (the tracks play in it); the mode still reads the chords.
+        const std::string keyText = heard.keys[i].scale.empty() ? theory::keyName(k)
+            : harmonybox::pcName(k.tonic, k.flats()) + " " + theory::scaleName(heard.keys[i].scale) + "  (chords: " + harmonybox::modeNames()[std::clamp(k.mode, 0, harmonybox::NUM_MODES - 1)] + ")";
+        dl->AddText(ImVec2(x0 + 4.0f, keyTop + 1.0f), IM_COL32(235, 210, 160, 255), keyText.c_str());
     }
     const bool overKeys = hoverZone && mouse.y < keyTop + keyHeight;
     if(overKeys && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
@@ -573,7 +576,9 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         };
         // This key (the block under the mouse): changed where it starts.
         const double block = harmonyKeyBlockBeat < 0.0 ? 0.0 : harmonyKeyBlockBeat;
-        ImGui::TextDisabled("This key (%s, from %s)", theory::keyName(theory::keyAt(harmony, block)).c_str(), barLabel(block).c_str());
+        const auto* blockScale = theory::keyScaleAt(harmony, block);
+        ImGui::TextDisabled("This key (%s%s, from %s)", theory::keyName(theory::keyAt(harmony, block)).c_str(),
+                            blockScale == nullptr ? "" : (", notes in " + theory::scaleName(*blockScale)).c_str(), barLabel(block).c_str());
         keyMenus(block, "this", true);
         if(ImGui::MenuItem("Remove this key", nullptr, false, harmonyKeyBlockBeat > 1e-6)) {
             edit();
