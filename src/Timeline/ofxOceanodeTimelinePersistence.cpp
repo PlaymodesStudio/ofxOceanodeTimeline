@@ -30,6 +30,7 @@
 #include "Timeline/ofxOceanodeTimelineInternal.h"
 #include "Timeline/ofxOceanodeTimelineSampleEmbedding.h"
 #include "Timeline/ofxOceanodeTimelineTempoWander.h"
+#include "Timeline/ofxOceanodeTimelineTempoLfo.h"
 
 using namespace ofxOceanodeTimelineDetail;
 
@@ -403,6 +404,7 @@ ofJson playSettingsToJson(const ofxOceanodeTimelinePlaySettings& play) {
                      {"collapsed", play.bpmLaneCollapsed}, {"points", ofJson::array()}, {"tensions", ofJson::array()}};
     for(const auto& point : play.bpmPoints) json["tempo"]["points"].push_back({{"beat", point.beat}, {"bpm", point.value}});
     if(play.bpmWander.drawn) json["tempo"]["wander"] = ofxOceanodeTimelineTempoWanderTools::toJson(play.bpmWander);
+    if(!play.bpmLive.lfos.empty()) json["tempo"]["live"] = ofxOceanodeTimelineTempoLfoTools::toJson(play.bpmLive);
     for(const auto& tension : play.bpmTensions)
         json["tempo"]["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
     json["loop"] = {{"enabled", play.loopEnabled}, {"startBeat", play.loopStartBeat}, {"endBeat", play.loopEndBeat}};
@@ -420,6 +422,7 @@ ofJson playTransportToJson(const ofxOceanodeTimelinePlaySettings& play) {
                      {"interpolation", play.bpmInterpolation}, {"points", ofJson::array()}, {"tensions", ofJson::array()}};
     for(const auto& point : play.bpmPoints) json["tempo"]["points"].push_back({{"beat", point.beat}, {"bpm", point.value}});
     if(play.bpmWander.drawn) json["tempo"]["wander"] = ofxOceanodeTimelineTempoWanderTools::toJson(play.bpmWander);
+    if(!play.bpmLive.lfos.empty()) json["tempo"]["live"] = ofxOceanodeTimelineTempoLfoTools::toJson(play.bpmLive);
     for(const auto& tension : play.bpmTensions)
         json["tempo"]["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
     json["loop"] = {{"enabled", play.loopEnabled}, {"startBeat", play.loopStartBeat}, {"endBeat", play.loopEndBeat}};
@@ -440,6 +443,7 @@ void playTransportFromJson(const ofJson& json, ofxOceanodeTimelinePlaySettings& 
         play.bpmLaneVisible = tempo.value("visible", false);
         play.bpmLaneCollapsed = tempo.value("collapsed", true);
         play.bpmWander = ofxOceanodeTimelineTempoWanderTools::fromJson(tempo);
+        play.bpmLive = ofxOceanodeTimelineTempoLfoTools::fromJson(tempo);
         play.bpmPoints.clear();
         if(tempo.contains("points") && tempo["points"].is_array())
             for(const auto& point : tempo["points"])
@@ -535,6 +539,7 @@ ofJson ofxOceanodeTimelineManager::globalSettingsToJson() const {
     for(const auto& point : bpmAutomationPoints)
         json["tempo"]["points"].push_back({{"beat", point.beat}, {"bpm", point.value}});
     if(bpmWander.drawn) json["tempo"]["wander"] = ofxOceanodeTimelineTempoWanderTools::toJson(bpmWander);
+    if(!bpmLive.lfos.empty()) json["tempo"]["live"] = ofxOceanodeTimelineTempoLfoTools::toJson(bpmLive);
     for(const auto& tension : bpmCurveTensions)
         json["tempo"]["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
     json["playOnPresetLoad"] = playOnPresetLoad;
@@ -1201,6 +1206,7 @@ void ofxOceanodeTimelineManager::fromJson(const ofJson& input) {
         bpmLaneVisible = tempo.value("visible", false);
         setBpmRange(tempo.value("minimum", 20.0f), tempo.value("maximum", 300.0f));
         bpmWander = ofxOceanodeTimelineTempoWanderTools::fromJson(tempo);
+        bpmLive = ofxOceanodeTimelineTempoLfoTools::fromJson(tempo);
         bpmInterpolation = tempo.value("interpolation", std::string("Linear"));
         if(bpmInterpolation != "Step" && bpmInterpolation != "Linear" &&
            bpmInterpolation != "Log / Exp" && bpmInterpolation != "Sigmoid") {

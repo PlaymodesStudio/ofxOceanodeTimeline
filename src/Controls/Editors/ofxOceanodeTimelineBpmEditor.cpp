@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "Timeline/ofxOceanodeTimeline.h"
+#include "Controls/ofxOceanodeTimelineTempoLfoControls.h"
 #include "ofxOceanodeContainer.h"
 #include <algorithm>
 #include <cmath>
@@ -94,7 +95,30 @@ void ofxOceanodeTimelineBpmEditor::draw(const ofxOceanodeTimelineTempoLane& lane
         if(bpmInterpolation == CurveInterpolationMode::LogExp) ImGui::TextDisabled("Alt-drag vertically");
         else if(bpmInterpolation == CurveInterpolationMode::Sigmoid) ImGui::TextDisabled("Alt-drag freely");
     }
+    bool openLfos = false;
+    if(!collapsed && lane.live != nullptr) {
+        ImGui::SetCursorScreenPos(ImVec2(min.x + 5.0f, min.y + 107.0f));
+        const int acting = static_cast<int>(std::count_if(lane.live->lfos.begin(), lane.live->lfos.end(), [](const auto& l) { return l.on; }));
+        const std::string label = acting > 0 ? "LFOs: " + ofToString(acting) + "###bpmLfos" : std::string("LFOs###bpmLfos");
+        openLfos = ImGui::SmallButton(label.c_str());
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("Move the tempo while it plays: LFOs and random values over these points, drawn again in every pass.\n"
+                              "The orange line is the tempo in effect in the pass playing now. The ruler, seconds and clip\n"
+                              "widths stay on the written points.");
+    }
     ImGui::PopClipRect();
+    if(openLfos) ImGui::OpenPopup("##bpmLfoPopup");
+    if(lane.live != nullptr && ImGui::BeginPopup("##bpmLfoPopup")) {
+        auto live = *lane.live;
+        const bool any = !live.lfos.empty();
+        if(ofxOceanodeTimelineTempoLfoControls(live) && lane.setLive) {
+            lane.setLive(live);
+            // They move the written tempo: the lane has to play for that.
+            if(!any && !live.lfos.empty() && !lane.enabled && lane.setEnabled) lane.setEnabled(true);
+        }
+        if(!lane.enabled && any) ImGui::TextDisabled("The lane is off: turn Enable on for them to play.");
+        ImGui::EndPopup();
+    }
 
     const float bpmCanvasStartX = std::max(zoneLeft, timelineMin.x);
     ImGui::SetCursorScreenPos(ImVec2(bpmCanvasStartX, timelineMin.y));
@@ -170,6 +194,22 @@ void ofxOceanodeTimelineBpmEditor::draw(const ofxOceanodeTimelineTempoLane& lane
                 dl->AddLine(a, b, IM_COL32(155, 170, 255, 230), 2.0f);
             }
         }
+    }
+    float liveNow = 0.0f;
+    if(lane.liveBpm && lane.liveBpm(beatPosition, liveNow)) {
+        // The tempo in effect, this pass: the written one through the LFOs.
+        ImVec2 last;
+        bool first = true;
+        const float right = std::min(max.x, timelineMin.x + view.beatToPixels(endBeat));
+        for(float x = std::max(zoneLeft, timelineMin.x); x <= right; x += 3.0f) {
+            float value = 0.0f;
+            if(!lane.liveBpm(view.pixelsToBeat(x - timelineMin.x), value)) break;
+            const ImVec2 p(x, bpmToY(value));
+            if(!first) dl->AddLine(last, p, IM_COL32(255, 176, 92, 235), 1.5f);
+            last = p;
+            first = false;
+        }
+        dl->AddCircleFilled(ImVec2(timelineMin.x + view.beatToPixels(beatPosition), bpmToY(liveNow)), 3.5f, IM_COL32(255, 200, 130, 255));
     }
     if(!collapsed) for(const auto& point : points) {
         const ImVec2 p(timelineMin.x + view.beatToPixels(point.beat), bpmToY(point.value));

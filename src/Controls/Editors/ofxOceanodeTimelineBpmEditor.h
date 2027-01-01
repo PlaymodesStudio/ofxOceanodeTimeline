@@ -7,6 +7,7 @@
 class ofxOceanodeTimelineEditorView;
 struct ofxOceanodeTimelineCurvePoint;
 struct ofxOceanodeTimelineCurveTension;
+struct ofxOceanodeTimelineTempoLive;
 
 // The BPM lane the editor edits: the global tempo's (the manager's own
 // fields, for a timeline linked to the global transport) or a timeline's own
@@ -31,6 +32,11 @@ struct ofxOceanodeTimelineTempoLane {
     std::function<void(float, float)> setRange;
     std::function<void(const std::string&)> setInterpolation;
     std::function<void(float)> setManualBpm;
+    // Its tempo LFOs, and the tempo in effect at a beat of the pass it plays
+    // now (false: none acts, the written tempo).
+    const ofxOceanodeTimelineTempoLive* live = nullptr;
+    std::function<void(const ofxOceanodeTimelineTempoLive&)> setLive;
+    std::function<bool(double, float&)> liveBpm;
 };
 
 class ofxOceanodeTimelineBpmEditor {

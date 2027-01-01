@@ -75,9 +75,14 @@ public:
         const double pulseBeats = 4.0 / std::max(1u, static_cast<uint32_t>(signature));
         const double sampleRate = std::max(1u, buffer.getSampleRate());
         const double elapsed = nowUs >= state.steadyTimeUs ? (nowUs - state.steadyTimeUs) / 1000000.0 : 0.0;
+        // Along a tempo curve: straight from the buffer's start to its end.
+        const bool curve = state.tempoCurve != nullptr;
+        const double curveFrom = curve ? state.beatsIn(elapsed) : 0.0;
+        const double curveStep = curve ? (state.beatsIn(elapsed + buffer.getNumFrames() / sampleRate) - curveFrom) / std::max<size_t>(1, buffer.getNumFrames()) : 0.0;
         for(size_t frame = 0; frame < buffer.getNumFrames(); ++frame) {
             double beat = state.beatPosition;
-            if(state.driverMode == TransportDriverMode::RealTime)
+            if(curve && state.driverMode == TransportDriverMode::RealTime) beat += curveFrom + frame * curveStep;
+            else if(state.driverMode == TransportDriverMode::RealTime)
                 beat += (elapsed + frame / sampleRate) * state.bpm / 60.0;
             uint64_t loop = state.loopCount;
             if(state.loopActive() && beat >= state.loopEndBeat) {

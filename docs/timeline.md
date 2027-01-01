@@ -1175,7 +1175,15 @@ the timeline placing it.
   from beat 0, so a map drawn again while it plays would move everything
   after the playhead. The settings are saved with the lane (`tempo.wander`)
   once points were drawn from them. `ofxOceanodeTimelineTempoWander.h`,
-  `tests/tempo_wander_regression.py`.
+  `tests/tempo_wander_regression.py`. (That popup is a free timeline's; over
+  the global lane, use the LFOs.)
+  With the timeline's loop on, the written tempo repeats with it: each pass
+  plays the lane's tempos between the loop's start and end again (until
+  2027-01-01 a global lane ran on past the loop's end and held its last
+  point). Loop off, and in Render Audio, it plays straight through.
+- **Tempo LFOs** (2027-01-01): a live tempo over the written one, as a
+  conductor would: another one in every pass and every play. See
+  [Tempo LFOs](#tempo-lfos).
 
 These settings are saved with each timeline (in the preset, or in the macro's
 `sequence.json`, so a macro's timelines travel with the macro into the
@@ -1600,6 +1608,56 @@ builds on mutated notes, never on deviated ones. Voices, the scheduler and the
 roll's ghosts follow the deviated notes. Saved with the lane; older presets
 load with no deviation.
 
+## Tempo LFOs
+
+The **LFOs** button of an unfolded BPM lane (and, for a free timeline, its
+tempo **Points...** popup, under Wander) holds LFOs that move the tempo while
+it plays. The tempo in effect at a beat is the written one through each LFO
+in order, held between two limits. The lane has to be on; adding the first
+LFO turns it on (a lane with one point is a plain tempo).
+
+- **Shape**: Sine and Triangle (from Low up to High and back in a cycle), Ramp
+  and Smooth ramp (from Low to High, and back at once at the cycle's end),
+  Random smooth (a value drawn per cycle, gliding between them as the Random
+  Oscillator node does) and Random steps (held, a jump per cycle). **beats**:
+  one cycle, counted from beat 0. **phase** moves the cycles.
+- **Add BPM** / **Toward**: adds Low..High to the tempo; or pulls it to a
+  tempo drawn between Low and High each cycle, all the way at the shape's
+  top. A Low under the lower limit counts as that limit, so it is reached
+  more often: toward -24..104 held at 40 ends half of its dips at 40.
+- **chance**: how likely a cycle is to act (a random shape: each point).
+  **wait**: this part of the cycle passes first; **curve**: the shape to a
+  power. A ritardando now and then: Smooth ramp, 16 beats, chance 19 %,
+  toward 40..90, wait 70 %.
+- **seed**: 0 draws again in every loop pass and every play; above 0 the
+  same always. Over a loop a whole number of cycles long the tempo goes
+  through the wrap without a jump.
+
+The orange line in the lane is the tempo in effect in the pass playing now.
+**The ruler, the seconds, clip widths and every editor stay on the written
+points.** Under an external clock the LFOs wait.
+
+*Who plays it.* The value is a pure function of (beat, pass, play, seed). The
+timeline hands it to its transport as a tempo curve
+(`ofxOceanodeTransport::setTempoCurve`, `ofxOceanodeTempoCurve.h` in the core,
+which knows nothing of timelines), held over cells of 1/64 beat so beats and
+seconds convert exactly both ways. The transport moves along it, in real time
+and frame-stepped (Render Audio); a transport state carries it
+(`beatsIn`, `secondsFor`, `bpmAfter`), and through those so do the scheduler's
+look ahead (past a loop wrap too), the offline backdating, the metronome, the
+quantized launches, and in the SuperCollider addon the transport-synced clocks
+(`scTransportSync`) and BeatRepeat. Wave clips read at the mean tempo until
+the next frame. What only knows a BPM per frame gets the one in effect
+(tempo-synced delays, free-running Phasors, the Clock time source, timelines
+placed as clips, Macro Morphing preloads).
+
+Saved only while there is one, under the lane: `tempo.live` = `{"minimum",
+"maximum", "lfos": [{"on", "shape", "every", "phase", "toward", "low",
+"high", "wait", "curve", "chance", "seed"}]}`.
+`Timeline/ofxOceanodeTimelineTempoLfo.h`, controls in
+`Controls/ofxOceanodeTimelineTempoLfoControls.h`, test
+`tests/tempo_lfo_regression.py`.
+
 ## Piano random notes
 
 The **Random notes** generator (the roll's **Random** tab) draws the
@@ -1623,7 +1681,11 @@ replaces the notes (one undo step); the controls change them live;
   is what a clock gives whose division and multiplier are both drawn each
   cycle. The clip's end cuts the last event; a stub shorter than any
   length it could draw goes to the event before. **Grid** keeps lengths in whole steps (0: any length). **Gate**: how
-  much of an event its notes sound. **Rests**: the chance an event is silent.
+  much of an event its notes sound. **Hold** (beats, 0: off) keeps the keys
+  and Divide for that long: with Length 1, Divide 1 to 3 and Hold 4, a chord
+  struck one to three times a beat, other keys and another rate every bar
+  (Divide is then a whole number, two voices on one key are one note, and a
+  set no key in the range fits rests). **Rests**: the chance an event is silent.
 - **Level**: **Velocity**, drawn in its range. How the level moves over
   each note is not the generator's: it is the lane's **Level shape** (below),
   so the notes it writes are plain notes.

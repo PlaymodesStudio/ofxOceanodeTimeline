@@ -4,6 +4,7 @@
 
 #include "ofxOceanodeTimelineController.h"
 #include "Timeline/ofxOceanodeTimelineTempoWander.h"
+#include "Controls/ofxOceanodeTimelineTempoLfoControls.h"
 #include "ofxOceanodeTimelineKnob.h"
 #include "Nodes/ofxOceanodeNodeModel.h"
 #include <cstring>
@@ -1295,6 +1296,9 @@ void ofxOceanodeTimelineController::drawTempoPointsPopup(ofxOceanodeTimelineMana
             changed = true;
         }
     }
+    // Beside Wander, which writes points: the layer that moves them as they play.
+    ImGui::Separator();
+    if(ofxOceanodeTimelineTempoLfoControls(settings.bpmLive)) changed = true;
     if(changed) timeline.setPlaySettings(ref, settings);
     ImGui::EndPopup();
 }
@@ -1538,6 +1542,9 @@ ofxOceanodeTimelineTempoLane ofxOceanodeTimelineController::shownBpmLaneTarget(o
         lane.setRange = [manager](float minimum, float maximum) { manager->setBpmRange(minimum, maximum); };
         lane.setInterpolation = [manager](const std::string& interpolation) { manager->setBpmInterpolation(interpolation); };
         lane.setManualBpm = [host](float bpm) { if(host != nullptr) host->setBpm(bpm); };
+        lane.live = &timeline.getTempoLfos();
+        lane.setLive = [manager](const ofxOceanodeTimelineTempoLive& live) { manager->setTempoLfos(live); };
+        lane.liveBpm = [manager, shown](double beat, float& bpm) { return manager->liveBpmAt(shown, beat, bpm); };
         return lane;
     }
     // A free timeline's own lane, in its play settings (its engine follows them).
@@ -1577,6 +1584,9 @@ ofxOceanodeTimelineTempoLane ofxOceanodeTimelineController::shownBpmLaneTarget(o
     };
     lane.setInterpolation = [edit](const std::string& interpolation) { edit([&](auto& settings) { settings.bpmInterpolation = interpolation; }); };
     lane.setManualBpm = [edit](float bpm) { edit([&](auto& settings) { settings.bpm = bpm; }); };
+    lane.live = &play.bpmLive;
+    lane.setLive = [edit](const ofxOceanodeTimelineTempoLive& live) { edit([&](auto& settings) { settings.bpmLive = live; }); };
+    lane.liveBpm = [manager, shown](double beat, float& bpm) { return manager->liveBpmAt(shown, beat, bpm); };
     return lane;
 }
 

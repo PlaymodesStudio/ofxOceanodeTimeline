@@ -96,6 +96,11 @@ void ofxOceanodeTimelineManager::invalidateSchedule() {
 double ofxOceanodeTimelineManager::beatAtOffset(const ofxOceanodeTransportState& transport,
                                                 double offsetSeconds) const {
     if(offsetSeconds <= 0.0) return transport.beatPosition;
+    if(transport.tempoCurve != nullptr) {
+        const double at = transport.beatPosition + transport.beatsIn(offsetSeconds);
+        if(!transport.loopActive() || transport.beatPosition >= transport.loopEndBeat - kEpsilon || at < transport.loopEndBeat) return at;
+        return transport.loopStartBeat + std::fmod(at - transport.loopEndBeat, transport.loopEndBeat - transport.loopStartBeat);
+    }
     auto secondsAt = [&](double beat) {
         if(!scheduleUsesTempoMap) return beat * 60.0 / std::max(1.0f, transport.bpm);
         return beatToSeconds(beat, transport.bpm);
@@ -473,8 +478,14 @@ void ofxOceanodeTimelineManager::runScheduler(const ofxOceanodeTransportState& t
         if(!scheduleUsesTempoMap) return beat * 60.0 / std::max(1.0f, transport.bpm);
         return beatToSeconds(beat, transport.bpm);
     };
+    // Seconds from now to a beat of this pass, and of the next (along the
+    // transport's tempo curve when it has one: the tempo LFOs').
     const double secondsNow = secondsAt(transport.beatPosition);
-    const double horizonBeat = scheduleUsesTempoMap
+    const bool live = transport.tempoCurve != nullptr;
+    const auto untilBeat = [&](double beat) {
+        return live ? transport.secondsFor(beat - transport.beatPosition) : secondsAt(beat) - secondsNow;
+    };
+    const double horizonBeat = live ? transport.beatPosition + transport.beatsIn(lookaheadSeconds) : scheduleUsesTempoMap
         ? beatAfterSeconds(transport.beatPosition, lookaheadSeconds, transport.bpm)
         : transport.beatPosition + lookaheadSeconds * std::max(1.0f, transport.bpm) / 60.0;
 
@@ -489,7 +500,7 @@ void ofxOceanodeTimelineManager::runScheduler(const ofxOceanodeTransportState& t
             for(const double beat : beats) {
                 // The loop end itself belongs to the next pass (its start).
                 if(loopActive && beat >= transport.loopEndBeat - kEpsilon) continue;
-                changes.push_back({beat, secondsAt(beat) - secondsNow});
+                changes.push_back({beat, untilBeat(beat)});
             }
             scheduleCursorBeat = thisPassEnd;
         }
@@ -499,7 +510,7 @@ void ofxOceanodeTimelineManager::runScheduler(const ofxOceanodeTransportState& t
     if(loopActive && horizonBeat > transport.loopEndBeat) {
         // The next pass: from the loop start (inclusive) for as long as the
         // window reaches past the end.
-        const double untilWrap = secondsAt(transport.loopEndBeat) - secondsNow;
+        const double untilWrap = untilBeat(transport.loopEndBeat);
         const double nextPassEnd = std::min(transport.loopEndBeat,
             transport.loopStartBeat + (horizonBeat - transport.loopEndBeat));
         const bool freshPass = scheduleCursorPass == pass;
@@ -510,7 +521,8 @@ void ofxOceanodeTimelineManager::runScheduler(const ofxOceanodeTransportState& t
             collectChangeBeats(playContextFor(transport, 1), nextPassFrom, nextPassEnd, freshPass, beats);
             const double startSeconds = secondsAt(transport.loopStartBeat);
             for(const double beat : beats)
-                changes.push_back({beat, untilWrap + secondsAt(beat) - startSeconds});
+                changes.push_back({beat, live ? untilBeat(transport.loopEndBeat + beat - transport.loopStartBeat)
+                                              : untilWrap + secondsAt(beat) - startSeconds});
             scheduleCursorBeat = std::max(nextPassFrom, nextPassEnd);
             scheduleCursorPass = pass + 1;
         }
@@ -596,7 +608,8 @@ void ofxOceanodeTimelineManager::computeFrameStepBackdates(const ofxOceanodeTran
     if(!continuous) {
         float frameRate = ofGetTargetFrameRate();
         if(frameRate <= 0.0f) frameRate = 60.0f;
-        fromBeat = std::max(0.0, nowBeat - (1.0 / frameRate) * std::max(1.0f, transport.bpm) / 60.0);
+        fromBeat = transport.tempoCurve != nullptr ? std::max(0.0, nowBeat + transport.beatsIn(-1.0 / frameRate))
+                                                   : std::max(0.0, nowBeat - (1.0 / frameRate) * std::max(1.0f, transport.bpm) / 60.0);
         if(transport.loopActive() && nowBeat >= transport.loopStartBeat)
             fromBeat = std::max(fromBeat, transport.loopStartBeat);
     }
@@ -661,7 +674,8 @@ void ofxOceanodeTimelineManager::computeFrameStepBackdates(const ofxOceanodeTran
     const double nowSeconds = secondsAt(nowBeat);
     for(const auto& [path, target] : targets) {
         if(std::isnan(target.since)) continue;
-        const double seconds = nowSeconds - secondsAt(target.since);
+        const double seconds = transport.tempoCurve != nullptr ? -transport.secondsFor(target.since - nowBeat)
+                                                               : nowSeconds - secondsAt(target.since);
         if(seconds > 1e-6) frameStepBackdates.emplace(path, seconds);
     }
 #endif

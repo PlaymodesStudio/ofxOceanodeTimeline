@@ -135,6 +135,7 @@ inline void draw(ofxOceanodeTimelinePianoToolContext& context) {
           "An event's length in beats, drawn in this range (then divided by Divide)");
     range("Divide", "##randomDivide", roll.divideMin, roll.divideMax, 1.0f, 64.0f, 0.02f, "%.2f",
           "The drawn length is divided by a number drawn in this range.\n1 to 1: plain lengths. Length 1..8 and Divide 1..8: what a clock gives\nwhose division and multiplier are both drawn each cycle.");
+    sliderF("Hold", "##randomHold", roll.hold, 0.0f, 16.0f, "Beats the keys and Divide are kept for: 4 with Length 1 and Divide 1 to 3 is a chord\nstruck one to three times a beat, other keys and another rate every bar.\nDivide is then a whole number. 0: drawn for each event.");
     sliderF("Grid", "##randomGrid", roll.grid, 0.0f, 4.0f, "Lengths in whole steps of this many beats (0.25 = a 16th). 0: any length");
     sliderF("Gate", "##randomGate", roll.gate, 0.02f, 1.0f, "How much of an event its notes sound (1: each runs into the next)");
     sliderF("Rests", "##randomRest", roll.restChance, 0.0f, 1.0f, "The chance an event is silent");

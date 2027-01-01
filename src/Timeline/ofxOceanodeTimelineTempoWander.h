@@ -13,7 +13,8 @@
 //  The points are ordinary ones, written once: a tempo map is one for every
 //  pass. Seconds, the ruler, the clips' widths and the scheduler's look ahead
 //  are all read from it from beat 0, so a map drawn anew while it plays would
-//  move everything after the playhead. "Another" draws the next seed.
+//  move everything after the playhead. "Another" draws the next seed. (A tempo
+//  drawn anew while it plays: ofxOceanodeTimelineTempoLfo.h.)
 //
 //  Pure (the model only). Header only.
 //

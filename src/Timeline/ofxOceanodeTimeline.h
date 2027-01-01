@@ -30,6 +30,8 @@ public:
     // plays nothing itself.
     explicit ofxOceanodeTimelineManager(ofxOceanodeContainer* container = nullptr);
 
+    ~ofxOceanodeTimelineManager();
+
     void setContainer(ofxOceanodeContainer* container);
     // Applies automation for the current frame. Equivalent to calling
     // evaluateAutomation() followed by applyAutomation().
@@ -1769,6 +1771,14 @@ public:
     const std::string& getBpmInterpolation() const { return bpmInterpolation; }
     void setBpmInterpolation(const std::string& interpolation);
     float evaluateBpm(double beat, float fallbackBpm) const;
+    // ---- Tempo LFOs (ofxOceanodeTimelineTempoLfo.h): a live layer over the BPM lane ----
+    // The global lane's; a free timeline's are in its play settings.
+    const ofxOceanodeTimelineTempoLive& getTempoLfos() const { return bpmLive; }
+    void setTempoLfos(const ofxOceanodeTimelineTempoLive& live);
+    // The tempo in effect at a beat of the pass a timeline plays now (its
+    // next play's, stopped): the written one through the LFOs. False while
+    // none acts: no LFO, the lane off, or an external clock.
+    bool liveBpmAt(const TimelineRef& ref, double beat, float& bpm) const;
     double beatToSeconds(double beat, float fallbackBpm) const;
     // The inverse: the beat reached `seconds` after beat 0.
     double secondsToBeat(double seconds, float fallbackBpm) const;
@@ -3122,6 +3132,16 @@ private:
     std::vector<ofxOceanodeTimelineCurveTension> bpmCurveTensions;
     std::string bpmInterpolation = "Linear";
     ofxOceanodeTimelineTempoWander bpmWander;   // the global tempo lane's Wander settings (as a timeline's play.bpmWander)
+    ofxOceanodeTimelineTempoLive bpmLive;       // and its LFOs (as play.bpmLive)
+    // The tempo curve this manager gave its transport (the root's, or a free
+    // engine's own), made again when the lane, the LFOs or the loop change:
+    // with LFOs, or on the root with points to repeat in the timeline's loop.
+    // updateTempoCurve: once per pass, before anything reads the transport.
+    std::shared_ptr<const ofxOceanodeTempoCurve> liveTempoCurve;
+    std::weak_ptr<ofxOceanodeTransport> liveTempoTransport;   // the one it was given to
+    void updateTempoCurve();
+    void dropTempoCurve();
+    float liveBpmSent = 0.0f;   // what the nodes were last told (container->setBpm)
     bool loopEnabled = false;
     bool playOnPresetLoad = false;
     int projectChannels = 2;

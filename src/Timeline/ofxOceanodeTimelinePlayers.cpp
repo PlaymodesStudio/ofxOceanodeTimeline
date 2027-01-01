@@ -35,13 +35,21 @@ bool ofxOceanodeTimelinePlaySettings::operator==(const ofxOceanodeTimelinePlaySe
         tempoRatio == other.tempoRatio && bpmAutomationEnabled == other.bpmAutomationEnabled &&
         bpmMinimum == other.bpmMinimum && bpmMaximum == other.bpmMaximum &&
         bpmInterpolation == other.bpmInterpolation && samePoints(bpmPoints, other.bpmPoints) &&
-        sameTensions(bpmTensions, other.bpmTensions) && bpmWander == other.bpmWander && loopEnabled == other.loopEnabled &&
+        sameTensions(bpmTensions, other.bpmTensions) && bpmWander == other.bpmWander && bpmLive == other.bpmLive && loopEnabled == other.loopEnabled &&
         loopStartBeat == other.loopStartBeat && loopEndBeat == other.loopEndBeat &&
         timeSignatureNumerator == other.timeSignatureNumerator &&
         timeSignatureDenominator == other.timeSignatureDenominator && quantize == other.quantize &&
         playOnLoad == other.playOnLoad && customColor == other.customColor &&
         (!customColor || color == other.color) && nodesFollowClips == other.nodesFollowClips;
 }
+
+namespace {
+// Beats a playing transport has moved since `last`, by now's clock.
+double playedSince(const ofxOceanodeTransportState& last, double clockSeconds) {
+    const double seconds = clockSeconds - last.clockSeconds;
+    return last.tempoCurve != nullptr ? last.beatsIn(seconds) : seconds * last.bpm / 60.0;
+}
+} // namespace
 
 // ---- The transport a manager plays ----
 
@@ -66,7 +74,7 @@ void ofxOceanodeTimelineManager::preserveLoopPlayhead() {
     // seek does.
     if(hasPreviousLoopClock && clock.generation != previousLoopClock.generation) {
         const double expected = previousLoopClock.beatPosition + (previousLoopClock.isPlaying
-            ? (clock.clockSeconds - previousLoopClock.clockSeconds) * previousLoopClock.bpm / 60.0 : 0.0);
+            ? playedSince(previousLoopClock, clock.clockSeconds) : 0.0);
         const bool toggled = clock.isPlaying != previousLoopClock.isPlaying && std::abs(clock.beatPosition - expected) < 1e-5;
         if(!toggled) {
             // (The clock it last read stays: an edit of both the switch and
@@ -90,7 +98,7 @@ ofxOceanodeTransportState ofxOceanodeTimelineManager::loopedState(ofxOceanodeTra
         // Play/pause can change generation without seeking. Keep the mapping
         // through those toggles; an explicit seek/stop restores the clock position.
         const double expected = previousLoopClock.beatPosition + (previousLoopClock.isPlaying
-            ? (state.clockSeconds - previousLoopClock.clockSeconds) * previousLoopClock.bpm / 60.0 : 0.0);
+            ? playedSince(previousLoopClock, state.clockSeconds) : 0.0);
         const bool toggled = hasPreviousLoopClock && state.isPlaying != previousLoopClock.isPlaying &&
                              std::abs(state.beatPosition - expected) < 1e-5;
         if(toggled) loopPositionAnchor.generation = state.generation;
@@ -175,6 +183,7 @@ void ofxOceanodeTimelineManager::adoptPlaySettings(const ofxOceanodeTimelinePlay
     bpmAutomationPoints = settings.bpmPoints;
     bpmCurveTensions = settings.bpmTensions;
     bpmWander = settings.bpmWander;
+    bpmLive = settings.bpmLive;
     bpmCurveTensions.resize(bpmAutomationPoints.empty() ? 0 : bpmAutomationPoints.size() - 1);
     if(loopEnabled != settings.loopEnabled) setLoopEnabled(settings.loopEnabled);
     if(loopStartBeat != settings.loopStartBeat || loopEndBeat != settings.loopEndBeat)
@@ -352,6 +361,7 @@ std::string ofxOceanodeTimelineManager::duplicateTimeline(const TimelineRef& ref
         own.bpmPoints = bpmAutomationPoints;
         own.bpmTensions = bpmCurveTensions;
         own.bpmWander = bpmWander;
+        own.bpmLive = bpmLive;
         own.timeSignatureNumerator = timeSignatureNumerator;
         own.timeSignatureDenominator = timeSignatureDenominator;
     }
@@ -527,6 +537,7 @@ void ofxOceanodeTimelineManager::setFree(const TimelineRef& given, bool free) {
         play.bpmPoints = bpmAutomationPoints;
         play.bpmTensions = bpmCurveTensions;
         play.bpmWander = bpmWander;
+        play.bpmLive = bpmLive;
         play.timeSignatureNumerator = timeSignatureNumerator;
         play.timeSignatureDenominator = timeSignatureDenominator;
     }
@@ -813,6 +824,7 @@ void ofxOceanodeTimelineManager::syncPlayer(Player& player) {
             settings.bpmPoints = bpmAutomationPoints;
             settings.bpmTensions = bpmCurveTensions;
             settings.bpmWander = bpmWander;
+            settings.bpmLive = bpmLive;
             settings.followClockTempo = false;
             const auto root = container->getRootTransport();
             settings.bpm = root != nullptr ? root->getState().bpm : 120.0f;

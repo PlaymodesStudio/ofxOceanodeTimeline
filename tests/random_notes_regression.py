@@ -218,6 +218,53 @@ int main(int, char**) {
         rnd::refresh(again);
         check(lane.pianoNotes.size() == 32 && lane.pianoNotes.front().pitch == 20, "Notes edited by hand are left alone");
     }
+    // ---- Hold: keys and a whole Divide kept for a bar.
+    {
+        rnd::Roll roll;
+        roll.minPitch = 60; roll.maxPitch = 96; roll.voices = 9; roll.lengthMin = roll.lengthMax = 1.0f;
+        roll.divideMin = 1.0f; roll.divideMax = 3.0f; roll.gate = 0.388f; roll.minVel = roll.maxVel = 1.0f; roll.seed = 3;
+        const auto unset = rnd::settingsToJson(roll);
+        check(!unset.contains("hold"), "Hold is saved only when set");
+        roll.hold = 4.0f;
+        rnd::Roll back;
+        rnd::settingsFromJson(rnd::settingsToJson(roll), back);
+        check(back.hold == 4.0f, "And loads back");
+        std::map<int, int> rates;
+        std::set<std::string> sets;
+        bool steady = true, aligned = true, single = true;
+        const int bars = 120;
+        Notes held;   // (thirty bars a seed: a generator writes at most 4096 notes)
+        for(int part = 0; part < 4; ++part) {
+            roll.seed = 3 + part;
+            for(auto note : rnd::generate(roll, 120.0, nullptr, 0)) { note.startBeat += part * 120.0; held.push_back(note); }
+        }
+        for(int bar = 0; bar < bars; ++bar) {
+            std::map<double, std::set<int>> hits;
+            for(const auto& n : held) if(n.startBeat >= bar * 4 - 1e-6 && n.startBeat < bar * 4 + 4 - 1e-6) {
+                double at = n.startBeat;
+                for(const auto& h : hits) if(std::abs(h.first - at) < 1e-6) at = h.first;
+                single &= hits[at].insert(n.pitch).second;
+            }
+            if(hits.empty()) { check(false, "Bar " + std::to_string(bar) + " is empty"); break; }
+            const int rate = static_cast<int>(hits.size()) / 4;
+            steady &= hits.size() == static_cast<size_t>(rate * 4) && rate >= 1 && rate <= 3;
+            ++rates[rate];
+            int k = 0;
+            for(const auto& h : hits) { aligned &= std::abs(h.first - (bar * 4 + k++ / static_cast<double>(rate))) < 1e-4; steady &= h.second == hits.begin()->second; }
+            std::string text;
+            for(int p : hits.begin()->second) text += std::to_string(p) + " ";
+            sets.insert(text);
+        }
+        check(steady, "Every hit of a bar strikes the same keys, at one rate");
+        check(aligned, "On the beat: a whole number of hits to each");
+        check(single, "Two voices on a key: one note");
+        check(rates[1] > 20 && rates[2] > 20 && rates[3] > 20, "Each rate as likely (" + std::to_string(rates[1]) + " " + std::to_string(rates[2]) + " " + std::to_string(rates[3]) + ")");
+        check(sets.size() > 110, "Other keys every bar (" + std::to_string(sets.size()) + ")");
+        roll.scaleMode = rnd::ScaleNamed; roll.scaleName = "major"; roll.root = 0; roll.minPitch = roll.maxPitch = 61;
+        check(rnd::generate(roll, 16.0, nullptr, 0).empty(), "No key of the scale in the range: held sets rest");
+        roll.hold = 0.0f;
+        check(!rnd::generate(roll, 16.0, nullptr, 0).empty(), "Without Hold: any key of the range, as before");
+    }
     // ---- Seed 0 on the timeline: each repeat drawn again, whole.
     if(std::ifstream file(PRESET_TIMELINE); file.good()) {
         auto registry = std::make_shared<ofxOceanodeNodeRegistry>();

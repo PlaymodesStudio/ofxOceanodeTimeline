@@ -28,6 +28,7 @@
 #include <type_traits>
 #include "Timeline/ofxOceanodeTimelineInternal.h"
 #include "Timeline/ofxOceanodeTimelineSampleEmbedding.h"
+#include "Timeline/ofxOceanodeTimelineTempoLfo.h"
 
 using namespace ofxOceanodeTimelineDetail;
 
@@ -1211,8 +1212,11 @@ void ofxOceanodeTimelineManager::rebuildParameterTrackColorCache() const {
     parameterTrackColorCacheFrame = static_cast<uint64_t>(ofGetFrameNum());
 }
 
+ofxOceanodeTimelineManager::~ofxOceanodeTimelineManager() { dropTempoCurve(); }
+
 void ofxOceanodeTimelineManager::setContainer(ofxOceanodeContainer* owner) {
     if(container == owner) return;
+    dropTempoCurve();
     for(const auto& timeline : rootTimelines.timelines)
         for(const auto& track : timeline->tracks) clearTimelineFlag(track);
     container = owner;
@@ -6671,6 +6675,121 @@ double ofxOceanodeTimelineManager::secondsToBeat(double seconds, float fallbackB
     }
     return segmentStart + x * segmentDuration;
 }
+// ---- Tempo LFOs ----
+
+void ofxOceanodeTimelineManager::setTempoLfos(const ofxOceanodeTimelineTempoLive& live) {
+    bpmLive = live;
+    ofxOceanodeTimelineTempoLfoTools::clamp(bpmLive);
+}
+
+void ofxOceanodeTimelineManager::dropTempoCurve() {
+    if(liveTempoCurve == nullptr) return;
+    if(const auto transport = liveTempoTransport.lock(); transport != nullptr && transport->getTempoCurve() == liveTempoCurve)
+        transport->setTempoCurve(nullptr);
+    liveTempoCurve.reset();
+    liveBpmSent = 0.0f;
+}
+
+void ofxOceanodeTimelineManager::updateTempoCurve() {
+    namespace tools = ofxOceanodeTimelineTempoLfoTools;
+    // What was handed ahead went by another tempo (every engine's, when it
+    // is the root transport's: invalidateSchedule leaves them out mid-pass).
+    const auto replan = [&] {
+        invalidateSchedule();
+        if(!isEngine()) for(auto& player : players) if(player->engine != nullptr) player->engine->invalidateSchedule();
+    };
+    // The root transport's is the primary's to set; an engine's, on a
+    // transport of its own (a free timeline's).
+    const auto transport = playTransport();
+    const bool owns = transport != nullptr && (isEngine() ? !engineSharesRoot && transport->isDerived() : !transport->isDerived());
+    const auto plain = [&] {
+        const bool had = liveTempoCurve != nullptr;
+        dropTempoCurve();
+        if(had) replan();
+    };
+    const bool lfos = tools::active(bpmLive);
+    // The written lane alone needs no curve, but over the root transport, which
+    // runs on past the loop: with a loop on, the lane repeats with it.
+    const bool mayRepeat = !isEngine() && bpmAutomationPoints.size() > 1;
+    if(!owns || !bpmAutomationEnabled || bpmAutomationPoints.empty() || (!lfos && !mayRepeat) || (!isEngine() && transport->hasExternalClock())) {
+        plain();
+        return;
+    }
+    auto curve = std::make_shared<tools::TempoLfoCurve>();
+    curve->points = bpmAutomationPoints;
+    curve->tensions = bpmCurveTensions;
+    curve->interpolation = bpmInterpolation;
+    curve->laneMinimum = bpmMinimum;
+    curve->laneMaximum = bpmMaximum;
+    curve->settings = bpmLive;
+    curve->salt = clipChanceSalt;
+    const auto state = transport->getState();
+    if(isEngine()) {
+        curve->loopEnabled = loopEnabled && !loopsSuspended();
+        curve->loop = {loopStartBeat, loopEndBeat};
+    } else if(!loopsSuspended()) {
+        // The loop of the timeline the lane is drawn over: the root canvas's
+        // first one on the global transport.
+        for(const auto& listed : allTimelines()) {
+            const auto ref = normalizedRef(listed);
+            const auto* sequence = ref.canvas.empty() ? findTimeline(ref) : nullptr;
+            if(sequence == nullptr || clockSourceOf(ref) != ClockSource::Global) continue;
+            // As its engine wraps it (not made yet: as it will).
+            const auto* player = playerFor(ref);
+            ofxOceanodeTransport::LoopView view;
+            if(player != nullptr && player->engine != nullptr && player->engine->hasAdoptedPlaySettings) view = player->engine->loopView();
+            else {
+                view.enabled = sequence->play.loopEnabled;
+                view.startBeat = sequence->play.loopStartBeat;
+                view.endBeat = sequence->play.loopEndBeat;
+            }
+            curve->loopEnabled = view.enabled;
+            curve->loop = {view.startBeat, view.endBeat};
+            curve->anchored = view.anchored;
+            curve->runningAnchor = view.clockBeat;
+            curve->beatAnchor = view.localBeat;
+            curve->passAnchor = view.pass;
+            break;
+        }
+    }
+    if(!lfos && !(curve->loopEnabled && curve->loop.length() > 0.0)) { plain(); return; }
+    const auto* before = dynamic_cast<const tools::TempoLfoCurve*>(liveTempoCurve.get());
+    bool keep = before != nullptr && curve->same(*before) && transport->getTempoCurve() == liveTempoCurve;
+    if(isEngine()) {
+        // A transport that loops itself: where its beats are on the running
+        // ones now. The mapping kept while it still says so.
+        const auto agrees = [&](const tools::TempoLfoCurve& c) {
+            const auto p = c.place(state.runningBeat);
+            return p.pass == state.loopCount && std::abs(p.beat - state.beatPosition) < 1e-6;
+        };
+        keep = keep && agrees(*before);
+        if(!keep && !agrees(*curve)) {
+            curve->anchored = true;
+            curve->runningAnchor = state.runningBeat;
+            curve->beatAnchor = state.beatPosition;
+            curve->passAnchor = state.loopCount;
+        }
+    } else keep = keep && curve->anchored == before->anchored && curve->runningAnchor == before->runningAnchor &&
+                  curve->beatAnchor == before->beatAnchor && curve->passAnchor == before->passAnchor;
+    if(keep) return;
+    liveTempoCurve = curve;
+    liveTempoTransport = transport;
+    transport->setTempoCurve(liveTempoCurve);
+    replan();
+}
+
+bool ofxOceanodeTimelineManager::liveBpmAt(const TimelineRef& given, double beat, float& bpm) const {
+    namespace tools = ofxOceanodeTimelineTempoLfoTools;
+    if(isEngine()) return false;
+    const auto transport = transportFor(given);
+    if(transport == nullptr) return false;
+    const auto state = transport->getState();
+    const auto* curve = dynamic_cast<const tools::TempoLfoCurve*>(state.tempoCurve.get());
+    if(curve == nullptr || !tools::active(curve->settings)) return false;
+    bpm = static_cast<float>(curve->inEffect(beat, curve->place(state.runningBeat).pass, state.generation));
+    return true;
+}
+
 namespace {
 
 void sortMarkers(std::vector<ofxOceanodeTimelineMarker>& markers) {
@@ -7001,6 +7120,7 @@ void ofxOceanodeTimelineManager::adoptInstrumentDurations() {
 void ofxOceanodeTimelineManager::evaluateAutomation() {
     if(container == nullptr) return;
     ++evaluationCount; // (a Global Track pass after this one is a new pass: applyGlobalTracks)
+    updateTempoCurve(); // before the engines read the transport and look ahead along it
     // Timelines playing on their own first: the main timeline then applies
     // over them on any path both drive.
     if(!isEngine()) {
@@ -7192,6 +7312,13 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
     if(engineSharesRoot) {
         // The global transport's tempo is the root's default timeline's to
         // set (its tempo lane is known here to look ahead along it).
+    } else if(liveTempoCurve != nullptr && transport.tempoCurve == liveTempoCurve) {
+        // The transport runs along the lane and its LFOs itself: the nodes
+        // (free phasors, tempo-synced delays) are told where it is.
+        if(!isEngine() && std::abs(transport.bpm - liveBpmSent) > 0.001f) {
+            container->setBpm(transport.bpm);
+            liveBpmSent = transport.bpm;
+        }
     } else if(bpmAutomationEnabled && !externalClock) { // an external clock sets the tempo
         const float automatedBpm = evaluateBpm(transport.beatPosition, transport.bpm);
         if(std::abs(automatedBpm - transport.bpm) > 0.001f) {
@@ -7237,6 +7364,14 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
     // Wave tracks never touch the automation binding map. They are reported
     // through the optional audio backend as clip sources instead.
     if(waveAudioProvider != nullptr) {
+        // The tempo a clip's voice reads at until the next frame: along a
+        // tempo curve, the mean over that span, so it stays with the playhead.
+        float waveBpm = transport.bpm;
+        if(transport.tempoCurve != nullptr) {
+            const double step = ofGetTargetFrameRate() > 0.0f ? 1.0 / ofGetTargetFrameRate() : 1.0 / 60.0;
+            const double span = ofClamp(transport.driverMode == TransportDriverMode::FrameStep ? step : static_cast<double>(ofGetLastFrameTime()), 1.0 / 240.0, 0.1);
+            waveBpm = static_cast<float>(transport.beatsIn(span) * 60.0 / span);
+        }
         // Every Wave clip of `sequence`, as (trackKeyPrefix + track id, clip
         // id + voiceSuffix), read through `map`; `playing` false reports
         // them all inactive (a placed timeline no clip plays right now).
@@ -7291,7 +7426,7 @@ void ofxOceanodeTimelineManager::evaluateAutomation() {
                                                                clip.waveFileDurationBeats > 0.0
                                                                    ? clip.waveFileDurationBeats
                                                                    : clip.waveFileDurationMs * transport.bpm / 60000.0),
-                                                      clipPlaybackRate, clip.waveReverse, transport.bpm,
+                                                      clipPlaybackRate, clip.waveReverse, waveBpm,
                                                       transport.isPlaying, active,
                                                       loopWrappedThisFrame || restarted);
                 }
@@ -8410,6 +8545,7 @@ void ofxOceanodeTimelineManager::clear() {
     bpmCurveTensions.clear();
     bpmInterpolation = "Linear";
     bpmWander = {};
+    bpmLive = {};
     loopEnabled = false;
     loopStartBeat = 0.0;
     loopEndBeat = 4.0;

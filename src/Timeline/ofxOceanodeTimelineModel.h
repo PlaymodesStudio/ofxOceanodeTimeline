@@ -2199,7 +2199,8 @@ struct ofxOceanodeTimelineResolver {
 // new tempo every `every` beats, anywhere from low to high; with dipChance
 // a period ends down toward dipFloor instead (the piece slows right down
 // and comes back over the next period). The points are ordinary ones: the
-// tempo map is one for every pass, so nothing is drawn while it plays.
+// written map is one for every pass (a tempo drawn while it plays: the
+// lane's LFOs, below).
 struct ofxOceanodeTimelineTempoWander {
     double every = 16.0;             // beats between points
     double length = 0.0;             // beats drawn, from 0 (0: the loop when it is on, else 64 periods)
@@ -2213,6 +2214,36 @@ struct ofxOceanodeTimelineTempoWander {
                dipFloor == o.dipFloor && seed == o.seed && drawn == o.drawn;
     }
     bool operator!=(const ofxOceanodeTimelineTempoWander& o) const { return !(*this == o); }
+};
+
+// A tempo LFO: one voice of the live layer over a BPM lane (the lane's
+// "LFOs" button; ofxOceanodeTimelineTempoLfo.h evaluates it). A cycle lasts
+// `every` beats. It adds low..high BPM to the tempo over the cycle, or, with
+// toward, pulls it to a tempo drawn between low and high each cycle, all the
+// way at the shape's top. A cycle acts with `chance`. Seed 0: drawn again in
+// every pass and every play.
+struct ofxOceanodeTimelineTempoLfo {
+    bool on = true;
+    int shape = 4;           // Sine, Triangle, Ramp, Smooth ramp, Random smooth, Random steps
+    double every = 16.0;
+    float phase = 0.0f;      // 0..1 of a cycle
+    bool toward = false;
+    float low = -10.0f, high = 10.0f;
+    float wait = 0.0f;       // this part of the cycle passes first, the shape takes the rest (not the random ones)
+    float curve = 1.0f;      // the shape to this power (above 1: it waits, then moves at the end); not the random ones
+    float chance = 1.0f;
+    int seed = 0;
+    bool operator==(const ofxOceanodeTimelineTempoLfo& o) const {
+        return on == o.on && shape == o.shape && every == o.every && phase == o.phase && toward == o.toward && low == o.low && high == o.high &&
+               wait == o.wait && curve == o.curve && chance == o.chance && seed == o.seed;
+    }
+};
+// A BPM lane's LFOs, in order, and what the tempo is held between after them.
+struct ofxOceanodeTimelineTempoLive {
+    std::vector<ofxOceanodeTimelineTempoLfo> lfos;
+    float minimum = 20.0f, maximum = 300.0f;
+    bool operator==(const ofxOceanodeTimelineTempoLive& o) const { return lfos == o.lfos && minimum == o.minimum && maximum == o.maximum; }
+    bool operator!=(const ofxOceanodeTimelineTempoLive& o) const { return !(*this == o); }
 };
 
 // How a timeline plays: its name, clock source (free, or linked to the
@@ -2239,6 +2270,7 @@ struct ofxOceanodeTimelinePlaySettings {
     std::vector<ofxOceanodeTimelineCurvePoint> bpmPoints;
     std::vector<ofxOceanodeTimelineCurveTension> bpmTensions;
     ofxOceanodeTimelineTempoWander bpmWander;   // how "Wander" last drew the lane's points (ofxOceanodeTimelineTempoWander.h)
+    ofxOceanodeTimelineTempoLive bpmLive;       // the lane's LFOs (ofxOceanodeTimelineTempoLfo.h)
     bool loopEnabled = false;
     double loopStartBeat = 0.0;
     double loopEndBeat = 4.0;
