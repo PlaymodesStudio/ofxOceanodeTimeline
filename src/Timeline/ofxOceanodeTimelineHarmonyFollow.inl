@@ -189,7 +189,7 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
                 anyFollowing = true;
                 mix(static_cast<uint64_t>(std::llround(ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, 0.0, 0) * 960.0)));
                 mix(static_cast<uint64_t>(std::llround(ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, 1.0, 0) * 960.0)));
-                mix(static_cast<uint64_t>(lane.pianoFollowAs + 7));
+                mix(static_cast<uint64_t>(lane.followAs() + 7));
                 for(const auto& note : lane.pianoNotes) {
                     mix(static_cast<uint64_t>(std::llround(note.startBeat * 960.0)));
                     mix(static_cast<uint64_t>(note.pitch * 4 + (note.harmonyRelative ? 1 : 0) + (note.slide ? 2 : 0)));
@@ -216,7 +216,7 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
                         // New, or edited: where it is now.
                         ++changes;
                         if(!apply) continue;
-                        theory::placeOf(harmony, beat, lane.pianoFollowAs, note.pitch, note.harmonyDegree, note.harmonyOctave, note.harmonyOffset);
+                        theory::placeOf(harmony, beat, lane.followAs(), note.pitch, note.harmonyDegree, note.harmonyOctave, note.harmonyOffset);
                         note.harmonyRelative = true;
                         note.harmonyPitch = note.pitch;
                         note.harmonyAnchor = note.pitch;
@@ -227,7 +227,7 @@ int ofxOceanodeTimelineManager::reharmonize(ofxOceanodeTimelineSequence& sequenc
                     // chords always give the same notes, whatever came between.)
                     int octave = note.harmonyOctave;
                     const int anchor = note.harmonyAnchor >= 0 ? note.harmonyAnchor : note.harmonyPitch;
-                    const int pitch = lane.keptInRange(theory::pitchNear(harmony, beat, lane.pianoFollowAs, note.harmonyDegree, octave, note.harmonyOffset, anchor));
+                    const int pitch = lane.keptInRange(theory::pitchNear(harmony, beat, lane.followAs(), note.harmonyDegree, octave, note.harmonyOffset, anchor));
                     if(pitch == note.pitch) continue;
                     ++changes;
                     if(!apply) continue;

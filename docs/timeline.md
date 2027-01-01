@@ -1161,6 +1161,21 @@ the timeline placing it.
   timeline linked to the global transport, the timeline's own when it is
   free (none when dependent). Its **Enable** box turns the lane on; off, the
   lane shows the flat BPM beside it. Hidden, an enabled lane still plays.
+  **Wander** (2027-01-01), in the lane's points popup, draws its points at
+  random, as a Random Oscillator into BPM Control does in the canvas: a
+  point every **beats apart** from 0 to **beats long** (0: the loop, else 64
+  periods), each between the two **BPM** values; with the **dip** chance a
+  period ends between the **dip floor** and the lower BPM instead (the tempo
+  sinks over that period and comes back over the next). Over a loop the last
+  point takes the first's tempo, so the wrap does not jump. **Draw** replaces
+  the lane's points and turns the lane on; **Another** takes the next seed.
+  The lane's own interpolation eases between points (Sigmoid, Linear; Step
+  jumps). The points are ordinary ones, the same in every pass: seconds, the
+  ruler, clip widths and the scheduler's look ahead all read one tempo map
+  from beat 0, so a map drawn again while it plays would move everything
+  after the playhead. The settings are saved with the lane (`tempo.wander`)
+  once points were drawn from them. `ofxOceanodeTimelineTempoWander.h`,
+  `tests/tempo_wander_regression.py`.
 
 These settings are saved with each timeline (in the preset, or in the macro's
 `sequence.json`, so a macro's timelines travel with the macro into the
@@ -1596,7 +1611,8 @@ replaces the notes (one undo step); the controls change them live;
 **Freeze to notes** keeps them as ordinary notes.
 
 - **Keys**: Lowest and Highest, and **Scale**: every key, the Harmony
-  track's scale under each event, or a named scale from Root. **Voices**:
+  track's scale under each event (with **Chord tones only**: just the notes
+  of the chord sounding there), or a named scale from Root. **Voices**:
   how many notes an event plays at once, each on a key of its own. **Fewest**
   above 0 makes each event draw its number of notes, from Fewest to Voices
   (chords of different sizes). **Each on its own** makes every voice a line
@@ -1625,6 +1641,16 @@ preset written from outside sets `{"on": true, "pending": true, "settings":
 `Timeline/ofxOceanodeTimelineRandomNotes.h`, tab in
 `Controls/ofxOceanodeTimelineRandomTab.h`, test
 `tests/random_notes_regression.py`.
+
+**Generators and a harmony drawn as it plays** (2027-01-01). A generator
+that draws every repeat (Random notes or Walk with Seed 0, on the Harmony
+track's scale) draws each repeat under the chords of the pass playing: where
+a Markov region or Variation gives another chord in every pass, the generator
+plays that chord's scale (or tones), as a Follow lane is re-pitched to it.
+Its written take (what the roll shows stopped) is drawn under the reference
+draw. With a Seed above 0 the notes are the written ones in every pass: they
+keep the reference draw's harmony. A repeating clip takes the harmony of its
+first repeat, as Follow does. `tests/harmony_stack_regression.py`.
 
 ## MIDI files
 

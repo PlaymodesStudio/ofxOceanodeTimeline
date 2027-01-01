@@ -251,10 +251,11 @@ int main(int, char**) {
         bool scale = false;
         for(const auto& c : drawn(sc).chords) if(c.drawnFrom == 1 && std::abs(c.beat - 4.0) < 1e-9) scale = c.scale && c.root == 2;
         check(scale, "A step can be a scale (D dorian)");
-        // The dropdown: the key's chords, sevenths and scales, each read back as itself.
+        // The dropdown: the key's chords, sevenths and scales (and, since 2027-01-01, its scale stacks in fourths:
+        // tests/harmony_stack_regression.py), each read back as itself.
         {
             const auto choices = theory::stepChoices({0, 0});
-            check(choices.size() == 3 && choices[0].second.size() == 7 && choices[1].second.size() == 7 && choices[0].second[1] == "ii" &&
+            check(choices.size() == 4 && choices[3].second.size() == 7 && choices[0].second.size() == 7 && choices[1].second.size() == 7 && choices[0].second[1] == "ii" &&
                   choices[1].second[4] == "V7", "Choices in C: the key's triads and sevenths");
             bool scalesRead = !choices[2].second.empty();
             for(const auto& text : choices[2].second) {

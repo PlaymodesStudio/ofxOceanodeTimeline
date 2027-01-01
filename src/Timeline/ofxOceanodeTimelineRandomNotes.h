@@ -49,6 +49,9 @@ struct Roll {
     int scaleMode = ScaleChromatic;
     std::string scaleName = "major";
     int root = 0;
+    // With the Harmony track: 1 = only the tones of the chord sounding there
+    // (0: its whole scale). Saved only when set.
+    int chordTones = 0;
     int voices = 1;
     // voicesMin: above 0, each event draws how many notes it plays, from
     // this to Voices (0: always Voices). lines: 1 = every voice is a line of
@@ -100,6 +103,7 @@ inline void clampRoll(Roll& roll) {
         if(range.hi < range.lo) std::swap(range.lo, range.hi);
     }
     roll.seed = std::clamp(roll.seed, 0, 99999);
+    roll.chordTones = roll.chordTones != 0 ? 1 : 0;
     if(ofxOceanodeTimelineHarmonyTheory::findScale(roll.scaleName) == nullptr) roll.scaleName = "major";
 }
 
@@ -112,6 +116,7 @@ inline ofJson settingsToJson(const Roll& roll) {
     OFX_TIMELINE_RANDOM_FLOATS(OFX_TIMELINE_RANDOM_WRITE) OFX_TIMELINE_RANDOM_INTS(OFX_TIMELINE_RANDOM_WRITE)
 #undef OFX_TIMELINE_RANDOM_WRITE
     json["scaleName"] = roll.scaleName;
+    if(roll.chordTones != 0) json["chordTones"] = 1;
     ofJson handles = ofJson::object();
     for(const auto& [id, range] : roll.handles) handles[id] = {range.lo, range.hi};
     json["handles"] = handles;
@@ -133,6 +138,7 @@ inline void settingsFromJson(const ofJson& json, Roll& roll, std::vector<std::st
 #undef OFX_TIMELINE_RANDOM_READ_INT
         if(taken) continue;
         if(name == "scaleName") { if(it.value().is_string()) roll.scaleName = it.value().get<std::string>(); }
+        else if(name == "chordTones") { if(readNumber(it.value(), v)) roll.chordTones = v != 0.0 ? 1 : 0; }
         else if(name == "handles") {
             // {binding id: [low, high]} (a number alone: that value every time)
             if(it.value().is_object()) {
@@ -158,6 +164,7 @@ inline void settingsFromJson(const ofJson& json, Roll& roll, std::vector<std::st
         for(char c : text) if(std::isalpha(static_cast<unsigned char>(c))) key += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if(key == "chromatic" || key == "all") roll.scaleMode = ScaleChromatic;
         else if(key == "harmony" || key == "harmonytrack") roll.scaleMode = ScaleHarmony;
+        else if(key == "harmonychord" || key == "chordtones") { roll.scaleMode = ScaleHarmony; roll.chordTones = 1; }
         else if(ofxOceanodeTimelineHarmonyTheory::findScale(text) != nullptr) { roll.scaleMode = ScaleNamed; roll.scaleName = text; }
         else if(unknown != nullptr) unknown->push_back("scale \"" + text + "\"");
     }
@@ -221,7 +228,10 @@ inline std::vector<ofxOceanodeTimelinePianoNote> generate(const Roll& rollIn, do
             if(roll.scaleMode != ScaleChromatic) {
                 support::HarmonyAt at;
                 if(roll.scaleMode == ScaleHarmony && harmonyAt) at = harmonyAt(beat);
-                if(at.found && !at.scale.empty()) { for(int s : at.scale) pcs.push_back(((at.root + s) % 12 + 12) % 12); }
+                if(at.found && !at.scale.empty()) {
+                    // (its scale, or with Chord tones only the chord sounding there)
+                    for(int s : roll.chordTones != 0 && !at.chord.empty() ? at.chord : at.scale) pcs.push_back(((at.root + s) % 12 + 12) % 12);
+                }
                 else if(const auto* named = theory::findScale(roll.scaleName); named != nullptr) for(int s : named->steps) pcs.push_back((roll.root + s) % 12);
             }
             std::vector<int> keys;

@@ -1,6 +1,7 @@
 // Undo history of timeline edits.
 
 #include "Timeline/ofxOceanodeTimeline.h"
+#include "Timeline/ofxOceanodeTimelineTempoWander.h"
 
 #include "Managers/ofxOceanodeContainer.h"
 #include "Managers/PresetSaveCleanup.h"
@@ -119,6 +120,7 @@ void ofxOceanodeTimelineManager::restoreTimelineState(const TimelineState& state
     bpmMinimum = tempo["minimum"];
     bpmMaximum = tempo["maximum"];
     bpmInterpolation = tempo["interpolation"].get<std::string>();
+    bpmWander = ofxOceanodeTimelineTempoWanderTools::fromJson(tempo);
     // (The loop is each timeline's own, in its play settings: its history's.)
     schedulingEnabled = data["scheduling"]["enabled"];
     schedulingLookaheadMs = data["scheduling"]["lookaheadMs"];

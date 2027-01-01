@@ -109,6 +109,11 @@ inline void draw(ofxOceanodeTimelinePianoToolContext& context) {
             roll.scaleMode = index == 0 ? ScaleChromatic : index == 1 ? ScaleHarmony : ScaleNamed;
             if(index >= 2) roll.scaleName = theory::scaleTypes()[static_cast<size_t>(index - 2)].name;
         }
+        if(roll.scaleMode == ScaleHarmony) {
+            bool chordTones = roll.chordTones != 0;
+            if(ImGui::Checkbox("Chord tones only##randomChordTones", &chordTones)) roll.chordTones = chordTones ? 1 : 0;
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Only the notes of the chord sounding under each event, instead of its whole scale.");
+        }
         if(roll.scaleMode == ScaleNamed || (roll.scaleMode == ScaleHarmony && !support::hasHarmony(context.harmony))) {
             if(roll.scaleMode == ScaleHarmony) ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "The Harmony track is empty: %s from Root plays.", roll.scaleName.c_str());
             std::vector<std::string> roots(noteNames, noteNames + 12);

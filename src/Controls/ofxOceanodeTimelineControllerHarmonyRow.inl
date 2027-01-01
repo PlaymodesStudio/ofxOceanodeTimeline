@@ -300,6 +300,42 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
         if(bool along = v.transposeDiatonic; ImGui::Checkbox("Along the key##varTr", &along)) { edit(); v.transposeDiatonic = along; }
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("Steps along the key's scale (I becomes ii); off: semitones, and the keys move with the chords");
         ImGui::SameLine(); every("Tr", v.transposeUnit, v.transposeEvery);
+        {
+            static const char* directions[3] = {"up or down", "up only", "down only"};
+            ImGui::SetNextItemWidth(100.0f * scale);
+            int direction = std::clamp(v.transposeDirection, 0, 2);
+            if(ImGui::Combo("##varTrDirection", &direction, directions, 3) && direction != v.transposeDirection) { edit(); v.transposeDirection = direction; }
+            ImGui::SameLine();
+            if(bool accumulate = v.transposeAccumulate; ImGui::Checkbox("Accumulate##varTr", &accumulate)) { edit(); v.transposeAccumulate = accumulate; }
+            if(ImGui::IsItemHovered())
+                ImGui::SetTooltip("Each move adds to where the moves before it left the harmony, instead of going one move away and back\n"
+                                  "(by 7, up only, with a chance: the key wanders round the circle of fifths). It starts over with each loop pass.");
+        }
+        ImGui::Separator();
+        ImGui::TextUnformatted("Random mode");
+        {
+            // The modes it draws from, on the key's tonic (none: off).
+            std::string shown;
+            for(int m : v.modes) shown += (shown.empty() ? "" : ", ") + harmonybox::modeNames()[static_cast<size_t>(std::clamp(m, 0, harmonybox::NUM_MODES - 1))];
+            if(shown.empty()) shown = "off: pick modes";
+            if(shown.size() > 36) shown = std::to_string(v.modes.size()) + " modes";
+            if(ImGui::SmallButton((shown + "##varModes").c_str())) ImGui::OpenPopup("##varModesMenu");
+            if(ImGui::IsItemHovered())
+                ImGui::SetTooltip("Each period the key's mode is drawn from these, on the same tonic, and the chords move with it degree by degree\n"
+                                  "(I stays I: C major's Em becomes C phrygian's Eb). What follows the chord's scale or tones follows.");
+            if(ImGui::BeginPopup("##varModesMenu")) {
+                for(int m = 0; m < harmonybox::NUM_MODES; ++m) {
+                    const auto found = std::find(v.modes.begin(), v.modes.end(), m);
+                    bool in = found != v.modes.end();
+                    if(!ImGui::Checkbox(harmonybox::modeNames()[static_cast<size_t>(m)].c_str(), &in)) continue;
+                    edit();
+                    if(in) { v.modes.push_back(m); std::sort(v.modes.begin(), v.modes.end()); }
+                    else v.modes.erase(std::find(v.modes.begin(), v.modes.end(), m));
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine(); every("Mode", v.modeUnit, v.modeEvery);
+        }
         ImGui::Separator();
         ImGui::TextUnformatted("Random inversion");
         percent("chance##varInv", v.inversionChance);
@@ -1238,6 +1274,24 @@ void ofxOceanodeTimelineController::drawHarmonyRow(ofxOceanodeTimelineManager& t
             if(ImGui::IsWindowAppearing()) harmonyTypeError.clear();
             if(!harmonyTypeError.empty())
                 ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "\"%s\" is not a chord or a scale", harmonyTypeError.c_str());
+            // A scale stack on its root: notes a number of the key's scale steps apart.
+            if(!chord.scale && ImGui::BeginMenu(chord.isStack() ? "Scale stack (on)" : "Make it a scale stack")) {
+                const auto k = theory::keyAt(harmony, chord.beat);
+                int size = chord.isStack() ? chord.stackSize : 4, step = chord.isStack() ? chord.stackStep : 3;
+                bool changed = false;
+                ImGui::SetNextItemWidth(90.0f * scale);
+                changed |= ImGui::SliderInt("notes##harmonyStackSize", &size, 2, 7);
+                ImGui::SetNextItemWidth(90.0f * scale);
+                changed |= ImGui::SliderInt("scale steps apart##harmonyStackStep", &step, 1, 6);
+                if(!chord.isStack()) changed |= ImGui::MenuItem("Make it");
+                if(changed) {
+                    edit();
+                    chord = theory::fromStack(k, chord.root, size, step, chord.beat, chord.length, chord.bass);
+                }
+                ImGui::TextDisabled("4 notes 3 steps apart: fourths. 5 notes 2 apart: a ninth chord.\nTyped: C:stack4x3, ii:stack5x2, iii:stack4x3/I");
+                if(chord.isStack() && ImGui::MenuItem("Back to a plain chord")) { edit(); chord.stackSize = chord.stackStep = 0; }
+                ImGui::EndMenu();
+            }
             // A scale on its root instead (or back to a chord).
             if(ImGui::BeginMenu(chord.scale ? "Another scale" : "Make it a scale")) {
                 const auto k = theory::keyAt(harmony, chord.beat);

@@ -181,6 +181,10 @@ public:
     // tracks with a weight than seats). Empty: the region holds nobody back there.
     std::vector<std::string> turnWinners(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTurn& turn, double beat) const;
     // Whether Turns keep a track from starting a note at a beat (a region that lists it gave the floor to others).
+    // A Turns region's Mixer solo (lane.turnSoloId / turnSoloTrack, in a played
+    // copy): whether that track's strip is silenced at the beat.
+    bool turnSoloSilences(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                          const ofxOceanodeTimelineLane& lane, double beat) const;
     bool turnsHoldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
                        const ofxOceanodeTimelineTrack& track, double beat) const;
     std::vector<std::string> turnWinnersIn(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
@@ -2225,6 +2229,10 @@ private:
     // so the copy follows strips found again; then the copy given bindings
     // to them. The strips take the glides, and a gate no Mute Track drives
     // any more stays bound, resting open (it would hold its last value).
+    // The strips a Turns region with Mixer solo silences: one per listed
+    // channel track (track id, its strip; no path, nothing made).
+    std::vector<std::pair<std::string, MuteTarget>> turnSoloStripsOf(const ofxOceanodeTimelineSequence& sequence,
+                                                                     const ofxOceanodeTimelineTurn& turn) const;
     uint64_t muteTracksSignature(const ofxOceanodeTimelineSequence& sequence) const;
     void bindMuteTracks(ofxOceanodeTimelineSequence& copy, const ofxOceanodeTimelineSequence& source);
     // Every gate path each timeline's Mute Tracks have driven (as it keeps paths).
@@ -3113,6 +3121,7 @@ private:
     std::vector<ofxOceanodeTimelineCurvePoint> bpmAutomationPoints;
     std::vector<ofxOceanodeTimelineCurveTension> bpmCurveTensions;
     std::string bpmInterpolation = "Linear";
+    ofxOceanodeTimelineTempoWander bpmWander;   // the global tempo lane's Wander settings (as a timeline's play.bpmWander)
     bool loopEnabled = false;
     bool playOnPresetLoad = false;
     int projectChannels = 2;

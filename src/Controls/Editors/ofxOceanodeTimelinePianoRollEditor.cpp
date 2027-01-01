@@ -244,10 +244,10 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
     }
     if(lane->pianoHarmony == 3) {
         ImGui::SameLine();
-        static const char* followAs[3] = {"Chord", "Scale", "Bass"};
+        static const char* followAs[4] = {"Chord", "Scale", "Bass", "Stack"};
         ImGui::SetNextItemWidth(70.0f);
-        if(ImGui::BeginCombo("##pianoFollowAs", followAs[std::clamp(lane->pianoFollowAs, 0, 2)])) {
-            for(int m = 0; m < 3; ++m)
+        if(ImGui::BeginCombo("##pianoFollowAs", followAs[std::clamp(lane->pianoFollowAs, 0, 3)])) {
+            for(int m = 0; m < 4; ++m)
                 if(ImGui::Selectable(followAs[m], lane->pianoFollowAs == m)) {
                     lane->pianoFollowAs = m;
                     for(auto& note : lane->pianoNotes) note.harmonyRelative = false;   // placed again, as they sound now
@@ -255,7 +255,24 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
             ImGui::EndCombo();
         }
         if(ImGui::IsItemHovered())
-            ImGui::SetTooltip("What its notes count in: the chord's tones, the chord's scale, or semitones above the root (bass lines).");
+            ImGui::SetTooltip("What its notes count in: the chord's tones, the chord's scale, semitones above the root (bass lines),\n"
+                              "or a stack of its own on the chord's root (a colour: 5 notes 2 scale steps apart is its ninth chord).");
+        if(lane->pianoFollowAs == 3) {
+            // The lane's own stack: how many notes, how many scale steps apart.
+            int size = lane->pianoFollowStackSize, step = lane->pianoFollowStackStep;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(60.0f);
+            const bool sized = ImGui::DragInt("##pianoFollowStackSize", &size, 0.1f, 2, 7, "%d notes", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(60.0f);
+            const bool stepped = ImGui::DragInt("##pianoFollowStackStep", &step, 0.1f, 1, 6, "by %d", ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Scale steps between its notes: 2 thirds, 3 fourths");
+            if((sized || stepped) && (size != lane->pianoFollowStackSize || step != lane->pianoFollowStackStep)) {
+                lane->pianoFollowStackSize = size;
+                lane->pianoFollowStackStep = step;
+                for(auto& note : lane->pianoNotes) note.harmonyRelative = false;   // placed again, as they sound now
+            }
+        }
     }
     if(ImGui::IsItemHovered())
         ImGui::SetTooltip("The timeline's Harmony track (+ Track > Harmony) over the roll.\nShow: chord names, and the rows shaded per chord (its tones bright, its scale mid).\n"

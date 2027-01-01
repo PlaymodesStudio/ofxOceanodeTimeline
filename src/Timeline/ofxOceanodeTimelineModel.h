@@ -565,6 +565,10 @@ struct ofxOceanodeTimelineLane {
     // Toggle lanes: also drive their own track's solo -- on while a block
     // plays, off between blocks; outside the clip the solo holds.
     bool drivesTrackSolo = false;
+    // Never saved: the gate lane an engine's played copy makes for a Turns
+    // region with Mixer solo (bindMuteTracks). On while `turnSoloTrack` is
+    // listed at the step and does not have the floor of region `turnSoloId`.
+    std::string turnSoloId, turnSoloTrack;
     // Gate lanes (Toggle, Multi Gate): the chance (0..1) that each block
     // reaches a target, by parameter path, rolled per block, row and repeat;
     // missing = always.
@@ -635,6 +639,15 @@ struct ofxOceanodeTimelineLane {
     // Follow counts degrees in: 0 the chord's tones, 1 the chord's scale, 2
     // semitones above the root (bass lines).
     int pianoFollowAs = 0;
+    // 3: a stack of its own on the chord's root, along the key there: Size
+    // notes, each Step scale steps above the last (5 by 2: the ninth chord in
+    // thirds, whatever the chord itself is; 4 by 3: fourths). The colour a
+    // drone or an arpeggio plays over the same harmony.
+    int pianoFollowStackSize = 5, pianoFollowStackStep = 2;
+    // What the theory's places take as `as` (theory::placeSteps): the stack packed into one number.
+    int followAs() const {
+        return pianoFollowAs != 3 ? pianoFollowAs : 64 + 8 * std::clamp(pianoFollowStackSize, 2, 7) + std::clamp(pianoFollowStackStep, 1, 6);
+    }
     // Random deviation (Random tab), rolled for every note in every repeat:
     // with the octave chance a note moves 1..range octaves, with the pitch
     // chance 1..range semitones (onto scale keys when snapping to the scale),
@@ -2181,6 +2194,27 @@ struct ofxOceanodeTimelineResolver {
     std::string outsidePathOf(ofxOceanodeAbstractParameter& parameter) const;
 };
 
+// Wander: the settings a tempo lane's points were last drawn with (the
+// lane's "Wander..." popup; ofxOceanodeTimelineTempoWander.h draws them). A
+// new tempo every `every` beats, anywhere from low to high; with dipChance
+// a period ends down toward dipFloor instead (the piece slows right down
+// and comes back over the next period). The points are ordinary ones: the
+// tempo map is one for every pass, so nothing is drawn while it plays.
+struct ofxOceanodeTimelineTempoWander {
+    double every = 16.0;             // beats between points
+    double length = 0.0;             // beats drawn, from 0 (0: the loop when it is on, else 64 periods)
+    float low = 100.0f, high = 120.0f;
+    float dipChance = 0.0f;          // 0..1, per period
+    float dipFloor = 40.0f;
+    int seed = 1;                    // above 0; "Another" takes the next
+    bool drawn = false;              // the lane's points came from these settings (saved only then)
+    bool operator==(const ofxOceanodeTimelineTempoWander& o) const {
+        return every == o.every && length == o.length && low == o.low && high == o.high && dipChance == o.dipChance &&
+               dipFloor == o.dipFloor && seed == o.seed && drawn == o.drawn;
+    }
+    bool operator!=(const ofxOceanodeTimelineTempoWander& o) const { return !(*this == o); }
+};
+
 // How a timeline plays: its name, clock source (free, or linked to the
 // global transport), tempo (a fixed BPM, a ratio of the clock's, or a BPM
 // lane: used while it plays free), loop, meter and launch quantize. A
@@ -2204,6 +2238,7 @@ struct ofxOceanodeTimelinePlaySettings {
     std::string bpmInterpolation = "Linear";
     std::vector<ofxOceanodeTimelineCurvePoint> bpmPoints;
     std::vector<ofxOceanodeTimelineCurveTension> bpmTensions;
+    ofxOceanodeTimelineTempoWander bpmWander;   // how "Wander" last drew the lane's points (ofxOceanodeTimelineTempoWander.h)
     bool loopEnabled = false;
     double loopStartBeat = 0.0;
     double loopEndBeat = 4.0;
@@ -2293,6 +2328,13 @@ struct ofxOceanodeTimelineHarmonyChord {
     // intervals are its steps above the root (0 first). What plays it as a
     // chord takes its 1-3-5(-7); what follows a scale takes all of it.
     bool scale = false;
+    // A scale stack (stackSize above 0): a chord built on its root by stacking
+    // scale steps of the key there, stackSize notes, each stackStep steps above
+    // the last (4 by 3: the fourths chord; 5 by 2: the ninth chord in thirds).
+    // Its intervals hold what that gave where it was written or drawn; what
+    // counts a chord's tones counts these (no third or fifth is looked for).
+    int stackSize = 0, stackStep = 0;
+    bool isStack() const { return stackSize > 0 && !scale; }
     // A Markov region (one element) instead of a chord: its chords are drawn
     // from its states when it plays (theory::soundingAt); root and intervals
     // are unused. Moved, cut and written over as any region.
@@ -2311,6 +2353,20 @@ struct ofxOceanodeTimelineHarmonyVariation {
     bool transposeDiatonic = false; // steps along the key, else semitones (keys move too)
     int transposeUnit = 0;
     double transposeEvery = 1.0;
+    // Which way it may go: 0 up or down, 1 up only, 2 down only. Accumulate:
+    // each move adds to where the ones before it (in this pass) left the
+    // harmony, instead of moving one period away from the written chords and
+    // back. (Up a fifth with a chance, accumulated: the key wanders round the
+    // circle of fifths.) It starts over with each loop pass.
+    int transposeDirection = 0;
+    bool transposeAccumulate = false;
+    // Random mode: each period the key's mode is drawn from `modes`
+    // (harmonybox::Mode numbers) on the same tonic, and the chords move with
+    // it degree by degree (I stays I: C major's Em becomes C phrygian's Eb).
+    // Empty: off.
+    std::vector<int> modes;
+    int modeUnit = 0;
+    double modeEvery = 1.0;
     float inversionChance = 0.0f;
     int inversionRange = 0;
     int inversionUnit = 0;
@@ -2325,9 +2381,10 @@ struct ofxOceanodeTimelineHarmonyVariation {
     bool transposes() const { return transposeChance > 0.0f && transposeRange > 0 && transposeRange >= std::max(1, transposeQuantize); }
     bool inverts() const { return inversionChance > 0.0f && inversionRange > 0; }
     bool sequences() const { return std::any_of(sequence.begin(), sequence.end(), [](int v) { return v != 0; }); }
-    bool on() const { return transposes() || inverts() || sequences(); }
+    bool remodes() const { return !modes.empty(); }
+    bool on() const { return transposes() || inverts() || sequences() || remodes(); }
     bool defaults() const { return !on() && transposeChance == 0.0f && transposeRange == 0 && inversionChance == 0.0f &&
-                                   inversionRange == 0 && sequence.empty(); }
+                                   inversionRange == 0 && sequence.empty() && transposeDirection == 0 && !transposeAccumulate; }
 };
 struct ofxOceanodeTimelineHarmony {
     bool shown = false;     // the timeline has its Harmony track (one at most)
@@ -2382,6 +2439,12 @@ struct ofxOceanodeTimelineTurn {
     int seats = 1;
     bool hold = false;
     int seed = 0;
+    // Mixer solo: an audio solo. The listed tracks all keep playing their
+    // notes, and those without the floor are silenced at their mixer strips
+    // (the Mute Tracks' gates), on the step: what they sound is cut, and a
+    // track is heard mid-note when its turn comes. Off: the tracks without
+    // the floor start no note, and tails ring on.
+    bool mixerSolo = false;
     std::vector<std::pair<std::string, std::vector<float>>> weights;   // track id, its row of weights 0..1 (never empty)
     bool lists(const std::string& trackId) const {
         for(const auto& entry : weights) if(entry.first == trackId) return true;

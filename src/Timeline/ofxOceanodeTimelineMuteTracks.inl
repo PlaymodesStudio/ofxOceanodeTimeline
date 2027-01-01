@@ -106,6 +106,10 @@ std::vector<std::string> ruleListForMode(const ofxOceanodeTimelineSequence& sequ
 }
 }
 
+// The fade of a Turns region's Mixer solo at each change of floor: short
+// enough to read as a cut, long enough not to click.
+static constexpr float kTurnSoloGlideMs = 3.0f;
+
 bool ofxOceanodeTimelineManager::muteTrackTargetable(const ofxOceanodeTimelineTrack& candidate) {
     if(candidate.isMuteTrack) return false;
     if(candidate.isChannelTrack()) return true;
@@ -205,6 +209,28 @@ std::vector<ofxOceanodeTimelineManager::MuteTarget> ofxOceanodeTimelineManager::
     return targets;
 }
 
+std::vector<std::pair<std::string, ofxOceanodeTimelineManager::MuteTarget>> ofxOceanodeTimelineManager::turnSoloStripsOf(
+        const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTurn& turn) const {
+    std::vector<std::pair<std::string, MuteTarget>> strips;
+    if(!turn.mixerSolo || container == nullptr) return strips;
+    for(const auto& entry : turn.weights) {
+        const auto* track = getTrack(sequence, entry.first);
+        if(track == nullptr || !track->isChannelTrack()) continue;
+        auto* node = channelNode(*track);
+        if(node == nullptr) continue;
+        MuteTarget target;
+        target.mixer = channelMixerOf(*node);
+        target.index = channelStripOf(*node);
+        if(target.mixer == nullptr || target.index < 0) continue;
+        // Two listed tracks on one strip (a hand-patched merge) cannot be told apart there: the first one's turn decides.
+        if(std::any_of(strips.begin(), strips.end(), [&](const auto& s) {
+            return s.second.mixer == target.mixer && s.second.kind == target.kind && s.second.index == target.index;
+        })) continue;
+        strips.emplace_back(entry.first, std::move(target));
+    }
+    return strips;
+}
+
 int ofxOceanodeTimelineManager::muteTrackStripCount(const ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineTrack& mute,
                                                     int* missing) const {
     int targeted = 0;
@@ -218,7 +244,8 @@ int ofxOceanodeTimelineManager::muteTrackStripCount(const ofxOceanodeTimelineSeq
 uint64_t ofxOceanodeTimelineManager::muteTracksSignature(const ofxOceanodeTimelineSequence& sequence) const {
     const auto driven = muteGatesDriven.find(&sequence);
     const size_t released = driven == muteGatesDriven.end() ? 0 : driven->second.size();
-    if(std::none_of(sequence.tracks.begin(), sequence.tracks.end(), [](const auto& track) { return track.isMuteTrack; }))
+    const bool turnSolos = std::any_of(sequence.turns.regions.begin(), sequence.turns.regions.end(), [](const auto& turn) { return turn.mixerSolo; });
+    if(!turnSolos && std::none_of(sequence.tracks.begin(), sequence.tracks.end(), [](const auto& track) { return track.isMuteTrack; }))
         return released == 0 ? 0 : static_cast<uint64_t>(released) * 4 + 1;
     uint64_t hash = 1469598103934665603ULL ^ static_cast<uint64_t>(released);
     auto mix = [&hash](const std::string& text) {
@@ -231,6 +258,16 @@ uint64_t ofxOceanodeTimelineManager::muteTracksSignature(const ofxOceanodeTimeli
         // The strips, not their gates' paths (no strings each frame). (A new
         // mixer, after a load, takes the glides again.)
         for(const auto& strip : muteStripsOf(sequence, track)) {
+            hash ^= static_cast<uint64_t>(reinterpret_cast<uintptr_t>(strip.mixer)); hash *= 1099511628211ULL;
+            hash ^= static_cast<uint64_t>(strip.kind * 4096 + strip.index + 1); hash *= 1099511628211ULL;
+        }
+    }
+    // The Turns regions with Mixer solo: their tracks' strips.
+    for(const auto& turn : sequence.turns.regions) {
+        if(!turn.mixerSolo) continue;
+        mix(turn.id);
+        for(const auto& [trackId, strip] : turnSoloStripsOf(sequence, turn)) {
+            mix(trackId);
             hash ^= static_cast<uint64_t>(reinterpret_cast<uintptr_t>(strip.mixer)); hash *= 1099511628211ULL;
             hash ^= static_cast<uint64_t>(strip.kind * 4096 + strip.index + 1); hash *= 1099511628211ULL;
         }
@@ -276,6 +313,52 @@ void ofxOceanodeTimelineManager::bindMuteTracks(ofxOceanodeTimelineSequence& cop
             }
         // The fades end on the blocks' edges (see the top of this file).
         played.latencyOffsetMs = ofClamp(mute.latencyOffsetMs - mute.muteGlideMs, -kMaxTrackLatencyOffsetMs, kMaxTrackLatencyOffsetMs);
+    }
+    // A Turns region with Mixer solo: one track of the copy per listed track,
+    // with one clip over the region and one gate lane on that track's strip
+    // gate, closed while the track is without the floor (turnSoloSilences:
+    // the same draw its notes are held back by). Max mode, like a Mute
+    // Track's: the two add up as OR on a strip. Only the copy has them.
+    if(provider != nullptr) {
+        const auto resolver = resolverFor(source);
+        for(const auto& turn : source.turns.regions) {
+            if(!turn.mixerSolo) continue;
+            for(auto& [trackId, target] : turnSoloStripsOf(source, turn)) {
+                auto* gate = provider->stripMuteGate(*target.mixer, target.kind, target.index);
+                if(gate == nullptr) continue;
+                target.path = resolver.pathOf(*gate);
+                if(target.path.empty()) target.path = resolver.outsidePathOf(*gate);
+                if(target.path.empty()) continue;
+                ofxOceanodeTimelineTrack solo;
+                solo.id = "~turnSolo#" + turn.id + "#" + trackId;
+                solo.name = "Turns solo";
+                solo.isMuteTrack = true;
+                solo.bindings.push_back(gateBinding(solo.id + "#mute", target.path));
+                ofxOceanodeTimelineClip clip;
+                clip.id = solo.id + "#clip";
+                clip.startBeat = turn.startBeat;
+                clip.durationBeats = turn.durationBeats;
+                clip.contentDurationBeats = turn.durationBeats;   // (its source beats are the region's own)
+                clip.repeatContent = false;
+                ofxOceanodeTimelineLane lane;
+                lane.id = solo.id + "#lane";
+                lane.name = "Solo";
+                lane.type = ofxOceanodeTimelineLaneType::MultiGate;
+                lane.bindingIds = {solo.bindings.front().id};
+                lane.multiRowCount = 1;
+                lane.multiGateRows.resize(1);
+                lane.turnSoloId = turn.id;
+                lane.turnSoloTrack = trackId;
+                clip.lanes.push_back(std::move(lane));
+                solo.clips.push_back(std::move(clip));
+                // The fades end on the steps (as a Mute Track's do on its blocks' edges).
+                solo.latencyOffsetMs = -kTurnSoloGlideMs;
+                driven.insert(target.path);
+                auto& glide = glides[target.path];
+                if(glide.first.mixer == nullptr || kTurnSoloGlideMs > glide.second) glide = {target, kTurnSoloGlideMs};
+                copy.tracks.push_back(std::move(solo));
+            }
+        }
     }
     if(provider != nullptr)
         for(const auto& [path, glide] : glides)

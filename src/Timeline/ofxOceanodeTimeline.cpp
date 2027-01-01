@@ -8409,6 +8409,7 @@ void ofxOceanodeTimelineManager::clear() {
     bpmAutomationPoints.clear();
     bpmCurveTensions.clear();
     bpmInterpolation = "Linear";
+    bpmWander = {};
     loopEnabled = false;
     loopStartBeat = 0.0;
     loopEndBeat = 4.0;

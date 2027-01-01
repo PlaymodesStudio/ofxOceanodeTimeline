@@ -29,6 +29,7 @@
 #include <type_traits>
 #include "Timeline/ofxOceanodeTimelineInternal.h"
 #include "Timeline/ofxOceanodeTimelineSampleEmbedding.h"
+#include "Timeline/ofxOceanodeTimelineTempoWander.h"
 
 using namespace ofxOceanodeTimelineDetail;
 
@@ -401,6 +402,7 @@ ofJson playSettingsToJson(const ofxOceanodeTimelinePlaySettings& play) {
                      {"interpolation", play.bpmInterpolation}, {"visible", play.bpmLaneVisible},
                      {"collapsed", play.bpmLaneCollapsed}, {"points", ofJson::array()}, {"tensions", ofJson::array()}};
     for(const auto& point : play.bpmPoints) json["tempo"]["points"].push_back({{"beat", point.beat}, {"bpm", point.value}});
+    if(play.bpmWander.drawn) json["tempo"]["wander"] = ofxOceanodeTimelineTempoWanderTools::toJson(play.bpmWander);
     for(const auto& tension : play.bpmTensions)
         json["tempo"]["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
     json["loop"] = {{"enabled", play.loopEnabled}, {"startBeat", play.loopStartBeat}, {"endBeat", play.loopEndBeat}};
@@ -417,6 +419,7 @@ ofJson playTransportToJson(const ofxOceanodeTimelinePlaySettings& play) {
                      {"visible", play.bpmLaneVisible}, {"minimum", play.bpmMinimum}, {"maximum", play.bpmMaximum},
                      {"interpolation", play.bpmInterpolation}, {"points", ofJson::array()}, {"tensions", ofJson::array()}};
     for(const auto& point : play.bpmPoints) json["tempo"]["points"].push_back({{"beat", point.beat}, {"bpm", point.value}});
+    if(play.bpmWander.drawn) json["tempo"]["wander"] = ofxOceanodeTimelineTempoWanderTools::toJson(play.bpmWander);
     for(const auto& tension : play.bpmTensions)
         json["tempo"]["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
     json["loop"] = {{"enabled", play.loopEnabled}, {"startBeat", play.loopStartBeat}, {"endBeat", play.loopEndBeat}};
@@ -436,6 +439,7 @@ void playTransportFromJson(const ofJson& json, ofxOceanodeTimelinePlaySettings& 
         play.bpmInterpolation = tempo.value("interpolation", std::string("Linear"));
         play.bpmLaneVisible = tempo.value("visible", false);
         play.bpmLaneCollapsed = tempo.value("collapsed", true);
+        play.bpmWander = ofxOceanodeTimelineTempoWanderTools::fromJson(tempo);
         play.bpmPoints.clear();
         if(tempo.contains("points") && tempo["points"].is_array())
             for(const auto& point : tempo["points"])
@@ -530,6 +534,7 @@ ofJson ofxOceanodeTimelineManager::globalSettingsToJson() const {
     };
     for(const auto& point : bpmAutomationPoints)
         json["tempo"]["points"].push_back({{"beat", point.beat}, {"bpm", point.value}});
+    if(bpmWander.drawn) json["tempo"]["wander"] = ofxOceanodeTimelineTempoWanderTools::toJson(bpmWander);
     for(const auto& tension : bpmCurveTensions)
         json["tempo"]["tensions"].push_back({{"inflection", tension.inflection}, {"steepness", tension.steepness}});
     json["playOnPresetLoad"] = playOnPresetLoad;
@@ -981,6 +986,7 @@ ofJson ofxOceanodeTimelineManager::trackToJson(const ofxOceanodeTimelineTrack& t
                                                                      note.harmonyAnchor >= 0 ? note.harmonyAnchor : note.harmonyPitch};
             }
             if(lane.pianoFollowAs != 0) laneJson["pianoFollowAs"] = lane.pianoFollowAs;
+            if(lane.pianoFollowAs == 3) laneJson["pianoFollowStack"] = {lane.pianoFollowStackSize, lane.pianoFollowStackStep};
             // What the notes' places count (theory::placeSteps): 2 since
             // 2026-12-26, chord tones as root/third/fifth/seventh and a bass
             // line along the chord's scale from its bass.
@@ -1078,6 +1084,7 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
             harmony["chords"].push_back({{"beat", chord.beat}, {"length", chord.length}, {"root", chord.root},
                                          {"bass", chord.bass}, {"iv", chord.intervals}, {"quality", chord.quality}});
             if(chord.scale) harmony["chords"].back()["scale"] = true;
+            if(chord.isStack()) harmony["chords"].back()["stack"] = {chord.stackSize, chord.stackStep};
             if(chord.isMarkov()) {
                 const auto& m = chord.markov.front();
                 ofJson states = ofJson::array();
@@ -1108,6 +1115,10 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
                                     {"inversionUnit", v.inversionUnit}, {"inversionEvery", v.inversionEvery},
                                     {"sequence", v.sequence}, {"sequenceUnit", v.sequenceUnit}, {"sequenceEvery", v.sequenceEvery},
                                     {"sequenceModulo", v.sequenceModulo}, {"sequenceDiatonic", v.sequenceDiatonic}};
+            // (newer parts only when set: files from before them stay as they were)
+            if(v.transposeAccumulate) harmony["variation"]["transposeAccumulate"] = true;
+            if(v.transposeDirection != 0) harmony["variation"]["transposeDirection"] = v.transposeDirection;
+            if(v.remodes()) harmony["variation"]["modes"] = {{"list", v.modes}, {"unit", v.modeUnit}, {"every", v.modeEvery}};
         }
         json["harmony"] = std::move(harmony);
     }
@@ -1122,6 +1133,7 @@ ofJson ofxOceanodeTimelineManager::sequenceContentToJson(const ofxOceanodeTimeli
             }
             regions.push_back({{"id", turn.id}, {"startBeat", turn.startBeat}, {"durationBeats", turn.durationBeats}, {"stepBeats", turn.stepBeats},
                                {"seats", turn.seats}, {"hold", turn.hold}, {"seed", turn.seed}, {"weights", weights}});
+            if(turn.mixerSolo) regions.back()["mixerSolo"] = true;   // (written only when on: older files stay as they were)
         }
         json["turns"] = {{"shown", sequence.turns.shown}, {"regions", regions}};
         // The Dialogue's Silence, where it is not the default (off).
@@ -1188,6 +1200,7 @@ void ofxOceanodeTimelineManager::fromJson(const ofJson& input) {
         bpmLaneCollapsed = tempo.value("collapsed", true);
         bpmLaneVisible = tempo.value("visible", false);
         setBpmRange(tempo.value("minimum", 20.0f), tempo.value("maximum", 300.0f));
+        bpmWander = ofxOceanodeTimelineTempoWanderTools::fromJson(tempo);
         bpmInterpolation = tempo.value("interpolation", std::string("Linear"));
         if(bpmInterpolation != "Step" && bpmInterpolation != "Linear" &&
            bpmInterpolation != "Log / Exp" && bpmInterpolation != "Sigmoid") {
@@ -1328,6 +1341,7 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 turn.stepBeats = std::clamp(r.value("stepBeats", 4.0), 0.25, 4096.0);
                 turn.seats = std::clamp(r.value("seats", 1), 1, 64);
                 turn.hold = r.value("hold", false);
+                turn.mixerSolo = r.value("mixerSolo", false);
                 turn.seed = std::clamp(r.value("seed", 0), 0, 99999);
                 if(r.contains("weights") && r["weights"].is_array())
                     for(const auto& w : r["weights"]) {
@@ -1415,6 +1429,10 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                 chord.beat = c.value("beat", 0.0); chord.length = std::max(1.0 / 64.0, c.value("length", 4.0));
                 chord.root = c.value("root", 0); chord.bass = c.value("bass", -1); chord.quality = c.value("quality", std::string());
                 chord.scale = c.value("scale", false);
+                if(c.contains("stack") && c["stack"].is_array() && c["stack"].size() == 2 && c["stack"][0].is_number_integer() && c["stack"][1].is_number_integer()) {
+                    chord.stackSize = std::clamp(c["stack"][0].get<int>(), 0, 7);
+                    chord.stackStep = std::clamp(c["stack"][1].get<int>(), 1, 6);
+                }
                 if(c.contains("iv") && c["iv"].is_array()) {
                     chord.intervals.clear();
                     for(const auto& v : c["iv"]) if(v.is_number()) chord.intervals.push_back(v.get<int>());
@@ -1470,6 +1488,15 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
             v.sequenceEvery = std::max(1.0 / 24.0, vj.value("sequenceEvery", 1.0));
             v.sequenceModulo = std::clamp(vj.value("sequenceModulo", 12), 0, 48);
             v.sequenceDiatonic = vj.value("sequenceDiatonic", false);
+            v.transposeAccumulate = vj.value("transposeAccumulate", false);
+            v.transposeDirection = std::clamp(vj.value("transposeDirection", 0), 0, 2);
+            if(vj.contains("modes") && vj["modes"].is_object()) {
+                const auto& mj = vj["modes"];
+                if(mj.contains("list") && mj["list"].is_array())
+                    for(const auto& x : mj["list"]) if(x.is_number_integer() && v.modes.size() < 64) v.modes.push_back(std::clamp(x.get<int>(), 0, 8));
+                v.modeUnit = std::clamp(mj.value("unit", 0), 0, 2);
+                v.modeEvery = std::max(1.0 / 24.0, mj.value("every", 1.0));
+            }
         }
     }
     sequence.nextTrackNumber = 1;
@@ -1906,7 +1933,12 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
                             lane.pianoScaleMask = scale.value("mask", 0xAB5) & 0xFFF;
                             lane.pianoScaleSnap = scale.value("snap", false);
                         }
-                        lane.pianoFollowAs = std::clamp(laneJson.value("pianoFollowAs", 0), 0, 2);
+                        lane.pianoFollowAs = std::clamp(laneJson.value("pianoFollowAs", 0), 0, 3);
+                        if(laneJson.contains("pianoFollowStack") && laneJson["pianoFollowStack"].is_array() && laneJson["pianoFollowStack"].size() == 2 &&
+                           laneJson["pianoFollowStack"][0].is_number_integer() && laneJson["pianoFollowStack"][1].is_number_integer()) {
+                            lane.pianoFollowStackSize = std::clamp(laneJson["pianoFollowStack"][0].get<int>(), 2, 7);
+                            lane.pianoFollowStackStep = std::clamp(laneJson["pianoFollowStack"][1].get<int>(), 1, 6);
+                        }
                         if(laneJson.contains("pianoHarmony") && laneJson["pianoHarmony"].is_number_integer()) {
                             lane.pianoHarmony = std::clamp(laneJson["pianoHarmony"].get<int>(), 0, 3);
                         }

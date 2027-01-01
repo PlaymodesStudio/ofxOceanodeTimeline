@@ -326,6 +326,11 @@ void ofxOceanodeTimelineController::drawDialogueTurnEditor(ofxOceanodeTimelineMa
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("How many tracks have the floor at once: 1 is a solo, 2 a duo...");
             changed |= ImGui::Checkbox("Hold", &turn.hold);
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("One draw for the whole region, instead of one at every step.");
+            changed |= ImGui::Checkbox("Mixer solo", &turn.mixerSolo);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("An audio solo: every track in the region keeps playing, and the ones without the\n"
+                                                         "floor are silenced at their mixer strips, on the step, like a solo button.\n"
+                                                         "Off: the tracks without the floor start no note, and tails ring on.\n"
+                                                         "Needs the tracks on a Mixer Pro.");
             ImGui::SetNextItemWidth(150.0f);
             changed |= ImGui::InputInt("Seed", &turn.seed);
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("0: drawn again in every pass. Above 0: the same turns every time.");

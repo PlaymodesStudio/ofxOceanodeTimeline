@@ -4,6 +4,7 @@
 
 #include "Timeline/ofxOceanodeTimeline.h"
 #include "Timeline/ofxOceanodeTimelineHarmony.h"
+#include "Timeline/ofxOceanodeTimelinePianoToolSupport.h"
 
 #include "Managers/ofxOceanodeContainer.h"
 #include "Managers/PresetSaveCleanup.h"
@@ -513,7 +514,7 @@ void keepWrittenMoves(const ofxOceanodeTimelineLane& lane, const std::vector<ofx
         for(int dir : {written, -written}) {
             int pitch = notes[j].pitch + dir;
             if(follows && harmony != nullptr && clip != nullptr) {
-                const int as = lane.pianoFollowAs == 0 ? 0 : 1;
+                const int as = lane.pianoFollowAs == 0 ? 0 : lane.pianoFollowAs == 3 ? lane.followAs() : 1;
                 const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, notes[j].startBeat, repeat);
                 int degree = 0, octave = 0, offset = 0;
                 theory::placeOf(*harmony, beat, as, notes[j].pitch, degree, octave, offset);
@@ -2079,7 +2080,7 @@ bool ofxOceanodeTimelineManager::pianoRepeatPlaysIn(const ofxOceanodeTimelineSeq
             const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, rolled[n].startBeat, repeat);
             if(reason.first == 1 && pianoPhraseThinned(context, sequence, *track, *clip, beat)) reason.first = 5;
             if(reason.first == 1) for(const auto& turn : sequence.turns.regions) {
-                if(beat < turn.startBeat - 1e-9 || beat >= turn.startBeat + turn.durationBeats - 1e-9 || !turn.lists(track->id)) continue;
+                if(turn.mixerSolo || beat < turn.startBeat - 1e-9 || beat >= turn.startBeat + turn.durationBeats - 1e-9 || !turn.lists(track->id)) continue;
                 const auto winners = turnWinnersIn(context, sequence, turn, beat);
                 if(!winners.empty() && std::find(winners.begin(), winners.end(), track->id) == winners.end()) { reason = {3, winners.front()}; break; }
             }
@@ -2344,7 +2345,7 @@ void ofxOceanodeTimelineManager::drumHitsIn(const ofxOceanodeTimelinePlayContext
                     const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(clip, at.start, repeat);
                     if(hit.why == 1 && pianoPhraseThinned(context, sequence, track, clip, beat)) hit.why = 5;
                     if(hit.why == 1) for(const auto& turn : sequence.turns.regions) {
-                        if(beat < turn.startBeat - 1e-9 || beat >= turn.startBeat + turn.durationBeats - 1e-9 || !turn.lists(track.id)) continue;
+                        if(turn.mixerSolo || beat < turn.startBeat - 1e-9 || beat >= turn.startBeat + turn.durationBeats - 1e-9 || !turn.lists(track.id)) continue;
                         const auto winners = turnWinnersIn(context, sequence, turn, beat);
                         if(!winners.empty() && std::find(winners.begin(), winners.end(), track.id) == winners.end()) { hit.why = 3; hit.by = winners.front(); break; }
                     }
@@ -2911,9 +2912,25 @@ std::vector<std::string> ofxOceanodeTimelineManager::turnWinners(const ofxOceano
 bool ofxOceanodeTimelineManager::turnsHoldBack(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
                                                const ofxOceanodeTimelineTrack& track, double beat) const {
     for(const auto& turn : sequence.turns.regions) {
+        // Mixer solo: an audio solo. Every listed track keeps playing its notes and the strips decide who is heard
+        // (turnSoloSilences), so a sound begun out of turn is already ringing when its turn comes.
+        if(turn.mixerSolo) continue;
         if(beat < turn.startBeat - 1e-9 || beat >= turn.startBeat + turn.durationBeats - 1e-9 || !turn.lists(track.id)) continue;
         const auto winners = turnWinnersIn(context, sequence, turn, beat);
         if(!winners.empty() && std::find(winners.begin(), winners.end(), track.id) == winners.end()) return true;
+    }
+    return false;
+}
+
+bool ofxOceanodeTimelineManager::turnSoloSilences(const ofxOceanodeTimelinePlayContext& context, const ofxOceanodeTimelineSequence& sequence,
+                                                  const ofxOceanodeTimelineLane& lane, double beat) const {
+    for(const auto& turn : sequence.turns.regions) {
+        if(turn.id != lane.turnSoloId) continue;
+        if(!turn.mixerSolo || beat < turn.startBeat - 1e-9 || beat >= turn.startBeat + turn.durationBeats - 1e-9 ||
+           !turn.lists(lane.turnSoloTrack)) return false;
+        // As turnsHoldBack: nobody drawn (all weights 0, or everyone muted) holds nobody back.
+        const auto winners = turnWinnersIn(context, sequence, turn, beat);
+        return !winners.empty() && std::find(winners.begin(), winners.end(), lane.turnSoloTrack) == winners.end();
     }
     return false;
 }
@@ -3055,7 +3072,27 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
     // "each loop" boxes): those notes are this repeat's written ones.
     std::vector<ofxOceanodeTimelinePianoNote> rolled;
     const uint64_t rollSalt = (mutationEpoch * 0x9e3779b97f4a7c15ULL) ^ (static_cast<uint64_t>(repeat) * 0xbf58476d1ce4e5b9ULL) ^ 0x7A11ULL;
-    const auto& asWritten = ofxOceanodeTimelinePianoToolRepeatNotes(lane, rollSalt, rolled) ? rolled : lane.pianoNotes;
+    // A generator that draws each repeat under the Harmony track (Random
+    // notes, Walk with seed 0) keeps the harmony its written take was drawn
+    // under: the reference draw's. Where the harmony is drawn as it plays
+    // (a Markov region, Variation) this pass sounds another: the repeat draws
+    // under that one, as a Follow lane is re-pitched to it.
+    ofxOceanodeTimelineLane passLane;
+    const ofxOceanodeTimelineLane* toolLane = &lane;
+    if(harmony != nullptr && clip != nullptr && lane.pianoToolState.is_object() && ofxOceanodeTimelinePianoToolRerolls(lane)) {
+        for(const auto& [name, state] : lane.pianoToolState.items()) {
+            if(!state.is_object() || !state.value("on", false)) continue;
+            const auto kept = state.find("harmony");
+            if(kept == state.end() || !kept->is_array() || kept->empty()) continue;
+            const double content = state.value("content", sourceLength);
+            const ofJson now = ofxOceanodeTimelinePianoToolSupport::harmonySnapshot(content, 0.25, harmony,
+                [&](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, beat, 0); });   // (its first repeat's, as the written take's)
+            if(now.empty() || now == *kept) continue;
+            if(toolLane == &lane) { passLane = lane; toolLane = &passLane; }
+            passLane.pianoToolState[name]["harmony"] = now;
+        }
+    }
+    const auto& asWritten = ofxOceanodeTimelinePianoToolRepeatNotes(*toolLane, rollSalt, rolled) ? rolled : lane.pianoNotes;
     // Following a harmony drawn as it plays: each note from its place in
     // the harmony of this pass (stored pitches follow the reference draw),
     // in the octave nearest where it was written, as reharmonize places it.
@@ -3067,7 +3104,7 @@ std::vector<ofxOceanodeTimelinePianoNote> ofxOceanodeTimelineManager::repeatNote
             const double beat = ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, note.startBeat, repeat);
             int octave = note.harmonyOctave;
             const int anchor = note.harmonyAnchor >= 0 ? note.harmonyAnchor : note.harmonyPitch;
-            note.pitch = lane.keptInRange(ofxOceanodeTimelineHarmonyTheory::pitchNear(*harmony, beat, lane.pianoFollowAs, note.harmonyDegree, octave,
+            note.pitch = lane.keptInRange(ofxOceanodeTimelineHarmonyTheory::pitchNear(*harmony, beat, lane.followAs(), note.harmonyDegree, octave,
                                                                                       note.harmonyOffset, anchor));
         }
     }
@@ -3630,7 +3667,10 @@ void ofxOceanodeTimelineManager::collectActiveValues(const ofxOceanodeTimelinePl
                             } else {
                                 float velocity = 1.0f;
                                 double blockStart = 0.0;
-                                const bool active = row < static_cast<int>(lane.multiGateRows.size()) &&
+                                // A Turns region's Mixer solo: closed while its track is without the floor.
+                                const bool active = !lane.turnSoloId.empty()
+                                    ? placement.sequence != nullptr && turnSoloSilences(copyContext, *placement.sequence, lane, beat)
+                                    : row < static_cast<int>(lane.multiGateRows.size()) &&
                                     evaluateMultiGateRow(lane.multiGateRows[row], sourceBeat,
                                                          retriggerGap(track, lane, clip),
                                                          clip.repeatContent ? ofxOceanodeTimelineClipTime::sourceDuration(clip) : 0.0,
@@ -4408,7 +4448,7 @@ uint64_t ofxOceanodeTimelineManager::sequenceSignature(const ofxOceanodeTimeline
     hash.word(ofxOceanodeTimelineHarmonyTheory::soundingHash(sequence.harmony));
     hash.add(sequence.tracks.data()); hash.add(sequence.tracks.size());
     for(const auto& turn : sequence.turns.regions) {
-        hash.add(turn.id); hash.add(turn.startBeat); hash.add(turn.durationBeats); hash.add(turn.stepBeats); hash.add(turn.seats); hash.add(turn.hold); hash.add(turn.seed);
+        hash.add(turn.id); hash.add(turn.startBeat); hash.add(turn.durationBeats); hash.add(turn.stepBeats); hash.add(turn.seats); hash.add(turn.hold); hash.add(turn.seed); hash.add(turn.mixerSolo);
         for(const auto& entry : turn.weights) { hash.add(entry.first); hash.add(entry.second.size()); for(float weight : entry.second) hash.add(weight); }
     }
     hash.add(sequence.turns.regions.size());
@@ -4743,6 +4783,19 @@ void ofxOceanodeTimelineManager::collectChangeBeats(const ofxOceanodeTimelinePla
                                     break;
                                 }
                                 case ofxOceanodeTimelineLaneType::MultiGate: {
+                                    // A Turns region's Mixer solo: the floor may change at every step.
+                                    if(!lane.turnSoloId.empty() && placement.sequence != nullptr) {
+                                        for(const auto& turn : placement.sequence->turns.regions) {
+                                            if(turn.id != lane.turnSoloId) continue;
+                                            const double stepLength = std::max(1.0 / 24.0, turn.stepBeats);
+                                            const int64_t firstStep = static_cast<int64_t>(std::floor(sourceFrom / stepLength));
+                                            const int64_t lastStep = static_cast<int64_t>(std::floor(sourceTo / stepLength)) + 1;
+                                            if(lastStep - firstStep > 512) break;
+                                            for(int64_t step = firstStep; step <= lastStep; ++step)
+                                                addSourceBeat(static_cast<double>(step) * stepLength);
+                                        }
+                                        break;
+                                    }
                                     for(const auto& row : lane.multiGateRows)
                                         for(const auto& region : row) {
                                             addSourceBeat(region.startBeat);

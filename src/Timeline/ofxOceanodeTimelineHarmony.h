@@ -164,6 +164,51 @@ inline ChordData fromScale(int root, const std::vector<int>& steps, double beat,
     return c;
 }
 
+// ---- Scale stacks: a chord built by stacking steps of the key's scale ----
+
+// A stack on `root` in `key`: `size` notes, each `step` scale steps above the
+// last, as semitones above the root (0 first, rising: they may pass 11).
+// 4 by 3 is the fourths chord of that degree, 5 by 2 its ninth chord in
+// thirds. A root off the scale counts from the step under it.
+inline std::vector<int> stackIntervals(const harmonybox::Key& key, int root, int size, int step) {
+    const auto& rel = harmonybox::modeScale(key.mode);
+    const int within = harmonybox::pc(root - key.tonic);
+    int degree = 0;
+    for(int i = 0; i < 7; ++i) if(rel[i] <= within) degree = i;
+    size = std::clamp(size, 2, 7);
+    step = std::clamp(step, 1, 6);
+    std::vector<int> out;
+    for(int k = 0; k < size; ++k) {
+        const int d = degree + k * step;
+        out.push_back(12 * (d / 7) + rel[d % 7] - rel[degree]);
+    }
+    return out;
+}
+// Intervals as the steps a place counts: within the octave, sorted, 0 first.
+inline std::vector<int> foldedSteps(const std::vector<int>& intervals) {
+    std::vector<int> steps{0};
+    for(int v : intervals) steps.push_back(harmonybox::pc(v));
+    std::sort(steps.begin(), steps.end());
+    steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+    return steps;
+}
+// The stack as a region: its notes are its intervals (what reads a chord's
+// tones needs nothing else), its quality the chord's name when it has one.
+inline ChordData fromStack(const harmonybox::Key& key, int root, int size, int step, double beat, double length, int bass = -1) {
+    ChordData c;
+    c.beat = beat;
+    c.length = length;
+    c.root = harmonybox::pc(root);
+    c.bass = bass < 0 || harmonybox::pc(bass) == c.root ? -1 : harmonybox::pc(bass);
+    c.stackSize = std::clamp(size, 2, 7);
+    c.stackStep = std::clamp(step, 1, 6);
+    c.intervals = stackIntervals(key, c.root, c.stackSize, c.stackStep);
+    c.quality = harmonybox::fromIntervals(c.root, c.intervals).quality;
+    return c;
+}
+// How a stack is written after its root: "stack4x3".
+inline std::string stackSuffix(const ChordData& c) { return ":stack" + std::to_string(c.stackSize) + "x" + std::to_string(c.stackStep); }
+
 // A region as a chord: itself, or a scale's 1-3-5(-7) (its steps 1, 3, 5
 // and 7, or 1, 3, 5 for a scale of fewer than seven).
 inline harmonybox::Chord toChord(const ChordData& c) {
@@ -211,10 +256,18 @@ inline ChordData fromChord(const harmonybox::Chord& chord, double beat, double l
 inline std::string symbol(const ChordData& c, const harmonybox::Key& key) {
     if(c.isMarkov()) return "Markov";
     if(c.scale) return harmonybox::pcName(harmonybox::pc(c.root), key.flats()) + " " + scaleName(scaleSteps(c));
+    if(c.isStack())   // (as it is typed: "C:stack4x3", "E:stack4x3/C")
+        return harmonybox::pcName(harmonybox::pc(c.root), key.flats()) + stackSuffix(c) +
+               (c.bass >= 0 && harmonybox::pc(c.bass) != harmonybox::pc(c.root) ? "/" + harmonybox::pcName(harmonybox::pc(c.bass), key.flats()) : std::string());
     return toChord(c).name(key.flats());
 }
 inline std::string roman(const ChordData& c, const harmonybox::Key& key) {
     if(c.isMarkov()) return std::to_string(c.markov.front().states.size()) + " steps";
+    if(c.isStack()) {   // (the degree's numeral, and the stack: "III 4x3")
+        harmonybox::Chord degree;
+        degree.root = harmonybox::pc(c.root);
+        return harmonybox::roman(degree, key) + " " + std::to_string(c.stackSize) + "x" + std::to_string(c.stackStep);
+    }
     return harmonybox::roman(toChord(c), key);
 }
 inline std::string keyName(const harmonybox::Key& key) {
@@ -310,6 +363,38 @@ inline bool parseScale(const std::string& tokenIn, const harmonybox::Key& key, i
     return true;
 }
 
+// A scale stack: a root (a note name, or a numeral in `key`), "stack", its
+// size and step ("I:stack4x3": four notes in fourths on the first degree;
+// "D:stack5x2"), and maybe a bass after a slash, a note or a numeral
+// ("iii:stack4x3/I": over the tonic). False when it is not one.
+inline bool parseStack(const std::string& token, const harmonybox::Key& key, double beat, double length, ChordData& out) {
+    std::string lower;
+    for(char ch : token) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const size_t at = lower.find("stack");
+    if(at == std::string::npos || at == 0) return false;
+    // (A root reads as a scale's root does: a note name or a numeral.)
+    auto rootOf = [&](std::string text, int& root) {
+        while(!text.empty() && (text.back() == ':' || text.back() == '_' || text.back() == ' ')) text.pop_back();
+        std::vector<int> unused;
+        return !text.empty() && parseScale(text + ":major", key, root, unused);
+    };
+    int root = 0, bass = -1, size = 0, step = 0;
+    if(!rootOf(token.substr(0, at), root)) return false;
+    size_t p = at + 5;
+    while(p < lower.size() && lower[p] == ' ') ++p;
+    while(p < lower.size() && std::isdigit(static_cast<unsigned char>(lower[p]))) size = std::min(99, size * 10 + (lower[p++] - '0'));
+    if(p >= lower.size() || lower[p] != 'x') return false;
+    ++p;
+    const size_t digits = p;
+    while(p < lower.size() && std::isdigit(static_cast<unsigned char>(lower[p]))) step = std::min(99, step * 10 + (lower[p++] - '0'));
+    if(p == digits || size < 2 || size > 7 || step < 1 || step > 6) return false;
+    if(p < lower.size()) {
+        if(lower[p] != '/' || !rootOf(token.substr(p + 1), bass)) return false;
+    }
+    out = fromStack(key, root, size, step, beat, length, bass);
+    return true;
+}
+
 // A chord symbol, else a Roman numeral in `key`.
 inline bool parseToken(const std::string& token, const harmonybox::Key& key, harmonybox::Chord& out) {
     if(token.empty()) return false;
@@ -323,6 +408,7 @@ inline bool parseToken(const std::string& token, const harmonybox::Key& key, har
 inline bool parseRegion(const std::string& token, const harmonybox::Key& key, double beat, double length, ChordData& out) {
     int root = 0;
     std::vector<int> steps;
+    if(parseStack(token, key, beat, length, out)) return true;
     if(parseScale(token, key, root, steps)) { out = fromScale(root, steps, beat, length); return true; }
     harmonybox::Chord chord;
     if(!parseToken(token, key, chord)) return false;
@@ -1005,18 +1091,27 @@ inline std::vector<int> chordSlots(const harmonybox::Chord& c) {
     return slots;
 }
 // The steps a following note's place counts (placeOf / pitchOf), from
-// `root`: the chord's tones as slots (as 0), its scale (1), or, for a bass
-// line (2), the chord's scale counted from the chord's bass -- a written
+// `root`: the chord's tones as slots (as 0; a scale stack's own notes), its
+// scale (1), a lane's own stack on the chord's root (64 and up), or, for a
+// bass line (2), the chord's scale counted from the chord's bass -- a written
 // third stays a third whatever the chord's quality; what is between steps
 // stays as the semitones above the step under it. With no chord, the key's
 // scale from its tonic.
 inline std::vector<int> placeSteps(const Data& h, double beat, int as, int& root) {
     const auto* chord = chordAt(h, beat);
+    if(as >= 64) {
+        // A lane's own stack (ofxOceanodeTimelineLane::followAs): on the chord's
+        // root (the key's tonic between chords), along the key there.
+        const auto key = keyAt(h, beat);
+        root = chord == nullptr ? key.tonic : harmonybox::pc(chord->root);
+        return foldedSteps(stackIntervals(key, root, (as - 64) / 8, (as - 64) % 8));
+    }
     if(as == 1 || chord == nullptr) return followSteps(h, beat, 1, root);
     if(as == 0) {
         const auto c = toChord(*chord);
         root = c.root;
-        return chordSlots(c);
+        // (A scale stack's tones are its notes: no third or fifth to look for.)
+        return chord->isStack() ? foldedSteps(c.iv) : chordSlots(c);
     }
     int scaleRoot = 0;
     const auto scale = followSteps(h, beat, 1, scaleRoot);
@@ -1194,6 +1289,54 @@ inline ChordData soundingChord(const ChordData& written, const harmonybox::Key& 
     out.quality = chord.quality;
     return out;
 }
+// ---- Another mode on the same tonic ----
+
+// `pitch` as the same degree of `key` in another mode, as far above its
+// degree as it was (a borrowed note stays borrowed); octaves stay.
+inline int remodePitch(const harmonybox::Key& key, int mode, int pitch) {
+    const auto& from = harmonybox::modeScale(key.mode);
+    const auto& to = harmonybox::modeScale(mode);
+    const int r = pitch - key.tonic;
+    const int octave = static_cast<int>(std::floor(r / 12.0));
+    const int within = r - 12 * octave;
+    int degree = 0;
+    for(int i = 0; i < 7; ++i) if(from[i] <= within) degree = i;
+    return key.tonic + 12 * octave + to[degree] + (within - from[degree]);
+}
+// A chord or scale written in `key`, as the same degrees of its tonic's
+// other `mode`: C major's Em (iii) is C phrygian's Eb (III), its G7 a Gm7b5.
+// A scale stack stays a stack (its notes in the new mode); a scale region
+// takes the new mode's notes from its own degree.
+inline ChordData remodeChord(const ChordData& written, const harmonybox::Key& key, int mode) {
+    mode = std::clamp(mode, 0, harmonybox::NUM_MODES - 1);
+    ChordData out = written;
+    if(mode == key.mode || written.isMarkov()) return out;
+    const int base = key.tonic + harmonybox::pc(written.root - key.tonic);   // (its root, at or above the tonic)
+    const int root = remodePitch(key, mode, base);
+    out.root = harmonybox::pc(root);
+    out.intervals.clear();
+    for(int v : written.scale ? scaleSteps(written) : toChord(written).iv) {
+        int moved = remodePitch(key, mode, base + v) - root;
+        while(moved < 0) moved += 12;
+        if(std::find(out.intervals.begin(), out.intervals.end(), moved) == out.intervals.end()) out.intervals.push_back(moved);
+    }
+    if(written.scale) {
+        out.intervals = scaleSteps(out);
+        out.quality = scaleName(out.intervals);
+        return out;
+    }
+    if(written.bass >= 0) {
+        out.bass = harmonybox::pc(remodePitch(key, mode, key.tonic + harmonybox::pc(written.bass - key.tonic)));
+        if(out.bass == out.root) out.bass = -1;
+    }
+    std::vector<int> above;
+    for(int v : out.intervals) if(v != 0) above.push_back(v);
+    const auto named = harmonybox::fromIntervals(out.root, above, out.bass);
+    out.quality = named.quality;
+    if(!written.isStack()) out.intervals = named.iv;   // (a stack keeps its notes in the order it stacks them)
+    return out;
+}
+
 // ---- Drawn as it plays: Markov regions and Variation ----
 // What a draw depends on besides the harmony: the loop pass, the transport's
 // generation (a play or a seek) and the session's salt, as the timeline's
@@ -1215,7 +1358,8 @@ inline double unitOf(uint64_t h) { return static_cast<double>(h >> 11) * (1.0 / 
 // Whether a Variation part counts in passes.
 inline bool countsPasses(const Data& h) {
     const auto& v = h.variation;
-    return (v.transposes() && v.transposeUnit == 2) || (v.inverts() && v.inversionUnit == 2) || (v.sequences() && v.sequenceUnit == 2);
+    return (v.transposes() && v.transposeUnit == 2) || (v.inverts() && v.inversionUnit == 2) || (v.sequences() && v.sequenceUnit == 2) ||
+           (v.remodes() && v.modeUnit == 2);
 }
 // The key draws start from. Seed above 0: the seed (the same draws every
 // pass); 0: the salt and the generation, and the pass when perPass (each
@@ -1244,6 +1388,7 @@ inline bool stateChord(const std::string& textIn, const harmonybox::Key& key, do
     size_t i = 0;
     while(i < text.size() && (text[i] == 'b' || text[i] == '#')) ++i;
     const bool numeral = i < text.size() && std::string("IiVv").find(text[i]) != std::string::npos;
+    if(parseStack(text, key, beat, length, out)) return true;   // (before the name libraries: "C:stack4x3" is the row's own)
     // Not a numeral: a chord or scale name as ChordBox reads it, where its
     // libraries are loaded (ofxOceanodeChordNames::shared()).
     ofxOceanodeChordNames::Reading read;
@@ -1275,7 +1420,12 @@ inline std::vector<std::pair<std::string, std::vector<std::string>>> stepChoices
         std::vector<int> read;
         if(parseScale(text, key, root, read) && harmonybox::pc(root) == harmonybox::pc(key.tonic + rel[d])) scales.push_back(text);
     }
-    return {{"Chords of the key", triads}, {"Sevenths", sevenths}, {"Scales of the key", scales}};
+    // (Scale stacks in fourths: a chord of four notes a fourth apart on each degree; any other size
+    // and step is typed, "ii:stack5x2".)
+    static const char* degrees[7] = {"I", "II", "III", "IV", "V", "VI", "VII"};
+    std::vector<std::string> fourths;
+    for(const char* degree : degrees) fourths.push_back(std::string(degree) + ":stack4x3");
+    return {{"Chords of the key", triads}, {"Sevenths", sevenths}, {"Scales of the key", scales}, {"Fourths (scale stacks)", fourths}};
 }
 // A weighted pick among weights (a row), -1 when they are all 0.
 inline int weightedPick(const std::vector<float>& weights, size_t count, uint64_t h) {
@@ -1498,17 +1648,34 @@ inline void applyVariation(Data& d, const Data& h, const Roll& roll) {
     };
     auto baseFor = [&](int unit) { return drawBase(h, roll, unit != 2); };
     const Data keysOnly = h;   // (the written keys: what the moves read)
-    std::vector<std::pair<double, int>> chromaticFrom;   // (beat, semitones) at each chord, in order
+    struct Mark { double beat; int move; int mode; };   // at each chord, in order: semitones, and its drawn mode (-1: the key's)
+    std::vector<Mark> chromaticFrom;
+    // What one period's random transpose draws (0: its chance said no).
+    auto transposeDraw = [&](int64_t p) {
+        const uint64_t b = mixHash(baseFor(v.transposeUnit), static_cast<uint64_t>(p), 0x7A0ULL);
+        if(unitOf(b) >= v.transposeChance) return 0;
+        const int amount = signedDraw(v.transposeRange, v.transposeQuantize, mixHash(b, 0x7A1ULL));
+        return v.transposeDirection == 1 ? std::abs(amount) : v.transposeDirection == 2 ? -std::abs(amount) : amount;
+    };
     for(size_t ordinal = 0; ordinal < order.size(); ++ordinal) {
         auto& chord = d.chords[order[ordinal]];
-        int chromatic = 0, diatonic = 0, invert = 0;
+        int chromatic = 0, diatonic = 0, invert = 0, mode = -1;
         if(v.transposes()) {
             const int64_t p = period(v.transposeUnit, v.transposeEvery, ordinal, chord.beat);
-            const uint64_t b = mixHash(baseFor(v.transposeUnit), static_cast<uint64_t>(p), 0x7A0ULL);
-            if(unitOf(b) < v.transposeChance) {
-                const int amount = signedDraw(v.transposeRange, v.transposeQuantize, mixHash(b, 0x7A1ULL));
-                (v.transposeDiatonic ? diatonic : chromatic) += amount;
-            }
+            int amount = 0;
+            if(v.transposeAccumulate) {
+                // Every move so far adds up (from the pass's first period; passes counted: from the first
+                // pass), round the octave or the scale.
+                for(int64_t q = std::max<int64_t>(0, p - 4095); q <= p; ++q) amount += transposeDraw(q);
+                amount %= v.transposeDiatonic ? 7 : 12;
+            } else amount = transposeDraw(p);
+            (v.transposeDiatonic ? diatonic : chromatic) += amount;
+        }
+        if(v.remodes()) {
+            const int64_t p = period(v.modeUnit, v.modeEvery, ordinal, chord.beat);
+            const uint64_t b = mixHash(baseFor(v.modeUnit), static_cast<uint64_t>(p), 0x30DEULL);
+            const size_t pick = std::min(v.modes.size() - 1, static_cast<size_t>(unitOf(b) * static_cast<double>(v.modes.size())));
+            mode = std::clamp(v.modes[pick], 0, harmonybox::NUM_MODES - 1);
         }
         if(v.sequences()) {
             const int64_t advances = std::max<int64_t>(0, period(v.sequenceUnit, v.sequenceEvery, ordinal, chord.beat));
@@ -1526,7 +1693,13 @@ inline void applyVariation(Data& d, const Data& h, const Roll& roll) {
             if(unitOf(b) < v.inversionChance)
                 invert = 1 + std::min(v.inversionRange - 1, static_cast<int>(unitOf(mixHash(b, 0x1A1ULL)) * v.inversionRange));
         }
-        chromaticFrom.emplace_back(chord.beat, chromatic);
+        // The mode first: the chord as the same degrees of the drawn mode, and the moves in that key.
+        auto key = keyAt(keysOnly, chord.beat);
+        if(mode >= 0 && mode != key.mode) {
+            chord = remodeChord(chord, key, mode);
+            key.mode = mode;
+        } else mode = -1;
+        chromaticFrom.push_back({chord.beat, chromatic, mode});
         if(chromatic == 0 && diatonic == 0 && invert == 0) continue;
         Data moves;
         moves.transpose = chromatic;
@@ -1534,24 +1707,25 @@ inline void applyVariation(Data& d, const Data& h, const Roll& roll) {
         moves.inversion = invert;
         const double beat = chord.beat, length = chord.length;
         const int from = chord.drawnFrom;
-        chord = soundingChord(chord, keyAt(keysOnly, beat), moves);
+        chord = soundingChord(chord, key, moves);
         chord.beat = beat; chord.length = length; chord.drawnFrom = from;
     }
     // The keys, moved with the chromatic moves: at each written key and each
     // chord, the key there moved by the chord's (or the last one's) move.
-    if(std::none_of(chromaticFrom.begin(), chromaticFrom.end(), [](const auto& x) { return x.second != 0; })) return;
+    if(std::none_of(chromaticFrom.begin(), chromaticFrom.end(), [](const auto& x) { return x.move != 0 || x.mode >= 0; })) return;
     std::vector<double> marks{0.0};
     for(const auto& k : h.keys) marks.push_back(k.beat);
-    for(const auto& x : chromaticFrom) marks.push_back(x.first);
+    for(const auto& x : chromaticFrom) marks.push_back(x.beat);
     std::sort(marks.begin(), marks.end());
     marks.erase(std::unique(marks.begin(), marks.end(), [](double a, double b) { return std::abs(a - b) < 1e-9; }), marks.end());
     std::vector<ofxOceanodeTimelineHarmonyKey> keys;
     for(double mark : marks) {
-        int move = 0;
-        for(const auto& x : chromaticFrom) { if(x.first > mark + 1e-9) break; move = x.second; }
+        int move = 0, mode = -1;
+        for(const auto& x : chromaticFrom) { if(x.beat > mark + 1e-9) break; move = x.move; mode = x.mode; }
         const auto key = keyAt(keysOnly, mark);
-        ofxOceanodeTimelineHarmonyKey moved{mark, harmonybox::pc(key.tonic + move), key.mode};
-        if(!keys.empty() && keys.back().tonic == moved.tonic && keys.back().mode == moved.mode) continue;
+        ofxOceanodeTimelineHarmonyKey moved{mark, harmonybox::pc(key.tonic + move), mode >= 0 ? mode : key.mode};
+        if(const auto* own = keyScaleAt(keysOnly, mark)) moved.scale = *own;   // (a key's own notes scale goes with it)
+        if(!keys.empty() && keys.back().tonic == moved.tonic && keys.back().mode == moved.mode && keys.back().scale == moved.scale) continue;
         keys.push_back(moved);
     }
     d.keys = std::move(keys);
@@ -1597,6 +1771,7 @@ inline uint64_t soundingHash(const Data& h) {
         mix(static_cast<uint64_t>(std::llround(c.length * 960.0)));
         mix(static_cast<uint64_t>(c.root * 31 + c.bass + 7 + (c.scale ? 1000 : 0)));
         for(int v : c.intervals) mix(static_cast<uint64_t>(v + 101));
+        if(c.isStack()) mix(static_cast<uint64_t>(0x57AC0 + c.stackSize * 8 + c.stackStep));
         for(char ch : c.quality) mix(static_cast<uint64_t>(static_cast<unsigned char>(ch)));
         for(const auto& m : c.markov) {
             mix(0x4D4BULL); mixFloat(m.step); mixFloat(m.drift); mix(static_cast<uint64_t>(m.landing + 2)); mixFloat(m.boldness);
@@ -1620,6 +1795,11 @@ inline uint64_t soundingHash(const Data& h) {
         mixFloat(v.inversionChance); mix(static_cast<uint64_t>(v.inversionRange + 11 + v.inversionUnit * 64)); mixFloat(v.inversionEvery);
         for(int x : v.sequence) mix(static_cast<uint64_t>(x + 100));
         mix(static_cast<uint64_t>(v.sequenceUnit + 8 * v.sequenceModulo) + (v.sequenceDiatonic ? 4096 : 0)); mixFloat(v.sequenceEvery);
+        if(v.transposeAccumulate || v.transposeDirection != 0) mix(static_cast<uint64_t>(0xACC0 + v.transposeDirection * 2 + (v.transposeAccumulate ? 1 : 0)));
+        if(v.remodes()) {
+            mix(static_cast<uint64_t>(0x30DE0 + v.modeUnit)); mixFloat(v.modeEvery);
+            for(int m : v.modes) mix(static_cast<uint64_t>(m + 401));
+        }
     } else if(h.hasMarkov()) mix(static_cast<uint64_t>(h.seed) + 0x5EEDULL);
     return r;
 }

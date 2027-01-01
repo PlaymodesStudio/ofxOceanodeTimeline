@@ -3,6 +3,7 @@
 // menu, and the further Timeline windows the main controller hosts.
 
 #include "ofxOceanodeTimelineController.h"
+#include "Timeline/ofxOceanodeTimelineTempoWander.h"
 #include "ofxOceanodeTimelineKnob.h"
 #include "Nodes/ofxOceanodeNodeModel.h"
 #include <cstring>
@@ -1253,6 +1254,46 @@ void ofxOceanodeTimelineController::drawTempoPointsPopup(ofxOceanodeTimelineMana
         const float value = settings.bpmPoints.empty() ? settings.bpm : settings.bpmPoints.back().value;
         settings.bpmPoints.push_back({beat, value});
         changed = true;
+    }
+    // Wander: the lane's points drawn at random (ofxOceanodeTimelineTempoWander.h).
+    ImGui::Separator();
+    ImGui::TextUnformatted("Wander");
+    if(ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draws the points at random: a new tempo every so many beats between Low and High,\n"
+                          "and with the Dip chance a period that ends down toward the Dip floor.\n"
+                          "Ordinary points, written once (the same in every pass): Another draws other ones.");
+    {
+        namespace wander = ofxOceanodeTimelineTempoWanderTools;
+        auto& w = settings.bpmWander;
+        ImGui::SetNextItemWidth(90.0f);
+        if(ImGui::InputDouble("beats apart##wanderEvery", &w.every, 0.0, 0.0, "%.3g")) changed = true;
+        ImGui::SetNextItemWidth(184.0f);
+        if(ImGui::DragFloatRange2("BPM##wanderRange", &w.low, &w.high, 0.5f, settings.bpmMinimum, settings.bpmMaximum, "%.0f", "%.0f")) changed = true;
+        ImGui::SetNextItemWidth(90.0f);
+        float dip = w.dipChance * 100.0f;
+        if(ImGui::SliderFloat("##wanderDipChance", &dip, 0.0f, 100.0f, "dip %.0f%%", ImGuiSliderFlags_AlwaysClamp)) { w.dipChance = dip / 100.0f; changed = true; }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90.0f);
+        if(ImGui::DragFloat("dip floor##wanderDipFloor", &w.dipFloor, 0.5f, settings.bpmMinimum, settings.bpmMaximum, "%.0f")) changed = true;
+        ImGui::SetNextItemWidth(90.0f);
+        if(ImGui::InputDouble("beats long (0: the loop)##wanderLength", &w.length, 0.0, 0.0, "%.5g")) changed = true;
+        ImGui::SetNextItemWidth(90.0f);
+        if(ImGui::InputInt("seed##wanderSeed", &w.seed, 0)) changed = true;
+        bool draw = ImGui::Button("Draw##wander");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Replaces the lane's points.");
+        ImGui::SameLine();
+        if(ImGui::Button("Another##wander")) { w.seed = w.seed % 99999 + 1; draw = true; }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("The next seed: other tempos.");
+        if(changed) wander::clamp(w);
+        if(draw) {
+            wander::clamp(w);
+            settings.bpmPoints = wander::points(w, wander::span(w, settings.loopEnabled, settings.loopEndBeat),
+                                                settings.loopEnabled && w.length <= 0.0, settings.bpmMinimum, settings.bpmMaximum);
+            settings.bpmTensions.assign(settings.bpmPoints.empty() ? 0 : settings.bpmPoints.size() - 1, {});
+            settings.bpmAutomationEnabled = true;
+            w.drawn = true;
+            changed = true;
+        }
     }
     if(changed) timeline.setPlaySettings(ref, settings);
     ImGui::EndPopup();

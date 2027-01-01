@@ -282,6 +282,7 @@ inline std::string followName(const Lane& lane) {
         case 0: return "follows harmony (chord tones)";
         case 1: return "follows harmony (scale)";
         case 2: return "follows harmony (as bass)";
+        case 3: return "follows harmony (its own stack on the chord's root)";
     }
     return "follows harmony";
 }

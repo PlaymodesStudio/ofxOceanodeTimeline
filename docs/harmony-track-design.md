@@ -518,7 +518,8 @@ one-octave keyboard of the notes it sounds (the bass brighter).
   (`theory::putKey`, as before).
 - Still a rename: Mode, "A new key from here" (the chords are usually written
   when a modulation is marked), and the assistant's key tool (it writes the
-  chords itself). A mode change that re-maps chords by degree is not built.
+  chords itself). A mode change by hand still renames the key; Variation's
+  Random mode (2027-01-01, below) re-maps the chords by degree as they play.
 
 ## Follow: the short way, and bass from the bass (2026-12-25)
 
@@ -728,3 +729,62 @@ next bar while playing), selected, one undo step, as ChordBox's own
   ChordBox state for both.
 - Not read: a ChordBox's state inside a patch preset (load the patch preset
   and use the node's To Harmony track).
+
+## Scale stacks, a lane's own stack, Random mode, Accumulate (2027-01-01)
+
+Built to bring "The Architecture of Clouds" (a functional-harmony generator
+in fourths chords, a new mode every chord, a key that climbs by fifths) onto
+the Harmony track. Each is saved only when set: older files save as before.
+
+- **Scale stack**: a chord built by stacking steps of the key's scale on a
+  root: `size` notes, each `step` scale steps above the last. 4 by 3 is the
+  fourths chord of that degree, 5 by 2 its ninth chord in thirds.
+  - Typed anywhere a chord is: `I:stack4x3`, `D:stack5x2`, and over another
+    bass `iii:stack4x3/I` (a note or a numeral after the slash). A region's
+    menu has **Make it a scale stack** (notes, steps apart; **Back to a plain
+    chord**); a Markov step's dropdown lists the fourths of the seven
+    degrees, any other stack is typed ("User").
+  - Its notes are its intervals (`iv`, from the key where it was written or
+    drawn), so everything that reads a chord reads it: its tones, its scale,
+    a roll's shading, Fill, the brush, the Harmony node. A Follow lane's
+    places (`placeSteps`) are its own notes, in pitch order from the root: no
+    third or fifth is looked for (a fourths chord has no fifth, and Follow as
+    Chord would have played one). Its slash bass is a bass line's root.
+  - On the row it reads `C:stack4x3` with `I 4x3` under it. Saved on the
+    chord as `"stack": [size, step]`.
+  - Limit: a written stack keeps the notes of the key it was written in; a
+    key renamed by hand afterwards does not restack it (Random mode does).
+- **Follow as Stack** (a lane's Harmony setting, beside Chord / Scale /
+  Bass): the lane counts its notes in a stack of its own on the chord's root,
+  along the key there: the colour another part plays over the same harmony
+  (5 notes 2 apart: the ninth chord on the degree, while the row's chord is
+  in fourths). Between chords: on the key's tonic. No second chord on the
+  harmony: the lane chooses its reading, as it chooses chord, scale or bass.
+  Saved as `pianoFollowAs` 3 and `pianoFollowStack: [size, step]`.
+- **Random transpose** (Var) has a direction (**up or down**, **up only**,
+  **down only**) and **Accumulate**: each period's move adds to where the
+  moves before it left the harmony (by 7, up only, with a chance: the key
+  goes round the circle of fifths), wrapped at the octave (or the scale).
+  It counts from the first period of the pass, so it starts over at each
+  loop wrap; counted in passes it adds up from the first pass. Seed above 0:
+  the same walk every pass; Seed 0: another each pass. `transposeAccumulate`,
+  `transposeDirection`.
+- **Random mode** (Var): each period (every N chords, bars or passes) the
+  key's mode is drawn from a list of modes, on the same tonic. The chords
+  move with it degree by degree, each note as far above its degree as it
+  was (`remodeChord`): written chords, a Markov region's, scale stacks (still
+  stacks, in the new mode) and scale regions (the new mode from their
+  degree). C major's Em plays as C phrygian's Eb, G7 as Gm7b5. The sounding
+  key carries the mode, so Follow lanes (chord, scale, bass, stack), Global
+  Pitch followers, the Harmony node and the row all read it; the written
+  chords and keys stay. A mode listed twice is drawn twice as often (the
+  popup's checkboxes keep one of each: a weighted list is written in the
+  file). Applied after the Markov draw and before the transposes: a numeral
+  step is read in the written key, then moved to the drawn mode (so `ii` is
+  the mode's own chord on its second degree, not a minor chord forced on
+  it). `variation.modes: {list, unit, every}`.
+- Tests: `tests/harmony_stack_regression.py`,
+  `tests/harmony_random_mode_regression.py`.
+- Not done: the assistant does not write stacks or Random mode; Random mode
+  draws uniformly (no chain between modes); Accumulate does not carry on
+  across loop passes (the pass is the unit everything is drawn in).

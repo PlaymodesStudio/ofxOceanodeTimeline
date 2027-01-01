@@ -35,7 +35,7 @@ bool ofxOceanodeTimelinePlaySettings::operator==(const ofxOceanodeTimelinePlaySe
         tempoRatio == other.tempoRatio && bpmAutomationEnabled == other.bpmAutomationEnabled &&
         bpmMinimum == other.bpmMinimum && bpmMaximum == other.bpmMaximum &&
         bpmInterpolation == other.bpmInterpolation && samePoints(bpmPoints, other.bpmPoints) &&
-        sameTensions(bpmTensions, other.bpmTensions) && loopEnabled == other.loopEnabled &&
+        sameTensions(bpmTensions, other.bpmTensions) && bpmWander == other.bpmWander && loopEnabled == other.loopEnabled &&
         loopStartBeat == other.loopStartBeat && loopEndBeat == other.loopEndBeat &&
         timeSignatureNumerator == other.timeSignatureNumerator &&
         timeSignatureDenominator == other.timeSignatureDenominator && quantize == other.quantize &&
@@ -174,6 +174,7 @@ void ofxOceanodeTimelineManager::adoptPlaySettings(const ofxOceanodeTimelinePlay
     if(bpmInterpolation != settings.bpmInterpolation) setBpmInterpolation(settings.bpmInterpolation);
     bpmAutomationPoints = settings.bpmPoints;
     bpmCurveTensions = settings.bpmTensions;
+    bpmWander = settings.bpmWander;
     bpmCurveTensions.resize(bpmAutomationPoints.empty() ? 0 : bpmAutomationPoints.size() - 1);
     if(loopEnabled != settings.loopEnabled) setLoopEnabled(settings.loopEnabled);
     if(loopStartBeat != settings.loopStartBeat || loopEndBeat != settings.loopEndBeat)
@@ -350,6 +351,7 @@ std::string ofxOceanodeTimelineManager::duplicateTimeline(const TimelineRef& ref
         own.bpmInterpolation = bpmInterpolation;
         own.bpmPoints = bpmAutomationPoints;
         own.bpmTensions = bpmCurveTensions;
+        own.bpmWander = bpmWander;
         own.timeSignatureNumerator = timeSignatureNumerator;
         own.timeSignatureDenominator = timeSignatureDenominator;
     }
@@ -524,6 +526,7 @@ void ofxOceanodeTimelineManager::setFree(const TimelineRef& given, bool free) {
         play.bpmInterpolation = bpmInterpolation;
         play.bpmPoints = bpmAutomationPoints;
         play.bpmTensions = bpmCurveTensions;
+        play.bpmWander = bpmWander;
         play.timeSignatureNumerator = timeSignatureNumerator;
         play.timeSignatureDenominator = timeSignatureDenominator;
     }
@@ -809,6 +812,7 @@ void ofxOceanodeTimelineManager::syncPlayer(Player& player) {
             settings.bpmInterpolation = bpmInterpolation;
             settings.bpmPoints = bpmAutomationPoints;
             settings.bpmTensions = bpmCurveTensions;
+            settings.bpmWander = bpmWander;
             settings.followClockTempo = false;
             const auto root = container->getRootTransport();
             settings.bpm = root != nullptr ? root->getState().bpm : 120.0f;
