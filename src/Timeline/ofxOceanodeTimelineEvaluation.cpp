@@ -374,7 +374,7 @@ ofxOceanodeTimelinePianoNote mutatedPianoNote(const ofxOceanodeTimelinePianoNote
     return mutated;
 }
 
-// The lane's random deviation (Rndm tab) of one repeat, on the notes as
+// The lane's random deviation (Random tab) of one repeat, on the notes as
 // they play (mutated): octave, then pitch. A move that would leave 0..127
 // goes the other way when both are allowed, else is not taken. Then position,
 // duration and velocity, each by any amount up to its range (position stays

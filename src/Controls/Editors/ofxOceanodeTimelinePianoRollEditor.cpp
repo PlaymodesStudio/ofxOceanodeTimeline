@@ -401,64 +401,86 @@ void ofxOceanodeTimelinePianoRollEditor::drawProperties(ofxOceanodeTimelineLaneE
     ImGui::EndDisabled();
 }
 
-const char* ofxOceanodeTimelinePianoRollEditor::extraTabLabel() const {
-    const auto& tools = ofxOceanodeTimelinePianoTools();
-    if(tools.empty()) return nullptr;
-    return tools.size() == 1 && !tools.front().tab.empty() ? tools.front().tab.c_str() : "Tools";
+// The generators of random notes (Random notes, Walk) live in the lane's
+// Random tab, above the random deviation: everything random in one place.
+// Every other tool has a tab of its own.
+static bool pianoToolInRandomTab(const ofxOceanodeTimelinePianoTool& tool) { return tool.inRandomTab; }
+
+// A tab per tool, named by the tool ("Arp", "Euclid"): it draws right in
+// it, on the lane the tab shows (its state is the lane's:
+// ofxOceanodeTimelineLane::pianoToolState).
+void ofxOceanodeTimelinePianoRollEditor::drawExtraTabs(ofxOceanodeTimelineLaneEditorContext& context) {
+    for(const auto& tool : ofxOceanodeTimelinePianoTools()) {
+        if(!tool.draw || pianoToolInRandomTab(tool)) continue;
+        // (The label shown is the tab's short name; the id is the tool's.)
+        const std::string label = (tool.tab.empty() ? tool.name : tool.tab) + "###pianoTool" + tool.name;
+        const bool open = ImGui::BeginTabItem(label.c_str());
+        if(ImGui::IsItemHovered() && !tool.description.empty()) ImGui::SetTooltip("%s: %s", tool.name.c_str(), tool.description.c_str());
+        if(!open) continue;
+        ImGui::PushID(tool.name.c_str());
+        drawPianoTool(context, tool);
+        ImGui::PopID();
+        ImGui::EndTabItem();
+    }
 }
 
-// The tools draw right in their tab, on the lane it shows (their state is
-// the lane's: ofxOceanodeTimelineLane::pianoToolState).
-void ofxOceanodeTimelinePianoRollEditor::drawExtraTab(ofxOceanodeTimelineLaneEditorContext& context) {
+void ofxOceanodeTimelinePianoRollEditor::drawPianoTool(ofxOceanodeTimelineLaneEditorContext& context, const ofxOceanodeTimelinePianoTool& tool) {
     auto& lane = context.lane;
-    const auto& tools = ofxOceanodeTimelinePianoTools();
-    for(const auto& tool : tools) {
-        if(!tool.draw) continue;
-        ImGui::PushID(tool.name.c_str());
-        // Several tools: one header each (one alone fills the tab).
-        if(tools.size() > 1 && !ImGui::CollapsingHeader(tool.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::PopID();
-            continue;
-        }
-        // (Only the lane in focus has a selection: see drawCanvas.)
-        std::set<int> none;
-        const bool selecting = pianoSelectionLaneId == lane.id;
-        auto& selection = selecting ? pianoSelectedNoteIndices : none;
-        for(auto it = selection.begin(); it != selection.end();)
-            it = *it < 0 || *it >= static_cast<int>(lane.pianoNotes.size()) ? selection.erase(it) : std::next(it);
-        const auto before = lane.pianoNotes.size();
-        ofxOceanodeTimelinePianoToolContext toolContext{lane, selection, sourceDuration(context.clip)};
-        ofxOceanodeTimelineHarmony heardScratch;   // (the harmony as it sounds)
-        toolContext.harmony = &ofxOceanodeTimelineHarmonyTheory::sounding(context.sequence.harmony, heardScratch);
-        toolContext.toTimeline = [clip = &context.clip](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, beat, 0); };
-        toolContext.handleName = [&context](const std::string& id) {
-            const auto* binding = context.timeline.getBinding(context.sequence, context.track.id, id);
-            return binding == nullptr ? std::string() : compactParameterName(binding->parameterPath);
-        };
-        tool.draw(toolContext);
-        // A curve it asked to show: the PROB strip edits it.
-        if(!toolContext.showCurve.empty() && ofxOceanodeTimelinePianoToolCurve(lane, toolContext.showCurve) != nullptr) {
-            pianoEditedCurveKeys[lane.id] = toolContext.showCurve;
-            pianoChanceCurveEditLanes.insert(lane.id);
-        }
-        // Notes came or went: nothing may keep indices from before.
-        if(lane.pianoNotes.size() != before) {
-            selection.clear();
-            pianoDragSnapshot.clear();
-            pianoValueSnapshot.clear();
-            pianoDragMode = PianoDragMode::None;
-            pianoDragNoteIndex = -1;
-            pianoNumericNoteIndex = -1;
-        }
-        ImGui::PopID();
+    // (Only the lane in focus has a selection: see drawCanvas.)
+    std::set<int> none;
+    const bool selecting = pianoSelectionLaneId == lane.id;
+    auto& selection = selecting ? pianoSelectedNoteIndices : none;
+    for(auto it = selection.begin(); it != selection.end();)
+        it = *it < 0 || *it >= static_cast<int>(lane.pianoNotes.size()) ? selection.erase(it) : std::next(it);
+    const auto before = lane.pianoNotes.size();
+    ofxOceanodeTimelinePianoToolContext toolContext{lane, selection, sourceDuration(context.clip)};
+    ofxOceanodeTimelineHarmony heardScratch;   // (the harmony as it sounds)
+    toolContext.harmony = &ofxOceanodeTimelineHarmonyTheory::sounding(context.sequence.harmony, heardScratch);
+    toolContext.toTimeline = [clip = &context.clip](double beat) { return ofxOceanodeTimelineClipTime::sourceToTimelineBeat(*clip, beat, 0); };
+    toolContext.handleName = [&context](const std::string& id) {
+        const auto* binding = context.timeline.getBinding(context.sequence, context.track.id, id);
+        return binding == nullptr ? std::string() : compactParameterName(binding->parameterPath);
+    };
+    tool.draw(toolContext);
+    // A curve it asked to show: the PROB strip edits it.
+    if(!toolContext.showCurve.empty() && ofxOceanodeTimelinePianoToolCurve(lane, toolContext.showCurve) != nullptr) {
+        pianoEditedCurveKeys[lane.id] = toolContext.showCurve;
+        pianoChanceCurveEditLanes.insert(lane.id);
+    }
+    // Notes came or went: nothing may keep indices from before.
+    if(lane.pianoNotes.size() != before) {
+        selection.clear();
+        pianoDragSnapshot.clear();
+        pianoValueSnapshot.clear();
+        pianoDragMode = PianoDragMode::None;
+        pianoDragNoteIndex = -1;
+        pianoNumericNoteIndex = -1;
     }
 }
 
 // (The tools used to open in windows of their own: they are in their tab now.)
 void ofxOceanodeTimelinePianoRollEditor::drawToolWindows(ofxOceanodeTimelineLaneEditorContext&) {}
 
+// The Random tab: the generator that draws the roll's notes, then the
+// deviation that moves whatever notes the roll has (written or drawn).
 void ofxOceanodeTimelinePianoRollEditor::drawRandomDeviation(ofxOceanodeTimelineLaneEditorContext& context) {
     auto* lane = &context.lane;
+    bool generators = false;
+    for(const auto& tool : ofxOceanodeTimelinePianoTools()) {
+        if(!tool.draw || !pianoToolInRandomTab(tool)) continue;
+        generators = true;
+        ImGui::PushID(tool.name.c_str());
+        const bool open = ImGui::CollapsingHeader(("Generate: " + tool.name).c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+        if(ImGui::IsItemHovered() && !tool.description.empty()) ImGui::SetTooltip("%s", tool.description.c_str());
+        if(open) drawPianoTool(context, tool);
+        ImGui::PopID();
+    }
+    if(generators) {
+        const bool open = ImGui::CollapsingHeader("Vary the notes", ImGuiTreeNodeFlags_DefaultOpen);
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("Random deviation: each note of the roll, written by hand or generated above,\nmay play somewhere else in every repeat.");
+        if(!open) return;
+    }
     static const char* const signs[] = {"+/-", "+", "-"};
     using Names = const char* const[3];
     static Names pitchNames = {"+/-  Up or down", "+  Up only", "-  Down only"};

@@ -16,11 +16,11 @@ public:
     void drawMutation(ofxOceanodeTimelineLaneEditorContext& context) override;
     bool hasRandomDeviation() const override { return true; }
     void drawRandomDeviation(ofxOceanodeTimelineLaneEditorContext& context) override;
-    // Note tools other addons registered (ofxOceanodeTimelinePianoTools): a
-    // tab that opens each in its own window.
-    const char* extraTabLabel() const override;
-    void drawExtraTab(ofxOceanodeTimelineLaneEditorContext& context) override;
+    // Note tools (ofxOceanodeTimelinePianoTools): a tab each ("Arp", "Euclid").
+    // The random generators (inRandomTab) are drawn in the Random tab instead.
+    void drawExtraTabs(ofxOceanodeTimelineLaneEditorContext& context) override;
     void drawToolWindows(ofxOceanodeTimelineLaneEditorContext& context) override;
+    void drawPianoTool(ofxOceanodeTimelineLaneEditorContext& context, const struct ofxOceanodeTimelinePianoTool& tool);
     void drawCanvas(ofxOceanodeTimelineLaneEditorContext& context,
                     const ofxOceanodeTimelineLaneCanvas& canvas) override;
     void clearSelection();

@@ -190,16 +190,11 @@ void ofxOceanodeTimelineController::drawPianoRollWindow(ofxOceanodeTimelineManag
                 laneEditor.drawMutation(context);
                 ImGui::EndTabItem();
             }
-            if(laneEditor.hasRandomDeviation() && ImGui::BeginTabItem("Rndm")) {
+            if(laneEditor.hasRandomDeviation() && ImGui::BeginTabItem("Random")) {
                 laneEditor.drawRandomDeviation(context);
                 ImGui::EndTabItem();
             }
-            if(const char* extraTab = laneEditor.extraTabLabel()) {
-                if(ImGui::BeginTabItem(extraTab)) {
-                    laneEditor.drawExtraTab(context);
-                    ImGui::EndTabItem();
-                }
-            }
+            laneEditor.drawExtraTabs(context);
             if(const char* mixerTab = laneEditor.mixerTabLabel()) {
                 if(ImGui::BeginTabItem(mixerTab)) {
                     laneEditor.drawMixerTab(context);
@@ -1492,19 +1487,14 @@ void ofxOceanodeTimelineController::drawClipLaneEditor(ofxOceanodeTimelineManage
             }
         }
         if(laneEditor.hasRandomDeviation()) {
-            const bool randomTab = ImGui::BeginTabItem("Rndm");
-            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Random deviation: every note may play octaves or semitones away, rolled each repeat.");
+            const bool randomTab = ImGui::BeginTabItem("Random");
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Everything random: notes generated at random (Random notes, Walk), and each note\nplaying somewhere else in every repeat (Vary the notes).");
             if(randomTab) {
                 laneEditor.drawRandomDeviation(context);
                 ImGui::EndTabItem();
             }
         }
-        if(const char* extraTab = laneEditor.extraTabLabel()) {
-            if(ImGui::BeginTabItem(extraTab)) {
-                laneEditor.drawExtraTab(context);
-                ImGui::EndTabItem();
-            }
-        }
+        laneEditor.drawExtraTabs(context);
         if(const char* mixerTab = laneEditor.mixerTabLabel()) {
             if(ImGui::BeginTabItem(mixerTab)) {
                 laneEditor.drawMixerTab(context);

@@ -635,7 +635,7 @@ struct ofxOceanodeTimelineLane {
     // Follow counts degrees in: 0 the chord's tones, 1 the chord's scale, 2
     // semitones above the root (bass lines).
     int pianoFollowAs = 0;
-    // Random deviation (Rndm tab), rolled for every note in every repeat:
+    // Random deviation (Random tab), rolled for every note in every repeat:
     // with the octave chance a note moves 1..range octaves, with the pitch
     // chance 1..range semitones (onto scale keys when snapping to the scale),
     // both ways (0), up only (1) or down only (2). 0 = off.
@@ -2050,6 +2050,9 @@ struct ofxOceanodeTimelinePianoTool {
     // handle values and slides are part of what it draws), even when they
     // are as many as the written ones.
     bool repeatWhole = false;
+    // A generator of random notes: drawn in the lane's Random tab, above the
+    // random deviation, instead of the tools' tab.
+    bool inRandomTab = false;
 };
 inline std::vector<ofxOceanodeTimelinePianoTool>& ofxOceanodeTimelinePianoTools() {
     static std::vector<ofxOceanodeTimelinePianoTool> tools;

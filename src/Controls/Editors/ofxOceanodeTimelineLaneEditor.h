@@ -141,12 +141,22 @@ public:
     // Lanes whose notes can mutate get a Mutate tab with their rules.
     virtual bool hasMutation() const { return false; }
     virtual void drawMutation(ofxOceanodeTimelineLaneEditorContext& context) {}
-    // Lanes of notes get a Rndm tab: random octave and pitch deviation.
+    // Lanes of notes get a Random tab: random deviation (and the piano roll's
+    // Random notes generator above it).
     virtual bool hasRandomDeviation() const { return false; }
     virtual void drawRandomDeviation(ofxOceanodeTimelineLaneEditorContext& context) {}
     // An optional extra properties tab of the lane type (nullptr: none).
     virtual const char* extraTabLabel() const { return nullptr; }
     virtual void drawExtraTab(ofxOceanodeTimelineLaneEditorContext& context) {}
+    // The extra tabs as tab items, inside the lane's tab bar: the one above,
+    // unless a lane type has several (the piano roll: one per note tool).
+    virtual void drawExtraTabs(ofxOceanodeTimelineLaneEditorContext& context) {
+        const char* label = extraTabLabel();
+        if(label != nullptr && ImGui::BeginTabItem(label)) {
+            drawExtraTab(context);
+            ImGui::EndTabItem();
+        }
+    }
     // A further tab after it (Drum Grid: "Mix", the kit's mixer); null: none.
     virtual const char* mixerTabLabel() const { return nullptr; }
     virtual void drawMixerTab(ofxOceanodeTimelineLaneEditorContext& context) {}

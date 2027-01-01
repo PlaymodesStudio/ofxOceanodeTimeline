@@ -363,6 +363,7 @@ inline ofxOceanodeTimelinePianoTool hooks() {
     ofxOceanodeTimelinePianoTool tool;
     tool.name = kKey;
     tool.tab = "Walk";
+    tool.inRandomTab = true;
     tool.description = "The roll's notes as a Jazz Walk: a melodic random walk over the scale, pulled to chord tones, with phrases, motifs and trills.";
     tool.refresh = [](ofxOceanodeTimelinePianoToolContext& context) { refresh(context); };
     tool.stale = [](ofxOceanodeTimelinePianoToolContext& context) { return stale(context); };

@@ -130,7 +130,7 @@ appearance. Both views keep the same clip selection and open editor.
 
 Double-click a clip to open its editor. A piano roll clip opens instead in a
 big floating **Piano roll** window: the keyboard, the notes, the VEL / PROB /
-MUT and note handle strips, and the lane's Lane, Targets, Mutate and Rndm tabs (and its
+MUT and note handle strips, and the lane's Lane, Targets, Mutate and Random tabs (and its
 tools) beside them. The window has its own zoom (x1 fits the clip; Cmd/Ctrl +
 wheel zooms at the mouse, Shift + wheel or the bar under the roll scrolls) and
 keeps its size and place. **Space** in it plays the clip's range in a loop,
@@ -463,7 +463,7 @@ path, node included (`MacroMixer_1/Target`), however it was added; rename it in
 its **Lane** tab. Each lane's pad starts with fold and the lane name, with M/S
 against its right edge (as on a track pad), followed directly by its tabs:
 **Targets** (what the lane drives), **Lane** (name, type, output range and
-the editor's own settings), **Mutate** and **Rndm** (piano rolls only, see
+the editor's own settings), **Mutate** and **Random** (piano rolls only, see
 below). Drag the divider in the ruler's top-left corner to make the
 column wider or narrower; double-click it for the default width. Its grip
 (three dots) is inside the left column, about 16 pixels from the border, so
@@ -1550,7 +1550,8 @@ older presets load with no mutation.
 
 ## Piano random deviation
 
-A piano roll's **Rndm** tab moves every note at random, with no per-note
+A piano roll's **Random** tab holds the generators (**Generate: Random notes**
+and **Generate: Walk**, below) and **Vary the notes**, which moves every note at random, with no per-note
 amount and no groups:
 
 - **Octave Deviation** (0-100%): the chance a note plays whole octaves away;
@@ -1586,7 +1587,7 @@ load with no deviation.
 
 ## Piano random notes
 
-The **Random notes** generator (the roll's tool tab, beside Walk) draws the
+The **Random notes** generator (the roll's **Random** tab) draws the
 lane's notes at random, one event after another to the end of the clip's
 content. It does on a clip what a Phasor, a Chance and a row of Random
 Generator nodes do in the canvas: a clock that draws its own next length, and

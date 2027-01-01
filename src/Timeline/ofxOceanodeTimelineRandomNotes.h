@@ -365,6 +365,7 @@ inline ofxOceanodeTimelinePianoTool hooks() {
     ofxOceanodeTimelinePianoTool tool;
     tool.name = kKey;
     tool.tab = "Random";
+    tool.inRandomTab = true;
     tool.description = "The roll's notes drawn at random: each event its own length, keys, velocity and note handle values, with rests.";
     tool.repeatWhole = true;   // (its handle values are part of each draw)
     tool.refresh = [](ofxOceanodeTimelinePianoToolContext& context) { refresh(context); };

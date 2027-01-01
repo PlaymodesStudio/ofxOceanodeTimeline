@@ -562,8 +562,8 @@ void ofxOceanodeTimeline::setup(ofxOceanode& oceanode) {
     if(!container) throw std::logic_error("Call oceanode.setup() before ofxOceanodeTimeline::setup(oceanode)");
     attach(*container);
     if(oceanode.getController<ofxOceanodeTimelineController>()) return;
-    ofxOceanodeTimelineWalk::registerTool();   // the piano roll's Walk tab (the Jazz Walk as a lane generator)
-    ofxOceanodeTimelineRandomNotes::registerTool();   // its Random tab (random notes, lengths and handle values)
+    ofxOceanodeTimelineWalk::registerTool();   // in the piano roll's Random tab (the Jazz Walk as a lane generator)
+    ofxOceanodeTimelineRandomNotes::registerTool();   // in the Random tab, above the deviation (random notes, lengths and handle values)
     oceanode.registerModel<lfoTrack>("Generators");
     oceanode.registerModel<timelineTransport>("Timeline");
     oceanode.registerModel<timelineHarmony>("Timeline");
