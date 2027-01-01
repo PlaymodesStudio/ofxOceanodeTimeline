@@ -177,10 +177,11 @@ void ofxOceanodeTimelineManager::restoreSequence(ofxOceanodeTimelineSequence& se
     {
         // The Dialogue's Turns and Density (whether its row shows is a view, and the live multiplier the router's).
         const bool shown = sequence.turns.shown;
-        const float live = sequence.turns.density.live;
+        const float live = sequence.turns.density.live, silenceLive = sequence.turns.silence.live;
         sequence.turns = snapshot.turns;
         sequence.turns.shown = shown;
         sequence.turns.density.live = live;
+        sequence.turns.silence.live = silenceLive;
     }
     sequence.play.free = free; // the clock source is not undone (its player would change hands)
     sequence.nextTrackNumber = snapshot.nextTrack;

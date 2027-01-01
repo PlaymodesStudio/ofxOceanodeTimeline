@@ -135,6 +135,9 @@ private:
     };
     WaveDropQuestion waveDropQuestion;
     void drawWaveDropQuestion(ofxOceanodeTimelineManager& timeline);
+    // The right-click menu of a Dialogue control (Density's Amount, Silence's Chance): its knob's automation menu,
+    // or the offer to make that knob.
+    void drawDialogueKnobMenu(ofxOceanodeTimelineManager& timeline, const char* name, const char* what);
 
     const std::vector<std::string>& patchTargetPaths() const;
     // (One list per canvas: the timeline shown and those unfolded in it

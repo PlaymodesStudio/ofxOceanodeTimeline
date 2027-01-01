@@ -2968,13 +2968,14 @@ bool ofxOceanodeTimelineManager::setTurn(ofxOceanodeTimelineSequence& sequence, 
 bool ofxOceanodeTimelineManager::setSilence(ofxOceanodeTimelineSequence& sequence, const ofxOceanodeTimelineSilence& given) {
     auto silence = given;
     silence.chance = ofClamp(std::isfinite(silence.chance) ? silence.chance : 0.0f, 0.0f, 1.0f);
-    silence.every = std::clamp(std::isfinite(silence.every) ? silence.every : 16.0, 1.0 / 4.0, 4096.0);
+    silence.every = std::clamp(std::isfinite(silence.every) ? silence.every : 16.0, 1.0 / 16.0, 4096.0);
     silence.offset = std::isfinite(silence.offset) ? std::clamp(silence.offset, -4096.0, 4096.0) : 0.0;
     silence.length = std::clamp(std::isfinite(silence.length) ? silence.length : 4.0, 1.0 / 96.0, silence.every - 1.0 / 96.0);
     silence.seed = std::clamp(silence.seed, 0, 99999);
     std::vector<std::string> kept;
     for(const auto& id : silence.immune) if(!id.empty() && std::find(kept.begin(), kept.end(), id) == kept.end()) kept.push_back(id);
     silence.immune = std::move(kept);
+    silence.live = sequence.turns.silence.live;   // (the router's, not the edit's)
     sequence.turns.silence = std::move(silence);
     invalidateEvaluationIndexes();
     invalidateSchedule();

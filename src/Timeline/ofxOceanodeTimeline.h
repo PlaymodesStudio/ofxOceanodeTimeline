@@ -1150,6 +1150,13 @@ public:
     // ofxOceanodeTimelineChanceControls::kChance...), read and set from the
     // Chance tab. False: the track has no such knob.
     bool trackChanceControl(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const char* name, float& value) const;
+    // The parameter behind a track's chance control (its macro's pin), for the automation menu; nullptr: none.
+    ofxOceanodeAbstractParameter* trackChanceParameter(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const char* name) const;
+    // The Dialogue's live knobs: a float router named "Density" (0..2) or "Silence" (0..1) in the timeline's own
+    // canvas multiplies the Density's Amount or the Silence's Chance. Its Value parameter (nullptr: no such
+    // router), and a request to make one (at 1: nothing changes until it is turned, cabled or automated).
+    ofxOceanodeAbstractParameter* dialogueKnob(const ofxOceanodeTimelineSequence& sequence, const char* name) const;
+    void requestDialogueKnob(const TimelineRef& ref, const char* name);
     bool setTrackChanceControl(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId, const char* name, float value);
     // The track's macro saved to the Macro library as `name` (in
     // Macros/AUDIO), with Oceanode's own macro saving: its routers become
@@ -2567,11 +2574,19 @@ private:
     // the patch or the tracks change.
     void serviceChanceControls();
     uint64_t chanceControlsGeneration = 0, chanceControlsSignature = 0;
+    // Every channel track with a macro is given its chance controls, once the patch has
+    // been still for a while (not in the middle of a preset load): the graph generation
+    // seen at the last look, and the tracks already asked for (so a refusal is not repeated).
+    uint64_t chanceAutoGeneration = 0;
+    std::set<std::string> chanceAutoAsked;
     struct ChanceControlPaths { std::string key, trackId; const ofxOceanodeTimelineSequence* sequence = nullptr; std::string chance, level, relation, clip; };
     std::vector<ChanceControlPaths> chanceControlPaths;
     // A timeline's live Density: the value of the router named "Density" in the timeline's own canvas, found
     // with the chance controls and read at every update into ofxOceanodeTimelineDensity::live.
     std::vector<std::pair<const ofxOceanodeTimelineSequence*, std::string>> densityRouterPaths;
+    std::vector<std::pair<const ofxOceanodeTimelineSequence*, std::string>> silenceRouterPaths;
+    // Dialogue knobs asked for from the panel (a timeline, "Density" or "Silence"): made at the next update.
+    std::vector<std::pair<TimelineRef, std::string>> pendingDialogueKnobs;
     // A loose track graph wrapped into a macro of its own (core's
     // encapsulation, which retargets the timeline's paths); nullptr with `error`.
     ofxOceanodeNodeMacro* wrapTrackGraph(const ofxOceanodeTimelineTrack& track, std::string& error);

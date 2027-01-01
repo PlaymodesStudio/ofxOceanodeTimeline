@@ -67,6 +67,30 @@ bool ofxOceanodeTimelineManager::trackChanceControl(const ofxOceanodeTimelineSeq
     return false;
 }
 
+ofxOceanodeAbstractParameter* ofxOceanodeTimelineManager::trackChanceParameter(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
+                                                                               const char* name) const {
+    const auto& owner = primary != nullptr ? *primary : *this;
+    for(const auto& paths : owner.chanceControlPaths) {
+        if(paths.sequence != &sequence || paths.trackId != trackId) continue;
+        const auto* path = chanceControlPath(name, paths.chance, paths.level, paths.relation, paths.clip);
+        return path == nullptr || path->empty() ? nullptr : owner.findParameterCached(*path);
+    }
+    return nullptr;
+}
+
+ofxOceanodeAbstractParameter* ofxOceanodeTimelineManager::dialogueKnob(const ofxOceanodeTimelineSequence& sequence, const char* name) const {
+    const auto& owner = primary != nullptr ? *primary : *this;
+    const auto& routers = std::string(name) == "Silence" ? owner.silenceRouterPaths : owner.densityRouterPaths;
+    for(const auto& router : routers)
+        if(router.first == &sequence) return router.second.empty() ? nullptr : owner.findParameterCached(router.second);
+    return nullptr;
+}
+
+void ofxOceanodeTimelineManager::requestDialogueKnob(const TimelineRef& ref, const char* name) {
+    auto& owner = primary != nullptr ? *primary : *this;
+    owner.pendingDialogueKnobs.emplace_back(normalizedRef(ref), name);
+}
+
 bool ofxOceanodeTimelineManager::setTrackChanceControl(const ofxOceanodeTimelineSequence& sequence, const std::string& trackId,
                                                        const char* name, float value) {
     auto& owner = primary != nullptr ? *primary : *this;
@@ -91,6 +115,64 @@ void ofxOceanodeTimelineManager::serviceChanceControls() {
     for(const auto& entry : sequences)
         for(const auto& track : entry.second->tracks)
             if(track.isChannelTrack()) { mix(track.id); mix(track.channelCanvas); mix(track.channelSource); }
+    // Every channel track that has a macro carries the chance controls: a track made before
+    // they existed, or by a preset, gets them here (the track's menu made them on request only).
+    // Asked once per track, and only after the patch stood still for two looks, so nothing is
+    // added while a preset is still loading. A track with no macro keeps its graph as it is:
+    // "Add chance controls" in its pad's menu wraps it.
+    if(ofGetFrameNum() % 120 == 0) {
+        const uint64_t now = nodeGraphGeneration();
+        if(now == chanceAutoGeneration && !isEditLocked()) {
+            for(const auto& entry : sequences)
+                for(const auto& track : entry.second->tracks) {
+                    if(!track.isChannelTrack()) continue;
+                    auto* macro = trackMacro(track);
+                    if(macro == nullptr || channelNode(track) == nullptr) continue;
+                    bool all = true;
+                    for(const char* name : {chance::kChance, chance::kLevelChance, chance::kRelation, chance::kClipChance})
+                        all = all && pinOf(*macro, name) != nullptr;
+                    if(all) continue;
+                    if(!chanceAutoAsked.insert(track.channelCanvas + "|" + track.channelSource + "|" + track.id).second) continue;
+                    requestChanceControls(entry.first, track.id);
+                }
+        }
+        chanceAutoGeneration = now;
+    }
+    // A Dialogue knob asked for from the panel: a float router in the timeline's canvas, at 1.
+    if(!pendingDialogueKnobs.empty()) {
+        const auto asked = std::move(pendingDialogueKnobs);
+        pendingDialogueKnobs.clear();
+        for(const auto& [ref, name] : asked) {
+            auto* canvas = canvasContainer(ref.canvas);
+            if(canvas == nullptr || isEditLocked() || (name != "Density" && name != "Silence")) continue;
+            bool there = false;
+            float left = 0.0f, top = 0.0f;
+            bool any = false;
+            for(auto* node : canvas->getAllModules()) {
+                const auto at = node->getNodeGui().getPosition();
+                left = any ? std::min(left, at.x) : at.x;
+                top = any ? std::min(top, at.y) : at.y;
+                any = true;
+                if(auto* knob = dynamic_cast<::router<float>*>(&node->getNodeModel())) there = there || knob->getNameParam().get() == name;
+            }
+            if(there) continue;
+            canvas->beginCanvasEdit();
+            auto* node = canvas->createNodeFromName("Router f");
+            auto* made = node == nullptr ? nullptr : dynamic_cast<::router<float>*>(&node->getNodeModel());
+            if(made == nullptr) {
+                if(node != nullptr) node->deleteSelf();
+            } else {
+                // Left of everything, Silence under Density.
+                node->getNodeGui().setPosition(glm::vec2(left - 320.0f, top + (name == "Silence" ? 130.0f : 0.0f)));
+                made->getNameParam().set(name);
+                made->getMin().set(0.0f);
+                made->getMax().set(name == "Density" ? 2.0f : 1.0f);
+                made->getValue().set(1.0f);
+            }
+            canvas->endCanvasEdit();
+            chanceControlsGeneration = 0;   // (found at this update)
+        }
+    }
     const uint64_t generation = nodeGraphGeneration();
     if(generation != chanceControlsGeneration || signature != chanceControlsSignature || ofGetFrameNum() % 120 == 0) {
         chanceControlsGeneration = generation;
@@ -117,17 +199,23 @@ void ofxOceanodeTimelineManager::serviceChanceControls() {
                 chanceControlPaths.push_back(std::move(paths));
             }
         // Each timeline's Density router: a float router named "Density" in the canvas the timeline lives in.
+        // (and its Silence router, which multiplies the Silence's Chance)
         densityRouterPaths.clear();
+        silenceRouterPaths.clear();
         for(const auto& entry : sequences) {
             auto* canvas = canvasContainer(entry.first.canvas);
             if(canvas == nullptr) continue;
+            bool density = false, silence = false;
             for(auto* node : canvas->getAllModules()) {
                 auto* knob = dynamic_cast<::router<float>*>(&node->getNodeModel());
-                if(knob == nullptr || knob->getNameParam().get() != "Density") continue;
+                if(knob == nullptr) continue;
+                const std::string name = knob->getNameParam().get();
+                const bool isDensity = name == "Density" && !density, isSilence = name == "Silence" && !silence;
+                if(!isDensity && !isSilence) continue;
                 auto* value = routerValueOf(*knob);
                 if(value == nullptr || value->valueType() != typeid(float).name()) continue;
-                densityRouterPaths.emplace_back(entry.second, container->getTimelineParameterPath(*value));
-                break;
+                if(isDensity) { densityRouterPaths.emplace_back(entry.second, container->getTimelineParameterPath(*value)); density = true; }
+                else { silenceRouterPaths.emplace_back(entry.second, container->getTimelineParameterPath(*value)); silence = true; }
             }
         }
     }
@@ -144,8 +232,18 @@ void ofxOceanodeTimelineManager::serviceChanceControls() {
                     live = std::isfinite(value) ? ofClamp(value, 0.0f, 2.0f) : 1.0f;
                 }
             }
-            if(entry.second->turns.density.live == live) continue;
+            float quiet = 1.0f;
+            for(const auto& router : silenceRouterPaths) {
+                if(router.first != entry.second) continue;
+                auto* parameter = router.second.empty() ? nullptr : findParameterCached(router.second);
+                if(parameter != nullptr && parameter->valueType() == typeid(float).name()) {
+                    const float value = parameter->cast<float>().getParameter().get();
+                    quiet = std::isfinite(value) ? ofClamp(value, 0.0f, 1.0f) : 1.0f;
+                }
+            }
+            if(entry.second->turns.density.live == live && entry.second->turns.silence.live == quiet) continue;
             entry.second->turns.density.live = live;
+            entry.second->turns.silence.live = quiet;
             moved = true;
         }
         // (Every roll remembered is of the old value; the players' copies take it in syncPlayer.)

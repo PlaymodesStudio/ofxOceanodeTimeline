@@ -393,6 +393,23 @@ void ofxOceanodeTimelineController::drawDialogueTurnEditor(ofxOceanodeTimelineMa
 
 // The timeline's Density (in the Dialogue panel): its amount, what it acts on, how the tracks leave, and the
 // tracks it leaves alone. Its curve is drawn in the Dialogue row.
+void ofxOceanodeTimelineController::drawDialogueKnobMenu(ofxOceanodeTimelineManager& timeline, const char* name, const char* what) {
+    if(!ImGui::BeginPopupContextItem((std::string("##dialogueKnob") + name).c_str())) return;
+    auto* extension = container != nullptr ? container->getAutomationExtension() : nullptr;
+    auto* parameter = timeline.dialogueKnob(scope(timeline), name);
+    if(parameter != nullptr && extension != nullptr) {
+        ImGui::TextDisabled("The %s knob of this timeline's canvas (it multiplies %s)", name, what);
+        ImGui::Separator();
+        extension->drawParameterMenu(*parameter);
+    } else {
+        if(ImGui::MenuItem((std::string("Make a ") + name + " knob to automate it").c_str())) timeline.requestDialogueKnob(scopeRef(), name);
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip("A knob named %s appears in this timeline's canvas, at 1. It multiplies %s.\n"
+                              "Right-click here again to add it to the timeline; it also takes cables, a macro control or MIDI.", name, what);
+    }
+    ImGui::EndPopup();
+}
+
 void ofxOceanodeTimelineController::drawDialogueDensity(ofxOceanodeTimelineManager& timeline) {
     auto& sequence = scope(timeline);
     auto density = sequence.turns.density;
@@ -402,6 +419,7 @@ void ofxOceanodeTimelineController::drawDialogueDensity(ofxOceanodeTimelineManag
     ImGui::TextDisabled("Density: thin or fill the whole piece");
     ImGui::SetNextItemWidth(sliderWidth);
     changed |= ImGui::SliderFloat("Amount", &density.amount, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    drawDialogueKnobMenu(timeline, "Density", "the Amount");
     {
         // (a mark at 1, the middle of the slider)
         const ImVec2 sliderMin = ImGui::GetItemRectMin(), sliderMax = ImGui::GetItemRectMax();
@@ -489,13 +507,16 @@ void ofxOceanodeTimelineController::drawDialogueSilence(ofxOceanodeTimelineManag
     ImGui::SeparatorText("Silence");
     ImGui::SetNextItemWidth(width);
     changed |= ImGui::SliderFloat("Chance", &silence.chance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    drawDialogueKnobMenu(timeline, "Silence", "the Chance");
+    if(silence.live != 1.0f) { ImGui::SameLine(); ImGui::TextDisabled("x %.2f", silence.live); }
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("The chance that the piece holds its breath before a downbeat: nothing new starts, what already sounds rings on");
     float every = static_cast<float>(silence.every), length = static_cast<float>(silence.length), offset = static_cast<float>(silence.offset);
     ImGui::SetNextItemWidth(width);
-    if(ImGui::DragFloat("Before every (beats)", &every, 0.25f, 1.0f, 1024.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) { silence.every = std::max(1.0, std::round(every * 4.0) / 4.0); changed = true; }
-    if(ImGui::IsItemHovered()) ImGui::SetTooltip("The downbeats it leads into: one every this many beats.");
+    // (down to a sixteenth of a beat, in sixteenths: a stutter of held breaths inside the beat)
+    if(ImGui::DragFloat("Before every (beats)", &every, 0.0625f, 0.0625f, 1024.0f, "%.4g", ImGuiSliderFlags_AlwaysClamp)) { silence.every = std::max(1.0 / 16.0, std::round(every * 16.0) / 16.0); changed = true; }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("The downbeats it leads into: one every this many beats (below 1 for points inside the beat).\nCmd-click to type a value.");
     ImGui::SetNextItemWidth(width);
-    if(ImGui::DragFloat("For (beats)", &length, 0.25f, 0.25f, 1024.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) { silence.length = std::max(0.25, std::round(length * 4.0) / 4.0); changed = true; }
+    if(ImGui::DragFloat("For (beats)", &length, 0.0625f, 1.0f / 32.0f, 1024.0f, "%.4g", ImGuiSliderFlags_AlwaysClamp)) { silence.length = std::max(1.0 / 32.0, std::round(length * 32.0) / 32.0); changed = true; }
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("How long before the downbeat nothing new starts. It ends exactly on the downbeat.");
     ImGui::SetNextItemWidth(width);
     if(ImGui::DragFloat("Offset (beats)", &offset, 0.25f, -1024.0f, 1024.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) { silence.offset = std::round(offset * 4.0) / 4.0; changed = true; }

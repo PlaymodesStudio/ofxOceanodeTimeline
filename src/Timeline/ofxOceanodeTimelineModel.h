@@ -2460,10 +2460,12 @@ struct ofxOceanodeTimelineSilence {
     double length = 4.0;                 // beats, above 0 and below `every`
     std::vector<std::string> immune;     // track ids that keep starting things (a swell into the downbeat)
     int seed = 0;
-    bool on() const { return chance > 0.0f; }
+    // The "Silence" router of the timeline's canvas, read at every update (not saved; 1 without one). Multiplies chance.
+    float live = 1.0f;
+    bool on() const { return chance * live > 0.0f; }
     bool defaults() const { return chance == 0.0f && every == 16.0 && offset == 0.0 && length == 4.0 && immune.empty() && seed == 0; }
     bool isImmune(const std::string& trackId) const { return std::find(immune.begin(), immune.end(), trackId) != immune.end(); }
-    double period() const { return std::max(1.0 / 4.0, std::isfinite(every) ? every : 16.0); }
+    double period() const { return std::max(1.0 / 16.0, std::isfinite(every) ? every : 16.0); }
     double span() const { return std::max(1.0 / 96.0, std::min(period() - 1.0 / 96.0, std::isfinite(length) ? length : 4.0)); }
     double downbeat(int64_t window) const { return offset + static_cast<double>(window) * period(); }
     // The window a beat falls in (the one before the next downbeat after it); false: between windows.
@@ -2473,14 +2475,15 @@ struct ofxOceanodeTimelineSilence {
     }
     // Whether a window wins its draw in a pass (its epoch).
     bool wins(int64_t window, uint64_t epoch) const {
-        if(chance <= 0.0f) return false;
-        if(chance >= 1.0f) return true;
+        const float odds = chance * live;
+        if(odds <= 0.0f) return false;
+        if(odds >= 1.0f) return true;
         uint64_t hash = (seed != 0 ? static_cast<uint64_t>(seed) * 0x9e3779b97f4a7c15ULL : epoch) ^
                         (static_cast<uint64_t>(window) + 0x51EULL) * 0xbf58476d1ce4e5b9ULL ^ 0x51E9CE51E9CEULL;
         hash ^= hash >> 30; hash *= 0xbf58476d1ce4e5b9ULL;
         hash ^= hash >> 27; hash *= 0x94d049bb133111ebULL;
         hash ^= hash >> 31;
-        return static_cast<float>(hash & 0xffffffULL) / 16777216.0f < chance;
+        return static_cast<float>(hash & 0xffffffULL) / 16777216.0f < odds;
     }
     // Whether nothing of a track may start at a beat in that pass.
     bool holds(const std::string& trackId, double beat, uint64_t epoch) const {

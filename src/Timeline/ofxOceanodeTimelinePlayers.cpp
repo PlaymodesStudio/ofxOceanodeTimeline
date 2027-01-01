@@ -789,8 +789,10 @@ void ofxOceanodeTimelineManager::syncPlayer(Player& player) {
     }
     // The live Density (the "Density" router's value) is not content: the copy takes it as it moves, and
     // rolls again.
-    if(engine.playedSequence.turns.density.live != sequence->turns.density.live) {
+    if(engine.playedSequence.turns.density.live != sequence->turns.density.live ||
+       engine.playedSequence.turns.silence.live != sequence->turns.silence.live) {
         engine.playedSequence.turns.density.live = sequence->turns.density.live;
+        engine.playedSequence.turns.silence.live = sequence->turns.silence.live;
         engine.playback.clearRolls();
         engine.invalidateSchedule();
     }

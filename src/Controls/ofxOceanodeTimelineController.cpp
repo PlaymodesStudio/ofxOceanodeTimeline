@@ -8661,6 +8661,14 @@ void ofxOceanodeTimelineController::drawTrackChance(ofxOceanodeTimelineManager& 
             any = true;
             ImGui::SetNextItemWidth(160.0f);
             if(ImGui::SliderFloat(knob.label, &value, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) timeline.setTrackChanceControl(relationSequence, trackId, knob.name, value);
+            // Its knob's own menu (Add to Timeline, ...), as on the track's Macro pad.
+            if(ImGui::BeginPopupContextItem((std::string("##chanceKnobMenu") + knob.name).c_str())) {
+                auto* extension = container != nullptr ? container->getAutomationExtension() : nullptr;
+                if(auto* parameter = timeline.trackChanceParameter(relationSequence, trackId, knob.name); parameter != nullptr && extension != nullptr)
+                    extension->drawParameterMenu(*parameter);
+                else ImGui::TextDisabled("Not automatable.");
+                ImGui::EndPopup();
+            }
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", knob.help);
         }
         if(!any) {

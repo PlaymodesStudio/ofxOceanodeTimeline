@@ -71,6 +71,17 @@ them greyed out, with where to go. Tracks also appear without the menu when
 audio or MIDI files are dropped on empty timeline space (see **MIDI files**),
 and from **Duplicate track**, pasting, and loading a clip onto a new track.
 
+Every channel track that has a macro carries the four chance controls (Chance,
+Level Chance, Relation, Clip Chance) on its Macro pad: a track made before
+they existed gets them shortly after its preset opens, at 1 (as written). A
+track whose graph is loose in the canvas keeps it that way; **Add chance
+controls** in its pad's menu wraps it. The chance sliders of the Chance tab
+open the same right-click menu as those knobs (**Add to Timeline**, ...).
+The Dialogue's Density **Amount** and Silence **Chance** have a right-click
+menu too: it offers to make a knob named **Density** (0..2) or **Silence**
+(0..1) in the timeline's canvas, which multiplies the value, and then shows
+that knob's automation menu.
+
 One audio file dropped on a Wave clip that is already there asks first:
 **Replace its sample** (the clip keeps its place, length, chance and fades;
 only the sound changes) or **New clip here**. Dropped on empty track space,

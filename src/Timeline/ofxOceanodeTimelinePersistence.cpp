@@ -1346,7 +1346,7 @@ void ofxOceanodeTimelineManager::sequenceContentFromJson(ofxOceanodeTimelineSequ
             const auto& q = t["silence"];
             auto& silence = sequence.turns.silence;
             if(q.contains("chance") && q["chance"].is_number()) silence.chance = ofClamp(q["chance"].get<float>(), 0.0f, 1.0f);
-            if(q.contains("every") && q["every"].is_number()) silence.every = std::clamp(q["every"].get<double>(), 0.25, 4096.0);
+            if(q.contains("every") && q["every"].is_number()) silence.every = std::clamp(q["every"].get<double>(), 1.0 / 16.0, 4096.0);
             if(q.contains("offset") && q["offset"].is_number()) silence.offset = std::clamp(q["offset"].get<double>(), -4096.0, 4096.0);
             if(q.contains("length") && q["length"].is_number()) silence.length = q["length"].get<double>();
             silence.length = std::clamp(silence.length, 1.0 / 96.0, silence.every - 1.0 / 96.0);
