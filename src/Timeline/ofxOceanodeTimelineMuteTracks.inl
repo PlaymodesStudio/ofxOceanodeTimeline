@@ -352,7 +352,9 @@ void ofxOceanodeTimelineManager::bindMuteTracks(ofxOceanodeTimelineSequence& cop
                 clip.lanes.push_back(std::move(lane));
                 solo.clips.push_back(std::move(clip));
                 // The fades end on the steps (as a Mute Track's do on its blocks' edges).
-                solo.latencyOffsetMs = -kTurnSoloGlideMs;
+                // (A control block more: the glide starts up to 1.5 ms after its message, and a kick's first
+                // millisecond was still fading in.)
+                solo.latencyOffsetMs = -(kTurnSoloGlideMs + 1.5f);
                 driven.insert(target.path);
                 auto& glide = glides[target.path];
                 if(glide.first.mixer == nullptr || kTurnSoloGlideMs > glide.second) glide = {target, kTurnSoloGlideMs};

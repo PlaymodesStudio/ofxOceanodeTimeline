@@ -123,6 +123,9 @@ std::string mapNormalizedLaneValue(const ofxOceanodeTimelineLane& lane,
 std::string clampValueToParameterRange(ofxOceanodeAbstractParameter& parameter,
                                        const std::string& value,
                                        const std::string& valueType) {
+    // A binding saved for another type (the node's own "On" switch found under
+    // the path of a synth's "on" control): no range of that type to read here.
+    if(parameter.valueType() != valueType) return value;
     auto clampComponent = [](double v, double lo, double hi) {
         if(lo > hi) std::swap(lo, hi); // a misconfigured/inverted range shouldn't force everything to one value
         return ofClamp(v, lo, hi);
